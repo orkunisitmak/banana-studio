@@ -203,7 +203,7 @@ internal sealed class StudioWindow : Form
             status.ShowProgress($"Downloading and verifying Banana Studio {update.Version}…");
             using var downloading = new CancellationTokenSource(TimeSpan.FromMinutes(20));
             var stage = await Updater.Prepare(update, publicKey, downloading.Token);
-            Updater.StartApply(stage);
+            try { Updater.StartApply(stage); } catch { Updater.DiscardStage(stage); throw; }
             Close();
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)

@@ -166,8 +166,8 @@ export class LocalWorkspace {
     this.db.exec('BEGIN IMMEDIATE');try{const value=this.workerOperation(name,a);this.db.exec('COMMIT');return value;}catch(error){this.db.exec('ROLLBACK');throw error;}
   }
   workerOperation(name,a) {
-    if(name==='start_openai_request') { const pending=this.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload));if(a.p_generation_id&&pending.some(r=>r.generationId===a.p_generation_id))return {allowed:false,reason:'duplicate'};this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(a.p_id,JSON.stringify({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,state:'accepted',at:Date.now()}));return {allowed:true}; }
-    if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id);if(r)this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...JSON.parse(r.payload),state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
+    if(name==='start_openai_request') { const pending=this.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload));if(a.p_kind==='image'&&a.p_generation_id&&(pending.some(r=>r.generationId===a.p_generation_id&&r.kind==='image'&&r.state!=='rejected')||Boolean(this.job(a.p_generation_id)?.dispatchedAt)))return {allowed:false,reason:'duplicate'};this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(a.p_id,JSON.stringify({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,state:'accepted',at:Date.now()}));return {allowed:true}; }
+    if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted')this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
     if(name==='enqueue_image_job') {
       const existing=this.job(a.p_id);if(existing)return {state:existing.state};if(this.pendingJobs().length>=100)return {error:'full'};
       if(this.get('generations',a.p_id))return {error:'exists'};
@@ -193,7 +193,7 @@ export class LocalWorkspace {
       }
       // As in SQL (after observe): a removed generation is never sent to the provider.
       if(!this.get('generations',job.id)){job.state='failed';this.job(job.id,job);return {action:'stop'};}
-      if(job.state==='preparing'&&job.claimedAt>Date.now()-60_000)return {action:'wait',retryAfter:5};
+      if(job.state==='preparing'&&job.claimedAt>Date.now()-120_000)return {action:'wait',retryAfter:5};
       if(job.retryAt>Date.now())return {action:'wait',retryAfter:Math.ceil((job.retryAt-Date.now())/1000)};
       // As claim_image_job in Postgres: a stale preparation's audit is rejected before re-claiming.
       if(job.state==='preparing'&&job.audit)this.workerOperation('finish_openai_request',{p_id:job.audit,p_outcome:'rejected'});
@@ -204,8 +204,20 @@ export class LocalWorkspace {
       }
       job.prepareAttempts=(job.prepareAttempts||0)+1;job.claim=a.p_claim;job.claimedAt=Date.now();job.audit=randomUUID();job.state='preparing';this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(job.audit,JSON.stringify({id:job.audit,generationId:job.id,kind:'image',state:'accepted',at:Date.now()}));this.job(job.id,job);return {action:'prepare',payload:this.materialize(job.payload),audit:job.audit,claim:job.claim};
     }
-    if(name==='dispatch_image_job') {if(job.claim!==a.p_claim||job.dispatchedAt||job.state!=='preparing'||!this.get('generations',job.id))return false;job.dispatchedAt=new Date().toISOString();job.state='dispatched';job.prepareAttempts=0;this.job(job.id,job);const row=this.get('generations',job.id);if(row)this.put('generations',job.id,{...row,status:'processing',metadata:{...row.metadata,...a.p_metadata,imageJobState:'dispatched'}});return true;}
-    if(name==='defer_refused_image_job') {if(job.claim!==a.p_claim)return false;job.dispatchedAt=null;job.state='queued';job.retryAt=Date.now()+Math.min(3600,Math.max(1,a.p_retry_after||60))*1000;this.job(job.id,job);return true;}
+    if(name==='dispatch_image_job') {if(job.claim!==a.p_claim||job.dispatchedAt||job.state!=='preparing'||!(job.claimedAt>Date.now()-120_000)||!this.get('generations',job.id))return false;job.dispatchedAt=new Date().toISOString();job.state='dispatched';job.prepareAttempts=0;this.job(job.id,job);const row=this.get('generations',job.id);if(row)this.put('generations',job.id,{...row,status:'processing',metadata:{...row.metadata,...a.p_metadata,imageJobState:'dispatched'}});return true;}
+    if(name==='defer_refused_image_job') {
+      const waitReason=a.p_wait_reason,retryAfter=a.p_retry_after;
+      if(!['rate','quota'].includes(waitReason)||!Number.isInteger(retryAfter)||retryAfter<1||retryAfter>86400||(waitReason==='quota'&&retryAfter<3600))return false;
+      if(job.claim!==a.p_claim||job.state!=='dispatched'||!job.audit)return false;
+      const auditRow=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(job.audit),entry=auditRow&&JSON.parse(auditRow.payload);
+      if(!entry||entry.generationId!==job.id||entry.state!=='accepted')return false;
+      const retryAt=Date.now()+retryAfter*1000;
+      this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:'rejected',status:429,providerRequestId:a.p_request_id||null}),job.audit);
+      job.dispatchedAt=null;job.claim=null;job.audit=null;job.state='queued';job.retryAt=retryAt;this.job(job.id,job);
+      const row=this.get('generations',job.id);
+      if(row&&row.status!=='completed'){const {error:_ignored,...restMeta}=row.metadata||{};this.put('generations',job.id,{...row,status:'pending',metadata:{...restMeta,imageStage:'queued',imageJobState:'queued',imageQueueWaitReason:waitReason,imageRateLimitRetryAt:retryAt}});}
+      return true;
+    }
     if(name==='finish_image_job') {
       // As in SQL: a finished job never changes again, and a failure never downgrades a completed row.
       if(job.claim!==a.p_claim||['completed','failed'].includes(job.state))return false;job.state=a.p_success?'completed':'failed';this.job(job.id,job);const row=this.get('generations',job.id);if(row&&(a.p_success||row.status!=='completed'))this.put('generations',job.id,{...row,status:job.state,storage_path:a.p_storage_path||row.storage_path,metadata:{...row.metadata,...a.p_metadata,...(a.p_error?{error:a.p_error}:{}),imageJobState:job.state}});return true;

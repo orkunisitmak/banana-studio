@@ -38,6 +38,14 @@ test('every key combination selects only a configured route for the same model',
     if(routes.length>1)assert.throws(()=>resolveProvider(model,undefined,{[routes[1]]:true}),/Auto/, 'default is pinned; only explicit Auto may choose another provider');
   }
 });
+test('GPT-6.2 Sol supports a desktop Codex pin and explicit Auto without changing its default', () => {
+  const available = { codex: true };
+  assert.equal(resolveProvider('gpt-6.2-sol', 'codex', available), 'codex');
+  assert.equal(resolveProvider('gpt-6.2-sol', 'auto', available), 'codex');
+  assert.equal(resolveProvider('gpt-6.2-sol', 'auto', { ...available, openai: true }), 'openai');
+  assert.throws(() => resolveProvider('gpt-6.2-sol', undefined, available), /fal.ai/);
+  assert.throws(() => resolveProvider('gpt-6.2-sol', 'codex', { openai: true }), /codex login/);
+});
 const request=(extra={})=>({videoModel:'seedance-2.5',mode:'image_to_video',prompt:'Move from @IMAGE_1 to @IMAGE_2.',duration:8,quality:'720p',aspectRatio:'adaptive',generateAudio:true,imageUrls:['https://example.invalid/first.png','https://example.invalid/last.png'],...extra});
 test('first and last frames remain distinct in both video providers; reference mode remains separate',()=>{
   const body=request(),fal=buildFalSeedanceInput(body),router=openRouterSeedanceInput({...body,aspectRatio:'16:9'});

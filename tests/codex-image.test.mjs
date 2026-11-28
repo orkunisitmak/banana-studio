@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { codexArguments, codexAvailable, codexImagePrompt, findCodexBinary, hasChatGPTLogin, npmCodexExecutable, requestCodexImage } from '../api/_lib/codexImage.ts';
+import { codexArguments, codexAvailable, codexImagePrompt, findCodexBinary, hasChatGPTLogin, npmCodexExecutable, requestCodexImage, requestCodexText } from '../api/_lib/codexImage.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const withEnv = async (values, run) => {
@@ -12,14 +12,16 @@ const withEnv = async (values, run) => {
   try { return await run(); } finally { for (const [key, value] of Object.entries(saved)) value == null ? delete process.env[key] : process.env[key] = value; }
 };
 // A stand-in for the Codex CLI: records its arguments and stdin, then saves one image like `codex exec --json`.
-const fakeCodex = (directory, { fail, retry, fatal } = {}) => {
+const fakeCodex = (directory, { fail, retry, fatal, text = 'Done.' } = {}) => {
   const file = path.join(directory, 'codex');
   fs.writeFileSync(file, `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path');let input='';
 process.stdin.on('data',c=>input+=c).on('end',()=>{
   const thread='thread-1',home=process.env.CODEX_HOME,images=[];
   for(let i=0;i<process.argv.length;i++)if(process.argv[i]==='--image')images.push(fs.readFileSync(process.argv[i+1]).toString('base64'));
-  fs.writeFileSync(path.join(home,'call.json'),JSON.stringify({args:process.argv.slice(2),input,images,secrets:['OPENAI_API_KEY','FAL_KEY','SUPABASE_SERVICE_ROLE_KEY'].filter(k=>k in process.env)}));
+  const schemaIndex=process.argv.indexOf('--output-schema');
+  const schema=schemaIndex<0?null:JSON.parse(fs.readFileSync(process.argv[schemaIndex+1],'utf8'));
+  fs.writeFileSync(path.join(home,'call.json'),JSON.stringify({schema,args:process.argv.slice(2),input,images,secrets:['OPENAI_API_KEY','FAL_KEY','SUPABASE_SERVICE_ROLE_KEY'].filter(k=>k in process.env)}));
   console.log(JSON.stringify({type:'thread.started',thread_id:thread}));
   // exitCode instead of exit(): exiting at once can drop stdout that has not reached the pipe.
   ${retry ? `console.log(JSON.stringify({type:'error',message:'Reconnecting... 1/5 (stream disconnected before completion)'}));` : ''}
@@ -27,7 +29,7 @@ process.stdin.on('data',c=>input+=c).on('end',()=>{
   ${fail ? `console.log(JSON.stringify({type:'turn.failed',error:{message:'You have hit your usage limit.'}}));process.exitCode=1;return;` : `
   fs.mkdirSync(path.join(home,'generated_images',thread),{recursive:true});
   fs.writeFileSync(path.join(home,'generated_images',thread,'out.png'),Buffer.from('${PNG.toString('base64')}','base64'));
-  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Done.'}}));`}
+  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(text)}}}));`}
 });`, { mode: 0o755 });
   return file;
 };
@@ -173,5 +175,33 @@ test('a stream error that Codex retries does not fail an image it then completes
     const fatal = fakeCodex(home, { fatal: true });
     await withEnv({ CODEX_HOME: home, CODEX_BIN: fatal }, () =>
       assert.rejects(requestCodexImage({ prompt: 'x' }, async value => value), /^Error: Not signed in$/));
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('Codex text uses the selected model and schema with references and no provider credentials', { skip: process.platform === 'win32' }, async () => {
+  const home = workspace();
+  try {
+    const schema = { type: 'object', properties: { ideas: { type: 'array' } } };
+    const text = JSON.stringify({ ideas: ['A banana on a blue table'] });
+    const binary = fakeCodex(home, { text });
+    const result = await withEnv({ CODEX_HOME: home, CODEX_BIN: binary, OPENAI_API_KEY: 'sk-test-only' }, () =>
+      requestCodexText({
+        model: 'gpt-6.2-sol', instructions: 'Write a prompt.', reasoningEffort: 'low', schema,
+        content: [
+          { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } },
+          { type: 'text', text: 'Use the attached reference.' },
+        ],
+      }, new AbortController().signal));
+    assert.equal(result.message, text);
+    const call = JSON.parse(fs.readFileSync(path.join(home, 'call.json'), 'utf8'));
+    assert.equal(call.args[call.args.indexOf('-m') + 1], 'gpt-6.2-sol');
+    assert.ok(call.args.includes('model_reasoning_effort="low"'));
+    assert.ok(call.args.includes('--ephemeral'));
+    assert.equal(call.args.at(-1), '-');
+    assert.deepEqual(call.schema, schema);
+    assert.deepEqual(call.images, [PNG.toString('base64')]);
+    assert.deepEqual(call.secrets, []);
+    assert.equal(call.input, 'Write a prompt.\n\n[Attached Image 1]\n\nUse the attached reference.');
+    assert.equal(fs.existsSync(call.args[call.args.indexOf('--cd') + 1]), false);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

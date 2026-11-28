@@ -20,7 +20,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'gemini-3-pro-image-preview': ['fal', 'gemini', 'openrouter'],
   'gemini-nano-banana-2.1': ['fal', 'gemini', 'openrouter'],
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
-  'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
+  'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter', 'codex'],
   'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter'],
   'seedance-2.0': ['fal', 'evolink', 'openrouter'],
   'seedance-2.5': ['fal', 'evolink', 'openrouter'],

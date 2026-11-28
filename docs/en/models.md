@@ -34,11 +34,13 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | MAGI-2 | EvoLink |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
+| Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter → ChatGPT plan (Codex, desktop only) |
 
 ### Use GPT Image with a ChatGPT plan
 
 On Mac and Windows, GPT Image **2.5** can use the official [Codex CLI](https://developers.openai.com/codex/cli) with no API key. Install Codex, run `codex login`, choose **Sign in with ChatGPT**, then select **ChatGPT plan (Codex)** for this model. Banana Studio runs your `codex` binary in a read-only sandbox with a minimal environment, sends the prompt over stdin and reads the saved image. It checks the sign-in mode, never reads or forwards Codex tokens, and does not pass provider keys to the process. Set `CODEX_BIN` if Codex isn't on `PATH`; on Windows the app looks for `codex.exe`.
+
+For **Enhance**, **Brainstorm** and variations, select **GPT-6.2 Sol** as your text model and set its route to **ChatGPT plan (Codex)**. It runs GPT-6.2 Sol through your signed-in CLI with the selected reasoning level and counts toward your plan's Codex usage. YouTube footage still uses its configured footage provider.
 
 Images count toward your ChatGPT plan's Codex usage limits instead of API billing. Each image takes about a minute, Codex chooses the nearest supported canvas for the requested ratio, and quality/moderation settings are not forwarded. Protected edits still composite only the selected area and are rejected if Codex returns a different aspect ratio. Hosted web workspaces cannot use this route. Codex also keeps its own copy of each generated image under `CODEX_HOME` (by default `~/.codex`); Banana Studio does not delete it.
 

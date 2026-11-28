@@ -174,7 +174,7 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
   };
   const endpoint = request.model === GEMINI_TEXT_MODEL ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
-    : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
+    : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink' || provider === 'codex') ? '/api/openai-text-generate'
     : request.model === OPENAI_TEXT_MODEL || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;
   return generateContent(normalized, endpoint, options);
 };

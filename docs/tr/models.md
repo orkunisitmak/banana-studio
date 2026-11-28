@@ -34,11 +34,13 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | MAGI-2 | EvoLink |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
+| Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter → ChatGPT planı (Codex, yalnızca masaüstü) |
 
 ### ChatGPT aboneliğiyle GPT Image
 
 Mac ve Windows'ta GPT Image **2.5**, API anahtarı olmadan resmî [Codex CLI](https://developers.openai.com/codex/cli) üzerinden çalışabilir. Codex'i kur, `codex login` komutuyla **Sign in with ChatGPT** seçeneğini kullan, ardından model için **ChatGPT plan (Codex)** rotasını seç. Banana Studio senin `codex` programını sınırlı ortam değişkenleriyle salt okunur bir sandbox'ta çalıştırır, prompt'u stdin üzerinden gönderir ve kaydedilen görseli okur. Yalnızca giriş türünü kontrol eder; Codex token'larını okumaz, iletmez ve sağlayıcı anahtarlarını sürece aktarmaz. Codex `PATH` üzerinde değilse `CODEX_BIN` ayarla; Windows'ta uygulama `codex.exe` arar.
+
+**Enhance**, **Brainstorm** ve varyasyonlar için metin modeli olarak **GPT-6.2 Sol**’u, sağlayıcı olarak **ChatGPT plan (Codex)** seç. GPT-6.2 Sol, seçtiğin akıl yürütme düzeyiyle açık Codex oturumunda çalışır ve planının Codex kullanım sınırına tabidir. YouTube görüntülerini inceleme adımı kendi sağlayıcısını kullanır.
 
 Görseller API faturası yerine ChatGPT aboneliğinin Codex kullanım limitinden düşer. Her görsel yaklaşık bir dakika sürer, Codex istenen orana en yakın desteklenen tuvali seçer, kalite/moderasyon ayarları iletilmez. Korumalı editlerde yine yalnızca seçili alan birleştirilir; Codex farklı oranda görsel döndürürse sonuç reddedilir. Web kurulumları bu rotayı kullanamaz. Codex her üretilen görselin bir kopyasını `CODEX_HOME` altında (varsayılan `~/.codex`) kendisi de saklar; Banana Studio bu kopyayı silmez.
 

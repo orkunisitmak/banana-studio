@@ -37,6 +37,7 @@ import { getTextModelLabel, TEXT_MODEL_OPTIONS } from '../types';
 import { createPromptPreparation } from '../lib/prompts/promptPreparation';
 import type { TextTaskStage } from '../services/geminiClient';
 import { getBrainstormSampleError, type BrainstormGenerationRequest, type BrainstormGenerationMode } from '../lib/brainstorm/brainstormGeneration';
+import { isBrainstormOwnerCurrent, updateBrainstormOwner } from '../lib/brainstorm/brainstormOwner';
 import { getOriginalImagePrompt } from '../lib/prompts/promptHistory';
 import { updateImageDraftPrompt, getSunburstEditIntent, supportsWholeImageEdit } from '../lib/images/imagePrompting';
 import { isValidEditRegion } from '../lib/images/imageEditRegion';
@@ -1495,8 +1496,7 @@ export const Controls: React.FC<ControlsProps> = ({
     }
     const owner = brainstormOwnerRef.current;
     let starting = true;
-    const isCurrent = () => brainstormOwnerRef.current.mounted && brainstormOwnerRef.current.config === config && brainstormOwnerRef.current.key === owner.key
-      && (!starting || brainstormOwnerRef.current.panelOpen);
+    const isCurrent = () => isBrainstormOwnerCurrent(owner, brainstormOwnerRef.current, starting);
     brainstormSubmitRef.current = true;
     setBrainstormError(null);
     try {
@@ -2239,9 +2239,9 @@ export const Controls: React.FC<ControlsProps> = ({
   // --- Render Helpers ---
 
   const brainstormContextKey = JSON.stringify([brainstormCategory, brainstormIdeaCount, brainstormGenerationMode, providerRoute.choice, providerRoute.provider, settings.loading, settings.error]);
-  const brainstormOwnerRef = useRef({ config, key: brainstormContextKey, mounted: true, panelOpen: isBrainstormPanelOpen });
+  const brainstormOwnerRef = useRef(updateBrainstormOwner(undefined, config, brainstormContextKey, isBrainstormPanelOpen));
   useLayoutEffect(() => {
-    brainstormOwnerRef.current = { config, key: brainstormContextKey, mounted: true, panelOpen: isBrainstormPanelOpen };
+    brainstormOwnerRef.current = updateBrainstormOwner(brainstormOwnerRef.current, config, brainstormContextKey, isBrainstormPanelOpen);
     onBrainstormContextChange?.();
   }, [config, brainstormContextKey, isBrainstormPanelOpen, onBrainstormContextChange]);
   useLayoutEffect(() => () => {

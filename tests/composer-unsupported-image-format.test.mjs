@@ -17,6 +17,7 @@ const mime = await build({ entryPoints: ['src/lib/references/mediaMimeType.ts'],
 const { getMediaMimeType } = await import('data:text/javascript;base64,' + Buffer.from(mime.outputFiles[0].text).toString('base64'));
 const { code } = await transform(`export const create=(state,getMimeType)=>{
   const {config,onChange,setAttachmentError,addAttachmentError,maxReferenceImages,attachLimitsRef,readFileAsBase64,estimateBase64Size,compressImage,flushSync}=state;
+  const readAttachments=fn=>fn(),isMagi2=false,falCaps=null;
   return ${find('processImageFiles')};
 };`, { loader: 'ts', format: 'esm' });
 const compiledPicker = (await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))).create;

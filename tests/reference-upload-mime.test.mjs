@@ -8,17 +8,18 @@ import { fileURLToPath } from 'node:url';
 const controls = fs.readFileSync(new URL('../src/components/Controls.tsx', import.meta.url), 'utf8');
 const helper = await build({ entryPoints: ['src/lib/references/mediaMimeType.ts'],
   absWorkingDir: fileURLToPath(new URL('..', import.meta.url)), bundle: true, write: false, format: 'esm', platform: 'node' });
-const { getMediaMimeType: getMimeType } = await import('data:text/javascript;base64,' + Buffer.from(helper.outputFiles[0].text).toString('base64'));
+const { getMediaMimeType: getMimeType, normalizeReferenceImageBlob } = await import('data:text/javascript;base64,' + Buffer.from(helper.outputFiles[0].text).toString('base64'));
 assert.match(controls, /import \{ getMediaMimeType as getMimeType \} from '\.\.\/lib\/references\/mediaMimeType'/);
 
-const imageStart = controls.indexOf('  const processImageFiles = async');
+const imageStart = controls.indexOf('  const processImageFiles =');
 const imageEnd = controls.indexOf('  // --- Upload Handlers ---', imageStart);
-const audioStart = controls.indexOf('  const processAudioFiles = async');
+const audioStart = controls.indexOf('  const processAudioFiles =');
 const audioEnd = controls.indexOf('  const handleEnhance = async', audioStart);
 assert.ok(imageStart > 0 && imageEnd > imageStart && audioStart > 0 && audioEnd > audioStart);
 const pickers = await transform(`export const createPicker = (getMimeType, initial) => {
   let config = initial;
   const onChange = update => { config = typeof update === 'function' ? update(config) : update; };
+  const readAttachments = callback => callback(), isMagi2 = false, falCaps = null;
   const maxReferenceImages = 14, maxReferenceAudios = 3, isH3VideoConfig = false;
   const attachLimitsRef = { current: { images: 14, audios: 3 } }, audioInputRef = { current: null };
   let attachmentError = null;
@@ -34,7 +35,7 @@ const pickers = await transform(`export const createPicker = (getMimeType, initi
 const { createPicker } = await import('data:text/javascript;base64,' + Buffer.from(pickers.code).toString('base64'));
 const picker = (mode = 'image') => createPicker(getMimeType, { mode, prompt: 'Synthetic', referenceImages: [], referenceAudios: [] });
 
-const state = { uploads: [], rows: [], allowedMimeTypes: null };
+const state = { uploads: [], rows: [], allowedMimeTypes: null, copies: [] };
 globalThis.__referenceMimeUpload = {
   auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' } } } }) },
   storage: { from: bucket => {
@@ -47,6 +48,8 @@ globalThis.__referenceMimeUpload = {
         state.uploads.push({ path, blob, contentType: options.contentType });
         return { error: null };
       },
+      info: async path => { assert.equal(path, 'user-1/refs/stored.png'); return { data: { contentType: 'image/png' }, error: null }; },
+      copy: async (from, to) => { state.copies.push({ from, to }); return { error: null }; },
       createSignedUrl: async path => ({ data: { signedUrl: `https://storage.invalid/storage/v1/object/sign/media/${path}?token=synthetic` }, error: null }),
       remove: async () => ({ error: null }),
     };
@@ -64,15 +67,15 @@ const compiled = await build({ stdin: {
   contents: "export { uploadBase64ToPublicUrl, uploadBlobToPublicUrl, saveTemplate, saveImage, saveVideo } from './src/services/storageService'; export { createReferenceUploader } from './src/lib/references/referenceUploadCache';",
   resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
 }, bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'reference-mime-upload', setup(b) {
-  b.onResolve({ filter: /\/authService$|^tus-js-client$|^@supabase\/supabase-js$/ }, args => ({ path: args.path, namespace: 'fixture' }));
-  b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'tus-js-client' ? 'export class Upload {}' : args.path === '@supabase/supabase-js' ?
+  b.onResolve({ filter: /\/(?:authService|runtimeConfig)$|^tus-js-client$|^@supabase\/supabase-js$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+  b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'tus-js-client' ? 'export class Upload {}' : args.path.endsWith('/runtimeConfig') ? 'export const isLocalWorkspace = () => false;' : args.path === '@supabase/supabase-js' ?
     "export const isAuthSessionMissingError = () => false;" :
     "export const supabase = globalThis.__referenceMimeUpload, getCurrentUserId = async () => 'user-1', SUPABASE_URL = 'https://storage.invalid';" }));
 } }] });
 const { uploadBase64ToPublicUrl, uploadBlobToPublicUrl, saveTemplate, saveImage, saveVideo, createReferenceUploader } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
 function setup(t) {
-  state.uploads = []; state.rows = []; state.allowedMimeTypes = null;
+  state.uploads = []; state.rows = []; state.allowedMimeTypes = null; state.copies = [];
   const originalFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, options) => String(url).startsWith('https://provider.invalid/')
     ? new Response('synthetic-video', { headers: { 'content-type': 'video/mp4' } }) : originalFetch(url, options));
@@ -404,15 +407,16 @@ for (const provider of ['falImageService', 'runwayService', 'openaiImageService'
   const start = source.indexOf(openai ? 'const uploadReference =' : 'const resolveImageUrl =');
   const end = openai ? source.indexOf('const activeImageJobs', start) : source.indexOf('\n};', start) + 3;
   assert.ok(start >= 0 && end > start);
-  const transformed = await transform(`export const createResolver = (uploadBase64ToPublicUrl, createReferenceUploader) => {
+  const transformed = await transform(`export const createResolver = (uploadBase64ToPublicUrl, createReferenceUploader, uploadBlobToPublicUrl, normalizeReferenceImageBlob) => {
     const refreshMediaAccessUrl = async url => url;
+    const isHttpUrl = url => /^https?:[/][/]/i.test(url);
     ${source.slice(start, end)}
     return ${openai ? "ref => uploadReference(ref.data, ref.mimeType, 'openai_ref', 'user-1')" : 'resolveImageUrl'};
   };`, { loader: 'ts', format: 'esm' });
   const { createResolver } = await import('data:text/javascript;base64,' + Buffer.from(transformed.code).toString('base64'));
   test(`${provider} reference preparation preserves actionable upload errors`, async t => {
     setup(t);
-    const resolve = createResolver(uploadBase64ToPublicUrl, createReferenceUploader);
+    const resolve = createResolver(uploadBase64ToPublicUrl, createReferenceUploader, uploadBlobToPublicUrl, normalizeReferenceImageBlob);
     await assert.rejects(resolve({ data: 'dW5rbm93bg==', mimeType: 'application/octet-stream' }), /Reference image type could not be recognized/);
     state.allowedMimeTypes = ['image/jpeg'];
     await assert.rejects(resolve({ data: 'iVBORw0KGgoAAAAA', mimeType: 'image/png' }), /image\/png.*MIME type is not allowed/);
@@ -420,6 +424,20 @@ for (const provider of ['falImageService', 'runwayService', 'openaiImageService'
     // Missing legacy MIME must reach signature inference, not a JPEG default.
     assert.ok(await resolve({ data: 'iVBORw0KGgoAAAAA', mimeType: '' }));
     assert.equal(state.uploads.at(-1).contentType, 'image/png');
+  });
+  if (provider === 'runwayService') test('Runway blob references retain bytes, infer generic MIME and preserve the upstream size check', async t => {
+    setup(t);
+    const url = URL.createObjectURL(new Blob([pngBytes], { type: 'application/octet-stream' }));
+    try {
+      const resolve = createResolver(uploadBase64ToPublicUrl, createReferenceUploader, uploadBlobToPublicUrl, normalizeReferenceImageBlob);
+      await assert.rejects(resolve({ data: url, mimeType: '' }, 1), /oversized reference image/);
+      assert.equal(state.uploads.length, 0);
+      assert.ok(await resolve({ data: url, mimeType: '' }));
+      assert.equal(state.uploads[0].contentType, 'image/png');
+      assert.deepEqual(Buffer.from(await state.uploads[0].blob.arrayBuffer()), pngBytes);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   });
 }
 
@@ -441,7 +459,10 @@ test('video reference preflight reuses local blobs and does not download stored 
   assert.ok(await saveVideo({ id: 'preflight-valid', url: 'https://provider.invalid/video.mp4', referenceImages }, 'user-1'));
   assert.equal(fetched.filter(url => url === local).length, 1);
   assert.equal(state.uploads.filter(upload => upload.path.includes('/refs/')).length, 1);
-  assert.equal(state.rows[0].reference_images[1].data, stored);
+  assert.equal(state.copies.length, 1);
+  assert.equal(state.copies[0].from, 'user-1/refs/stored.png');
+  assert.match(state.copies[0].to, /^user-1[/]refs[/][a-f0-9]{64}[.]png$/);
+  assert.ok(state.rows[0].reference_images[1].data.endsWith(state.copies[0].to));
 });
 
 // Exercise the real desktop-drop dispatch, before the picker helpers are called.

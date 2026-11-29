@@ -1138,6 +1138,21 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
         console.warn("Thumbnail generation failed, skipping", err);
       }
 
+      // Retain diagnostics and prompt/edit metadata when enriching the saved
+      // image; upsert replaces the JSON column wholesale. Read it before
+      // uploading, so a failed read cannot leave new storage objects without
+      // the matching row update.
+      let existingImageMetadata: Record<string, unknown> = {};
+      const hasImageMetadata = isOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageEditSourceId
+        || media.imageEditProtection || media.promptPreparation || media.youtubeSource || media.originalPrompt != null
+        || media.imageOperation || media.generationProvider || media.generationCost
+        || media.imageOutputSize != null || media.imageRequestedSize != null;
+      if (hasImageMetadata) {
+        const { data, error } = await supabase.from('generations').select('metadata').eq('id', media.id).maybeSingle();
+        if (error) throw new Error(`Could not preserve the saved image details: ${error.message}`);
+        existingImageMetadata = data?.metadata || {};
+      }
+
       const safeReferenceImages = await Promise.all((media.referenceImages || []).map(ref =>
         saveGenerationReference(ref, media.id, userId, assertSameUser)));
 
@@ -1177,17 +1192,6 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
       const resolvedThumbnailPath = thumbBlob ? thumbnailPath : null;
       const thumbnailUrl = thumbBlob ? await createMediaAccessUrl(thumbnailPath) : undefined;
 
-      // Retain diagnostics and prompt/edit metadata when enriching the saved
-      // image; upsert replaces the JSON column wholesale.
-      let existingImageMetadata: Record<string, unknown> = {};
-      const hasImageMetadata = isOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageEditSourceId
-        || media.imageEditProtection || media.promptPreparation || media.youtubeSource || media.originalPrompt != null
-        || media.imageOperation || media.generationProvider || media.generationCost;
-      if (hasImageMetadata) {
-        const { data, error } = await supabase.from('generations').select('metadata').eq('id', media.id).maybeSingle();
-        if (error) throw new Error(`Could not preserve the saved image details: ${error.message}`);
-        existingImageMetadata = data?.metadata || {};
-      }
       // Save reference images using the safe version
       const generationInsertBase = {
         id: media.id,

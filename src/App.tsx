@@ -41,6 +41,7 @@ import { prepareProtectedImageSource, finishProtectedImageEdit } from './service
 import { getGalleryEditSourceId } from './lib/gallery/galleryEditJobs';
 import { isStuckPendingMedia, VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS } from './lib/gallery/stuckPending';
 import { refreshPendingVideoSubmission, saveVideoTaskId, failStalePendingVideo, scheduleStaleVideoCheck, allowPeriodicStaleCheck } from './lib/gallery/videoSubmissionLease';
+import { formatFrameTimestamp, inferAspectRatio, inferResolutionLabel, type CapturedFrameSaveRequest } from './lib/video/frameCapture';
 import { mergeLoadedGalleryHistory } from './lib/gallery/galleryHistoryMerge';
 import { hasUnresumableVideoSubmission, useUnloadWarning } from './lib/shared/unloadWarning';
 import { mergeReconciledGalleryCosts } from './lib/gallery/galleryBillingRefresh';
@@ -1704,6 +1705,37 @@ const AuthorizedWorkspace: React.FC<{
     }
   };
 
+  const handleSaveCapturedFrame = async (request: CapturedFrameSaveRequest): Promise<string> => {
+    await assertWorkspaceSession();
+    if (adminGalleryUser) throw new Error('This gallery is read-only.');
+
+    const frameName = request.filename.replace(/\.png$/i, '');
+    const id = `${frameName}-${crypto.randomUUID().slice(0, 8)}`;
+    const media: GeneratedMedia = {
+      id,
+      url: request.dataUrl,
+      prompt: `Still frame captured at ${formatFrameTimestamp(request.timestamp)} from video ${request.sourceVideoId}.`,
+      aspectRatio: inferAspectRatio(request.width, request.height),
+      resolution: inferResolutionLabel(request.width, request.height),
+      createdAt: Date.now(),
+      referenceImages: [],
+      folderId: request.folderId,
+      isFavorite: false,
+      mediaType: 'image',
+      status: 'completed',
+      imageOutputSize: `${request.width}x${request.height}`,
+      imageRequestedSize: `${request.width}x${request.height}`,
+      generationCost: { usd: 0 },
+    };
+
+    // Reuse the normal gallery persistence path. Hosted workspaces upload and
+    // create a thumbnail; local-only workspaces retain the PNG in IndexedDB.
+    const saved = await saveImage(media);
+    const savedMedia = saved ? mergeSavedMedia(media, saved) : { ...media, syncStatus: 'local-only' as const };
+    setGeneratedMedia(previous => [savedMedia, ...previous]);
+    return id;
+  };
+
   // The limit is checked against the latest config inside the updater. flushSync
   // runs that pure updater now, so exactly one toast reports what happened.
   const handleUseAsReference = async (media: GeneratedMedia) => {
@@ -1895,6 +1927,7 @@ const AuthorizedWorkspace: React.FC<{
           if (adminGalleryUser) throw new Error('This gallery is read-only.');
           return await handleGenerate(editConfig, true) as string[];
         }}
+        onSaveCapturedFrame={handleSaveCapturedFrame}
         onCancelBrainstorm={handleCancelBrainstorm}
         onDelete={handleDelete}
         onDeleteMultiple={handleDeleteMultiple}

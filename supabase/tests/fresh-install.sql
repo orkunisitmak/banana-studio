@@ -143,7 +143,6 @@ BEGIN
  PERFORM public.dispatch_image_job('sent-job',token,'{}');
  IF public.claim_image_job('sent-job',member,gen_random_uuid())->>'action'<>'observe' THEN RAISE EXCEPTION 'An accepted dispatch was requeued';END IF;
 END $$;
-
 -- Public share capabilities may sign the primary Seedream raster and nothing else in its archive.
 DO $$
 DECLARE
@@ -209,4 +208,86 @@ BEGIN
   IF public.resolve_folder_share(token_hash) IS NOT NULL OR public.resolve_folder_share(legacy_hash) IS NOT NULL THEN
     RAISE EXCEPTION 'Expired share resolved';
   END IF;
+END $$;
+
+-- Spending limits: a workspace default limits members, not admins; account
+-- limits and exemptions override it; only admins change or read other accounts.
+INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,4,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,-100,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,50,date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 second');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+SELECT set_config('request.jwt.claims','{"email":"member@example.invalid"}',false);
+DO $$ DECLARE s jsonb; BEGIN
+ s:=public.get_spending_status();
+ IF (s->>'spentUsd')::numeric<>4 OR s->>'limitUsd' IS NOT NULL OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Unlimited member status is incorrect: %',s;END IF;
+ BEGIN PERFORM public.set_spending_limit('workspace',NULL,'limit',1);RAISE EXCEPTION 'Member changed the workspace limit';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN PERFORM public.get_spending_status('00000000-0000-4000-8000-000000000001');RAISE EXCEPTION 'Member read another account';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN PERFORM public.get_workspace_spending();RAISE EXCEPTION 'Member listed workspace spending';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN PERFORM * FROM public.user_spending_limits;RAISE EXCEPTION 'Member read limit rows';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+SELECT set_config('request.jwt.claims','{"email":"owner@example.invalid"}',false);
+DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGIN
+ s:=public.set_spending_limit('workspace',NULL,'limit',4);
+ IF s->>'source'<>'admin' OR s->>'limitUsd' IS NOT NULL THEN RAISE EXCEPTION 'Workspace default limited an admin: %',s;END IF;
+ s:=public.get_spending_status(member);
+ IF s->>'source'<>'workspace' OR (s->>'limitUsd')::numeric<>4 OR NOT (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Workspace default not applied: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'limit',10);
+ IF s->>'source'<>'account' OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Account limit not applied: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'exempt',NULL);
+ IF s->>'source'<>'exempt' OR s->>'limitUsd' IS NOT NULL THEN RAISE EXCEPTION 'Exemption not applied: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'inherit',NULL);
+ IF s->>'source'<>'workspace' THEN RAISE EXCEPTION 'Inherit did not restore the default: %',s;END IF;
+ BEGIN PERFORM public.set_spending_limit('account',member,'limit',-1);RAISE EXCEPTION 'Negative limit accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL;END;
+ BEGIN PERFORM public.set_spending_limit('workspace',NULL,'limit',NULL);RAISE EXCEPTION 'Empty workspace limit accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL;END;
+ IF jsonb_array_length(public.get_workspace_spending())<>2 OR NOT EXISTS(SELECT FROM jsonb_array_elements(public.get_workspace_spending()) e WHERE e->>'email'='member@example.invalid' AND (e->>'spentUsd')::numeric=4)
+  THEN RAISE EXCEPTION 'Workspace spending list is incorrect: %',public.get_workspace_spending();END IF;
+ PERFORM public.set_spending_limit('workspace',NULL,'none',NULL);
+ IF (public.get_spending_status(member)->>'limitUsd') IS NOT NULL THEN RAISE EXCEPTION 'Workspace limit was not removed';END IF;
+END $$;
+RESET ROLE;
+-- A generation whose provider returned no cost is counted toward the monthly
+-- total at a conservative per-model reserve (or $1.00 fallback) while keeping
+-- estimated_cost NULL in usage_logs. Last month's unknown costs do not count.
+INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
+ ('00000000-0000-4000-8000-000000000002','generate','gemini-nano-banana-2.1',1,NULL,date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 second');
+SET ROLE authenticated;
+DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGIN
+ s:=public.set_spending_limit('account',member,'limit',10);
+ IF (s->>'unknownCostRequests')::int<>0 OR (s->>'spentUsd')::numeric<>4 OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Last month''s unknown cost counted: %',s;END IF;
+END $$;
+RESET ROLE;
+INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
+ ('00000000-0000-4000-8000-000000000002','generate','gemini-nano-banana-2.1',1,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','gpt-image-2.5-sunburst',1,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','seedream-5.5',2,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic-nan',1,'NaN',now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic-inf',0,'Infinity',now());
+SET ROLE authenticated;
+DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGIN
+ -- 4.00 recorded + 0.30 (Nano Banana 2.1) + 1.00 (GPT Image 2.5) + 2*0.17 (Seedream) + 1.00 (NaN fallback) + 1.00 (Infinity fallback) = 7.64.
+ s:=public.get_spending_status(member);
+ IF (s->>'unknownCostRequests')::int<>5 OR (s->>'spentUsd')::numeric<>7.64 OR (s->>'blocked')::boolean
+  THEN RAISE EXCEPTION 'Unknown-cost conservative reserve status is incorrect under $10 limit: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'limit',7.64);
+ IF NOT (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Reserve total did not block at the limit: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'limit',8);
+ IF (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Raising limit above reserve total did not unblock: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'exempt',NULL);
+ IF (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Unknown cost blocked an exempt account: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'inherit',NULL);
+ IF s->>'limitUsd' IS NOT NULL OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Unknown cost blocked an account without a limit: %',s;END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.usage_logs WHERE user_id='00000000-0000-4000-8000-000000000002' AND estimated_cost IS NULL)<>4
+  THEN RAISE EXCEPTION 'usage_logs.estimated_cost did not stay NULL';END IF;
 END $$;

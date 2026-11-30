@@ -1,9 +1,10 @@
 -- Monthly spending limits. A workspace default applies to members; an admin
 -- can give one account its own limit or exempt it. Spend is the sum of this
 -- calendar month's (UTC) usage records, so a request that starts below the
--- limit can finish slightly above it. A record without a cost estimate
--- (estimated_cost IS NULL) is never counted as free: while an account with a
--- limit has one this month, new paid requests stay blocked.
+-- limit can finish slightly above it. A record without a usable cost estimate
+-- (NULL, NaN or Infinity) keeps its stored estimated_cost untouched, and is
+-- counted toward the monthly total at a conservative per-unit reserve rather
+-- than as free or as an immediate lockout.
 CREATE TABLE public.spending_policy (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   default_monthly_limit_usd numeric CHECK (default_monthly_limit_usd IS NULL OR (default_monthly_limit_usd >= 0 AND default_monthly_limit_usd <= 1000000)),
@@ -59,17 +60,40 @@ BEGIN
   END IF;
   -- Usage records are inserted by members; a negative estimate never lowers
   -- spend. Records whose provider returned no cost (NULL) or an unusable value
-  -- (NaN) are counted separately: their real cost is unknown, so an active
-  -- limit fails safe and blocks new paid requests while any exist this month.
-  SELECT COALESCE(sum(GREATEST(estimated_cost, 0)) FILTER (WHERE estimated_cost IS NOT NULL AND estimated_cost <> 'NaN'), 0),
-         count(*) FILTER (WHERE estimated_cost IS NULL OR estimated_cost = 'NaN')
+  -- (NaN, +/-Infinity) stay NULL in usage_logs, and are counted here at a
+  -- conservative per-unit reserve (highest listed per-image price for the
+  -- model, or $1.00 fallback) so the limit may be reached early but not missed.
+  SELECT COALESCE(sum(
+           CASE
+             WHEN estimated_cost IS NOT NULL
+                  AND estimated_cost NOT IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+               THEN GREATEST(estimated_cost, 0)
+             ELSE (
+               CASE model
+                 WHEN 'gemini-3.1-flash-image-preview' THEN 0.162
+                 WHEN 'seedream-5.5' THEN 0.17
+                 WHEN 'gemini-3-pro-image-preview' THEN 0.30
+                 WHEN 'gemini-nano-banana-2.1' THEN 0.30
+                 WHEN 'gpt-image-2-beta' THEN 0.84
+                 WHEN 'gpt-image-2.5-sunburst' THEN 1.00
+                 WHEN 'gpt-image-2.6-sunburst' THEN 1.00
+                 WHEN 'gpt-image-2.6-flare' THEN 1.00
+                 ELSE 1.00
+               END
+             ) * GREATEST(COALESCE(image_count, 1), 1)
+           END
+         ), 0),
+         count(*) FILTER (
+           WHERE estimated_cost IS NULL
+              OR estimated_cost IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+         )
   INTO spent, unknown_cost
   FROM public.usage_logs WHERE user_id = target AND created_at >= period_start;
   RETURN jsonb_build_object(
     'userId', target, 'limitUsd', effective, 'spentUsd', spent, 'source', source,
     'workspaceLimitUsd', workspace_limit, 'periodStart', period_start,
     'unknownCostRequests', unknown_cost,
-    'blocked', effective IS NOT NULL AND (spent >= effective OR unknown_cost > 0)
+    'blocked', effective IS NOT NULL AND spent >= effective
   );
 END;
 $$;

@@ -114,7 +114,7 @@ Bu ayın tahmini harcamasını **AI settings** içinde görürsün (takvim ayı,
 
 Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kabul edilmiş işler yine tamamlanır; bu yüzden son istek harcamayı limitin biraz üzerine çıkarabilir.
 
-Bazı üretimlerin maliyeti kaydedilmez; örneğin Nano Banana 2.1'in kuyruğu nihai token kullanımını döndürmez. Bu üretimler hiçbir zaman ücretsiz sayılmaz: limiti olan bir hesapta bu ay böyle bir kayıt varsa yeni ücretli istekler gelecek aya kadar ya da hesabın limiti kalkana kadar (yönetici hesabı muaf tutar ya da masaüstü uygulamasında bütçeyi boşaltırsın) durur. Limiti yükseltmek bu duraklamayı kaldırmaz.
+Bazı üretimlerin maliyeti kaydedilmez; örneğin Nano Banana 2.1 ya da sağlayıcının kullanım bilgisi döndürmediği bir GPT Image sonucu. Bu kayıtların kullanım günlüğündeki maliyeti boş kalır, ancak aylık harcama toplamı bunları ücretsiz saymak ya da üretimi hemen durdurmak yerine modele göre yüksek tarafta tutulan sabit bir ihtiyat tutarıyla (listede olmayan modeller için 1,00 $ varsayılanla) hesaba katar. Harcama göstergesi ve limit mesajı kaç üretimin tahmini olarak sayıldığını belirtir; bu nedenle limite biraz erken ulaşılabilir ve limiti yükseltmek yeni istekleri yeniden açar.
 
 Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. OpenAI görsel, H3 ve metin isteklerinde bu kaydı sunucu yazar. fal.ai görsel, EvoLink, Seedance ve Gemini isteklerinde ise kaydı uygulama üretimden sonra yazar; değiştirilmiş bir istemci bu kaydı atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
 

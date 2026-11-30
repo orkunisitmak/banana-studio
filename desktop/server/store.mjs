@@ -10,6 +10,27 @@ const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
 const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gpt-6.2-sol']);
 const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
+// Mirrors public.get_spending_status: conservative per-unit reserves for
+// usage_logs rows without a usable cost (highest listed per-image price, or
+// $1.00 fallback). Stored estimated_cost stays untouched.
+export const UNKNOWN_COST_FALLBACK_USD = 1.00;
+export const UNKNOWN_COST_RESERVE_USD = Object.freeze({
+  'gemini-3.1-flash-image-preview': 0.162,
+  'seedream-5.5': 0.17,
+  'gemini-3-pro-image-preview': 0.30,
+  'gemini-nano-banana-2.1': 0.30,
+  'gpt-image-2-beta': 0.84,
+  'gpt-image-2.5-sunburst': 1.00,
+  'gpt-image-2.6-sunburst': 1.00,
+  'gpt-image-2.6-flare': 1.00,
+});
+const unknownCostReserve = row => {
+  const unit = typeof row.model === 'string' && Object.hasOwn(UNKNOWN_COST_RESERVE_USD, row.model)
+    ? UNKNOWN_COST_RESERVE_USD[row.model] : UNKNOWN_COST_FALLBACK_USD;
+  const raw = row.image_count == null || row.image_count === '' ? 1 : Number(row.image_count);
+  const count = Number.isFinite(raw) ? Math.max(1, Math.trunc(raw)) : 1;
+  return unit * count;
+};
 const clone = value => JSON.parse(JSON.stringify(value));
 const ownField = (row, field) => {
   if (typeof field !== 'string' || !/^[a-z_][a-z0-9_]*(?:->>?[a-z0-9_]+)*$/i.test(field)) throw new Error('Invalid field.');
@@ -187,15 +208,18 @@ export class LocalWorkspace {
     const periodStart=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1);
     const time=value=>typeof value==='number'?value:Date.parse(value);
     // Same rule as the hosted workspace: a missing or unusable cost (null,
-    // NaN, Infinity, text) is unknown, never free, and blocks under a budget.
+    // NaN, Infinity, text) stays untouched in usage_logs and is counted here at
+    // a conservative per-unit reserve rather than as free or an instant lockout.
     let spent=0,unknownCostRequests=0;
     for(const row of this.all('usage_logs')){
       if(!(time(row.created_at)>=periodStart))continue;
       const cost=row.estimated_cost==null||row.estimated_cost===''?NaN:Number(row.estimated_cost);
-      if(Number.isFinite(cost))spent+=Math.max(0,cost);else unknownCostRequests++;
+      if(Number.isFinite(cost))spent+=Math.max(0,cost);
+      else { unknownCostRequests++; spent+=unknownCostReserve(row); }
     }
+    if(Number.isFinite(spent))spent=Number(spent.toFixed(6));
     const limit=this.setting('spendingLimit')?.monthlyLimitUsd??null;
-    return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&(spent>=limit||unknownCostRequests>0)};
+    return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&spent>=limit};
   }
   job(id,value) {if(value!==undefined)this.db.prepare('INSERT OR REPLACE INTO jobs VALUES (?,?)').run(id,JSON.stringify(value));const row=this.db.prepare('SELECT payload FROM jobs WHERE id=?').get(id);return row?JSON.parse(row.payload):null;}
   pendingJobs() {return this.db.prepare('SELECT payload FROM jobs').all().map(r=>JSON.parse(r.payload)).filter(j=>!['completed','failed'].includes(j.state));}

@@ -59,7 +59,7 @@ export const parseErrorMessage = (error: unknown): GenerationErrorMessage => {
     || /\bstorage\b|\b(?:indexeddb|localstorage|sessionstorage|quotaexceedederror)\b|\bdisk (?:space|full)\b/.test(lower);
   // Checked before rate limits: the workspace's own budget, not a provider
   // quota. Match only the server's own code and message, never free provider text.
-  const spendingMessage = details.find(detail => /\bMonthly spending limit (?:reached \(\$\d|paused: \d+ generations? this month)/.test(detail));
+  const spendingMessage = details.find(detail => /\bMonthly spending limit reached \(\$\d/.test(detail));
   if (details.includes('SPENDING_LIMIT') || spendingMessage) {
     return { title: 'Spending Limit Reached', message: spendingMessage || message };
   }

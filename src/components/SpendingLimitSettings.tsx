@@ -21,13 +21,12 @@ export function SpendingMeter({ status, compact = false }: { status: SpendingSta
   const tone = share == null ? 'bg-violet-500' : blocked ? 'bg-red-500' : share >= 0.8 ? 'bg-amber-400' : 'bg-emerald-500';
   const label = status.limitUsd == null ? `${formatUsd(status.spentUsd)} this month` : `${formatUsd(status.spentUsd)} of ${formatUsd(status.limitUsd)} this month`;
   const unknown = status.unknownCostRequests;
-  // Under a limit, a generation without a recorded cost pauses new paid requests.
   const unknownNote = unknown > 0 && (compact
-    ? `+ ${unknown} unknown cost`
-    : `${unknown === 1 ? '1 generation this month has' : `${unknown} generations this month have`} no recorded cost.${status.limitUsd != null ? ' New paid generations are paused until next month or until this account no longer has a limit.' : ''}`);
+    ? `Includes ${unknown} estimated`
+    : `Includes ${unknown === 1 ? '1 generation' : `${unknown} generations`} counted at an estimate.`);
   return <div className={compact ? 'min-w-0' : 'min-w-0 space-y-1.5'}>
     <p className={`text-xs ${blocked ? 'text-red-300' : 'text-gray-300'}`}>{label}</p>
-    {unknownNote && <p className={`text-[11px] ${status.limitUsd != null ? 'text-amber-300' : 'text-gray-500'}`}>{unknownNote}</p>}
+    {unknownNote && <p className="text-[11px] text-gray-400">{unknownNote}</p>}
     {share != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={status.limitUsd ?? 0} aria-valuenow={status.spentUsd}
       className={`${compact ? 'mt-1 h-1 w-24' : 'h-1.5 w-full'} overflow-hidden rounded-full bg-white/10`}>
       <div className={`h-full ${tone}`} style={{ width: `${Math.round(share * 100)}%` }} />

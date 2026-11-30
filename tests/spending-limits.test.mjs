@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LocalWorkspace } from '../desktop/server/store.mjs';
+import { LocalWorkspace, UNKNOWN_COST_FALLBACK_USD, UNKNOWN_COST_RESERVE_USD } from '../desktop/server/store.mjs';
 import { setWorkspace, LOCAL_AUTH } from '../desktop/server/context.mjs';
 import { parseErrorMessage } from '../src/services/generationErrors.ts';
 
@@ -51,31 +51,29 @@ test('spending denial blocks only a reached limit and tolerates a missing migrat
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const createUserScopedClient=()=>{throw new Error("unused");};', loader: 'js' }));
     } }] });
   const { spendingDenial } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
-  assert.equal(spendingDenial({ data: { blocked: false, spentUsd: 9, limitUsd: 10 }, error: null }), null);
+  assert.equal(spendingDenial({ data: { blocked: false, spentUsd: 9, limitUsd: 10, unknownCostRequests: 2 }, error: null }), null);
   assert.equal(spendingDenial({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_spending_status' } }), null);
-  const denied = spendingDenial({ data: { blocked: true, spentUsd: '10.5', limitUsd: '10' }, error: null });
+  const denied = spendingDenial({ data: { blocked: true, spentUsd: '10.5', limitUsd: '10', unknownCostRequests: 0 }, error: null });
   assert.equal(denied.status, 402);
   assert.equal(denied.body.code, 'SPENDING_LIMIT');
+  assert.equal(denied.body.reason, 'limit');
   assert.match(denied.body.error, /\$10\.50 of \$10\.00/);
+  assert.doesNotMatch(denied.body.error, /counted at an estimate/);
+  assert.match(denied.body.error, /after the limit is raised/);
   assert.equal(spendingDenial({ data: null, error: { code: '42501', message: 'Application access required' } }).status, 503);
-  // Below the limit, generations without a recorded cost still block, and the
-  // message does not tell the member to raise a limit that is not the cause.
-  const unknown = spendingDenial({ data: { blocked: true, spentUsd: 2, limitUsd: 10, unknownCostRequests: 1 }, error: null });
-  assert.equal(unknown.status, 402);
-  assert.equal(unknown.body.code, 'SPENDING_LIMIT');
-  assert.equal(unknown.body.reason, 'unknown_cost');
-  assert.equal(unknown.body.unknownCostRequests, 1);
-  assert.match(unknown.body.error, /^Monthly spending limit paused: 1 generation this month has no recorded cost/);
-  assert.equal(parseErrorMessage({ status: 402, code: 'SPENDING_LIMIT', error: unknown.body.error }).title, 'Spending Limit Reached');
-  // Over the limit and with an unknown cost: raising the limit alone would not help.
-  const both = spendingDenial({ data: { blocked: true, spentUsd: 12, limitUsd: 10, unknownCostRequests: 1 }, error: null });
-  assert.equal(both.body.reason, 'unknown_cost');
-  assert.match(both.body.error, /^Monthly spending limit reached \(\$12\.00 of \$10\.00\), and 1 generation this month has no recorded cost\. Raising the limit does not resume/);
-  assert.doesNotMatch(both.body.error, /after the limit is raised/);
-  assert.equal(parseErrorMessage({ status: 402, code: 'SPENDING_LIMIT', error: both.body.error }).title, 'Spending Limit Reached');
-  const reached = spendingDenial({ data: { blocked: true, spentUsd: 12, limitUsd: 10, unknownCostRequests: 0 }, error: null });
-  assert.equal(reached.body.reason, 'limit');
-  assert.match(reached.body.error, /after the limit is raised/);
+  // When unknown-cost rows contributed conservative reserves to the total, the
+  // 402 notes how many generations were counted at an estimate and raising the
+  // limit still resumes generations.
+  const oneEstimated = spendingDenial({ data: { blocked: true, spentUsd: 10.3, limitUsd: 10, unknownCostRequests: 1 }, error: null });
+  assert.equal(oneEstimated.status, 402);
+  assert.equal(oneEstimated.body.code, 'SPENDING_LIMIT');
+  assert.equal(oneEstimated.body.reason, 'limit');
+  assert.equal(oneEstimated.body.unknownCostRequests, 1);
+  assert.equal(oneEstimated.body.error, 'Monthly spending limit reached ($10.30 of $10.00). This total includes 1 generation counted at an estimate. New generations resume next month or after the limit is raised.');
+  assert.equal(parseErrorMessage({ status: 402, code: 'SPENDING_LIMIT', error: oneEstimated.body.error }).title, 'Spending Limit Reached');
+  const manyEstimated = spendingDenial({ data: { blocked: true, spentUsd: 12, limitUsd: 10, unknownCostRequests: 3 }, error: null });
+  assert.match(manyEstimated.body.error, /This total includes 3 generations counted at an estimate\./);
+  assert.match(manyEstimated.body.error, /after the limit is raised/);
 });
 
 test('local budget counts this UTC month, ignores negative estimates and validates changes', async t => {
@@ -99,24 +97,60 @@ test('local budget counts this UTC month, ignores negative estimates and validat
   assert.equal(status.blocked, false);
 });
 
-test('a local generation without a usable cost is unknown, never free, under a budget', async t => {
+test('a local generation without a usable cost uses a conservative reserve without blocking outright', async t => {
   const store = workspace(t);
   const client = store.client(false);
   const monthStart = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1);
   await client.from('usage_logs').insert([
     { action: 'generate', model: 'synthetic', estimated_cost: 1 },
-    { action: 'generate', model: 'synthetic', estimated_cost: null, created_at: monthStart - 1 },
+    { action: 'generate', model: 'gemini-nano-banana-2.1', estimated_cost: null, created_at: monthStart - 1 },
   ]);
   let status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'limit', p_limit_usd: 10 })).data;
   assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [1, 0, false], 'last month does not count');
   await client.from('usage_logs').insert([
-    { action: 'generate', model: 'gemini-nano-banana-2.1', estimated_cost: null },
-    { action: 'generate', model: 'synthetic', estimated_cost: 'Infinity' },
+    { action: 'generate', model: 'gemini-nano-banana-2.1', image_count: 1, estimated_cost: null },
+    { action: 'generate', model: 'gpt-image-2.5-sunburst', image_count: 1, estimated_cost: null },
+    { action: 'generate', model: 'seedream-5.5', image_count: 2, estimated_cost: null },
+    { action: 'generate', model: 'synthetic', image_count: 0, estimated_cost: 'Infinity' },
   ]);
+  // 1.00 recorded + 0.30 (Nano Banana 2.1) + 1.00 (GPT Image 2.5) + 2*0.17 (Seedream) + 1.00 (fallback) = 3.64.
   status = (await client.rpc('get_spending_status')).data;
-  assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [1, 2, true]);
+  assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [3.64, 4, false]);
+  // Stored usage_logs keep estimated_cost NULL; reserves apply only to the spending sum.
+  const storedNulls = store.all('usage_logs').filter(row => row.estimated_cost === null);
+  assert.equal(storedNulls.length, 4);
+  status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'limit', p_limit_usd: 3.64 })).data;
+  assert.equal(status.blocked, true, 'reserve total blocks once it reaches the limit');
+  status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'limit', p_limit_usd: 4 })).data;
+  assert.equal(status.blocked, false, 'raising the limit above the reserve total unblocks');
   status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'none', p_limit_usd: null })).data;
-  assert.deepEqual([status.unknownCostRequests, status.blocked], [2, false], 'without a budget nothing is blocked');
+  assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [3.64, 4, false], 'without a budget nothing is blocked');
+});
+
+test('local reserve addition avoids binary floating-point drift at the limit boundary', async t => {
+  const store = workspace(t);
+  const client = store.client(false);
+  await client.from('usage_logs').insert([
+    { action: 'generate', model: 'gemini-nano-banana-2.1', image_count: 1, estimated_cost: null },
+    { action: 'generate', model: 'gemini-nano-banana-2.1', image_count: 1, estimated_cost: null },
+    { action: 'generate', model: 'gemini-nano-banana-2.1', image_count: 1, estimated_cost: null },
+  ]);
+  const status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'limit', p_limit_usd: 0.9 })).data;
+  assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [0.9, 3, true]);
+});
+
+test('SQL and desktop conservative reserve tables match', () => {
+  const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261031120000_spending_limits.sql'), 'utf8');
+  const caseBlock = sql.match(/CASE model([\s\S]*?)END/);
+  assert.ok(caseBlock, 'CASE model block missing in SQL migration');
+  const sqlReserves = {};
+  for (const [, model, value] of caseBlock[1].matchAll(/WHEN '([^']+)' THEN ([0-9.]+)/g)) {
+    sqlReserves[model] = Number(value);
+  }
+  const fallback = caseBlock[1].match(/ELSE ([0-9.]+)/);
+  assert.ok(fallback, 'ELSE fallback missing in SQL migration');
+  assert.deepEqual(sqlReserves, { ...UNKNOWN_COST_RESERVE_USD });
+  assert.equal(Number(fallback[1]), UNKNOWN_COST_FALLBACK_USD);
 });
 
 test('a reached local budget stops a paid route before it reaches the provider', async t => {
@@ -166,12 +200,31 @@ test('typed limits accept dollar amounts and reject ambiguous input', async () =
   assert.deepEqual(['12,50', '1,25', '1,2345', ',100', '1,,000', '1,000,00'].map(parseLimitInput), Array(6).fill(undefined));
   const status = normalizeSpendingStatus({ limitUsd: '10', spentUsd: '12.5', source: 'bogus', blocked: false });
   assert.deepEqual([status.limitUsd, status.spentUsd, status.source, status.blocked], [10, 12.5, 'none', true]);
-  const unknown = normalizeSpendingStatus({ limitUsd: 10, spentUsd: 1, unknownCostRequests: 2, source: 'workspace', blocked: false });
-  assert.deepEqual([unknown.unknownCostRequests, unknown.blocked], [2, true]);
+  const estimatedBelow = normalizeSpendingStatus({ limitUsd: 10, spentUsd: 4.3, unknownCostRequests: 2, source: 'workspace', blocked: false });
+  assert.deepEqual([estimatedBelow.unknownCostRequests, estimatedBelow.blocked], [2, false]);
+  const estimatedAtLimit = normalizeSpendingStatus({ limitUsd: 10, spentUsd: 10.3, unknownCostRequests: 2, source: 'workspace', blocked: false });
+  assert.deepEqual([estimatedAtLimit.unknownCostRequests, estimatedAtLimit.blocked], [2, true]);
   assert.equal(normalizeSpendingStatus({ limitUsd: null, spentUsd: 1, unknownCostRequests: 2 }).blocked, false);
   assert.equal(spendingShare(status), 1);
   assert.equal(spendingShare({ limitUsd: null, spentUsd: 3 }), null);
   assert.equal(spendingShare({ limitUsd: 0, spentUsd: 0 }), 1);
+});
+
+test('SpendingMeter notes generations counted at an estimate', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const bundle = await build({ entryPoints: [path.join(root, 'src/components/SpendingLimitSettings.tsx')], bundle: true, write: false, format: 'esm', platform: 'node',
+    plugins: [{ name: 'stub', setup(b) {
+      b.onResolve({ filter: /\/authService$/ }, () => ({ path: 'authService', namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const supabase={};', loader: 'js' }));
+      b.onResolve({ filter: /^[^./]/ }, a => (a.path.startsWith('node:') ? undefined : { path: import.meta.resolve(a.path), external: true }));
+    } }] });
+  const { SpendingMeter } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+  const base = { userId: 'u1', limitUsd: 10, spentUsd: 4.3, source: 'workspace', workspaceLimitUsd: 10, periodStart: '', blocked: false };
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 0 } })), /estimate/i);
+  assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 1 } })), /Includes 1 generation counted at an estimate\./);
+  assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 3 } })), /Includes 3 generations counted at an estimate\./);
+  assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 2 }, compact: true })), /Includes 2 estimated/);
 });
 
 // The limit lives in the shared admission that every paid route already

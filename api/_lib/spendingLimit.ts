@@ -23,27 +23,21 @@ export function spendingDenial(result: StatusResult): { status: number; body: Re
   if (!result.data?.blocked) return null;
   const spentUsd = Number(result.data.spentUsd) || 0, limitUsd = Number(result.data.limitUsd) || 0;
   const unknownCostRequests = Math.max(0, Math.floor(Number(result.data.unknownCostRequests) || 0));
-  // A generation without a recorded cost blocks at any limit, so raising the
-  // limit never lifts it. Whenever one exists, the message says what does.
-  const unknown = unknownCostRequests > 0;
-  const generations = unknownCostRequests === 1 ? '1 generation this month has' : `${unknownCostRequests} generations this month have`;
-  const reached = spentUsd >= limitUsd;
+  const estimateNote = unknownCostRequests > 0
+    ? ` This total includes ${unknownCostRequests === 1 ? '1 generation' : `${unknownCostRequests} generations`} counted at an estimate.`
+    : '';
   return { status: 402, body: {
     code: SPENDING_LIMIT_CODE,
-    error: unknown && reached
-      ? `Monthly spending limit reached (${usd(spentUsd)} of ${usd(limitUsd)}), and ${generations} no recorded cost. Raising the limit does not resume generations; they resume next month or once this account no longer has a limit.`
-      : unknown
-        ? `Monthly spending limit paused: ${generations} no recorded cost, so spend against the ${usd(limitUsd)} limit cannot be checked. New generations resume next month or once this account no longer has a limit.`
-        : `Monthly spending limit reached (${usd(spentUsd)} of ${usd(limitUsd)}). New generations resume next month or after the limit is raised.`,
-    reason: unknown ? 'unknown_cost' : 'limit',
+    error: `Monthly spending limit reached (${usd(spentUsd)} of ${usd(limitUsd)}).${estimateNote} New generations resume next month or after the limit is raised.`,
+    reason: 'limit',
     spentUsd, limitUsd, unknownCostRequests,
   } };
 }
 
 /**
- * Paid submissions stop once this month's recorded spend reaches the caller's
- * limit, or while a generation without a recorded cost exists this month.
- * Status, polling and recovery routes stay available so work that was
+ * Paid submissions stop once this month's spend (including conservative
+ * reserves for generations without a recorded cost) reaches the caller's
+ * limit. Status, polling and recovery routes stay available so work that was
  * already accepted can finish.
  */
 export async function requireSpendingAllowance(req: VercelRequest, res: VercelResponse): Promise<boolean> {

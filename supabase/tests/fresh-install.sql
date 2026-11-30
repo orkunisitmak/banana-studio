@@ -254,28 +254,40 @@ DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGI
  IF (public.get_spending_status(member)->>'limitUsd') IS NOT NULL THEN RAISE EXCEPTION 'Workspace limit was not removed';END IF;
 END $$;
 RESET ROLE;
--- A generation whose provider returned no cost is never treated as free:
--- under an active limit it blocks new paid requests until the month ends or
--- the account is exempted. Last month's unknown costs no longer count.
+-- A generation whose provider returned no cost is counted toward the monthly
+-- total at a conservative per-model reserve (or $1.00 fallback) while keeping
+-- estimated_cost NULL in usage_logs. Last month's unknown costs do not count.
 INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
- ('00000000-0000-4000-8000-000000000002','generate','synthetic-unknown',1,NULL,date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 second');
+ ('00000000-0000-4000-8000-000000000002','generate','gemini-nano-banana-2.1',1,NULL,date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 second');
 SET ROLE authenticated;
 DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGIN
  s:=public.set_spending_limit('account',member,'limit',10);
- IF (s->>'unknownCostRequests')::int<>0 OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Last month''s unknown cost counted: %',s;END IF;
+ IF (s->>'unknownCostRequests')::int<>0 OR (s->>'spentUsd')::numeric<>4 OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Last month''s unknown cost counted: %',s;END IF;
 END $$;
 RESET ROLE;
 INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
- ('00000000-0000-4000-8000-000000000002','generate','synthetic-unknown',1,NULL,now()),
- ('00000000-0000-4000-8000-000000000002','generate','synthetic-nan',1,'NaN',now());
+ ('00000000-0000-4000-8000-000000000002','generate','gemini-nano-banana-2.1',1,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','gpt-image-2.5-sunburst',1,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','seedream-5.5',2,NULL,now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic-nan',1,'NaN',now()),
+ ('00000000-0000-4000-8000-000000000002','generate','synthetic-inf',0,'Infinity',now());
 SET ROLE authenticated;
 DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; s jsonb; BEGIN
+ -- 4.00 recorded + 0.30 (Nano Banana 2.1) + 1.00 (GPT Image 2.5) + 2*0.17 (Seedream) + 1.00 (NaN fallback) + 1.00 (Infinity fallback) = 7.64.
  s:=public.get_spending_status(member);
- IF (s->>'unknownCostRequests')::int<>2 OR (s->>'spentUsd')::numeric<>4 OR NOT (s->>'blocked')::boolean
-  THEN RAISE EXCEPTION 'Unknown-cost generations did not block an active limit: %',s;END IF;
+ IF (s->>'unknownCostRequests')::int<>5 OR (s->>'spentUsd')::numeric<>7.64 OR (s->>'blocked')::boolean
+  THEN RAISE EXCEPTION 'Unknown-cost conservative reserve status is incorrect under $10 limit: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'limit',7.64);
+ IF NOT (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Reserve total did not block at the limit: %',s;END IF;
+ s:=public.set_spending_limit('account',member,'limit',8);
+ IF (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Raising limit above reserve total did not unblock: %',s;END IF;
  s:=public.set_spending_limit('account',member,'exempt',NULL);
  IF (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Unknown cost blocked an exempt account: %',s;END IF;
  s:=public.set_spending_limit('account',member,'inherit',NULL);
  IF s->>'limitUsd' IS NOT NULL OR (s->>'blocked')::boolean THEN RAISE EXCEPTION 'Unknown cost blocked an account without a limit: %',s;END IF;
 END $$;
 RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.usage_logs WHERE user_id='00000000-0000-4000-8000-000000000002' AND estimated_cost IS NULL)<>4
+  THEN RAISE EXCEPTION 'usage_logs.estimated_cost did not stay NULL';END IF;
+END $$;

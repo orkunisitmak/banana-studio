@@ -11,7 +11,7 @@ export interface SpendingStatus {
   source: SpendingSource;
   workspaceLimitUsd: number | null;
   periodStart: string;
-  /** This month's generations without a recorded cost. Under a limit they block new paid requests. */
+  /** This month's generations without a recorded cost; counted in spentUsd at a conservative reserve. */
   unknownCostRequests: number;
   blocked: boolean;
 }
@@ -35,8 +35,8 @@ export const normalizeSpendingStatus = (value: unknown): SpendingStatus => {
     workspaceLimitUsd: amount(row.workspaceLimitUsd),
     periodStart: typeof row.periodStart === 'string' ? row.periodStart : '',
     unknownCostRequests,
-    // Mirrors the server: an unknown cost is never treated as free under a limit.
-    blocked: limitUsd != null && (spentUsd >= limitUsd || unknownCostRequests > 0),
+    // Mirrors the server: unknown-cost rows are already included in spentUsd at a conservative reserve.
+    blocked: limitUsd != null && spentUsd >= limitUsd,
   };
 };
 

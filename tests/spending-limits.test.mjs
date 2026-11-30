@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalWorkspace, UNKNOWN_COST_FALLBACK_USD, UNKNOWN_COST_RESERVE_USD } from '../desktop/server/store.mjs';
@@ -211,15 +212,17 @@ test('typed limits accept dollar amounts and reject ambiguous input', async () =
 });
 
 test('SpendingMeter notes generations counted at an estimate', async () => {
-  const React = (await import('react')).default;
-  const { renderToStaticMarkup } = await import('react-dom/server');
-  const bundle = await build({ entryPoints: [path.join(root, 'src/components/SpendingLimitSettings.tsx')], bundle: true, write: false, format: 'esm', platform: 'node',
+  const req = createRequire(import.meta.url);
+  const React = req('react');
+  const { renderToStaticMarkup } = req('react-dom/server');
+  const bundle = await build({ entryPoints: [path.join(root, 'src/components/SpendingLimitSettings.tsx')], bundle: true, write: false, format: 'cjs', platform: 'node', packages: 'external', logLevel: 'silent',
     plugins: [{ name: 'stub', setup(b) {
-      b.onResolve({ filter: /\/authService$/ }, () => ({ path: 'authService', namespace: 'stub' }));
+      b.onResolve({ filter: /[\\/]authService$/ }, () => ({ path: 'authService', namespace: 'stub' }));
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const supabase={};', loader: 'js' }));
-      b.onResolve({ filter: /^[^./]/ }, a => (a.path.startsWith('node:') ? undefined : { path: import.meta.resolve(a.path), external: true }));
     } }] });
-  const { SpendingMeter } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', bundle.outputFiles[0].text)(mod, mod.exports, req);
+  const { SpendingMeter } = mod.exports;
   const base = { userId: 'u1', limitUsd: 10, spentUsd: 4.3, source: 'workspace', workspaceLimitUsd: 10, periodStart: '', blocked: false };
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 0 } })), /estimate/i);
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 1 } })), /Includes 1 generation counted at an estimate\./);

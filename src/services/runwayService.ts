@@ -1,3 +1,4 @@
+import { normalizeReferenceImageBlob } from '../lib/references/mediaMimeType';
 import { selectProvider } from './providerRouting';
 import { videoProviderName } from '../lib/video/videoProviderName';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
@@ -76,11 +77,11 @@ const resolveImageUrl = async (img: ReferenceImage, maxBytes = 30 * 1024 * 1024)
     const response = await fetch(img.data);
     if (!response.ok) throw new Error('Could not read the reference image. Attach it again.');
     const blob = await response.blob();
-    const mime = blob.type || img.mimeType;
-    if (!blob.size || blob.size > maxBytes || !/^image\/[a-z0-9.+-]+$/i.test(mime)) throw new Error('Invalid or oversized reference image.');
-    return uploadBlobToPublicUrl(blob, mime, 'vref', mime.split('/')[1].replace('jpeg','jpg'));
+    if (!blob.size || blob.size > maxBytes) throw new Error('Invalid or oversized reference image.');
+    const normalized = await normalizeReferenceImageBlob(blob, blob.type && blob.type !== 'application/octet-stream' ? blob.type : img.mimeType);
+    return uploadBlobToPublicUrl(normalized, normalized.type, 'vref', normalized.type.split('/')[1].replace('jpeg','jpg'), { throwOnError: true });
   }
-  return uploadBase64ToPublicUrl(img.data, img.mimeType || 'image/jpeg', 'vref');
+  return uploadBase64ToPublicUrl(img.data, img.mimeType || '', 'vref', { throwOnError: true });
 };
 
 const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url);

@@ -1,3 +1,4 @@
+import { getMediaMimeType, normalizeReferenceImageBlob } from '../lib/references/mediaMimeType';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
@@ -134,11 +135,15 @@ export const uploadBlobToPublicUrl = async (
   mimeType?: string,
   prefix = 'asset',
   fallbackExtension = 'bin',
-  options?: { expectedUserId?: string; onUploadPath?: (path: string) => void },
+  options?: { expectedUserId?: string; onUploadPath?: (path: string) => void; throwOnError?: boolean },
 ): Promise<string | null> => {
   if (!supabase) return null;
   try {
-    const contentType = mimeType || blob.type || 'application/octet-stream';
+    const filename = typeof File !== 'undefined' && blob instanceof File ? blob.name : undefined;
+    const contentType = getMediaMimeType({ type: mimeType || blob.type }, filename);
+    if (!/^(image|video|audio)\//.test(contentType)) {
+      throw new Error(`Unsupported media type: ${contentType}. Choose a recognized image, video or audio file.`);
+    }
     const ext = getStorageExtension(contentType, fallbackExtension);
     const userId = await bindMediaSession();
     if (!userId || (options?.expectedUserId && userId !== options.expectedUserId)) return null;
@@ -156,12 +161,14 @@ export const uploadBlobToPublicUrl = async (
 
     if (error) {
       console.warn('Upload blob failed:', error.message);
+      if (options?.throwOnError) throw new Error(`Upload rejected for ${contentType}: ${error.message}`);
       return null;
     }
 
     return await createMediaAccessUrl(path, true) || null;
   } catch (e: any) {
     console.warn('uploadBlobToPublicUrl error:', e.message);
+    if (options?.throwOnError) throw new Error(`Media upload failed: ${e instanceof Error ? e.message : 'Unknown storage error'}`);
     return null;
   }
 };
@@ -246,7 +253,12 @@ export const uploadVideoBlobToPublicUrl = async (
   }
 };
 
-export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: string, prefix = 'ref'): Promise<string | null> => {
+export const uploadBase64ToPublicUrl = async (
+  base64Data: string,
+  mimeType: string,
+  prefix = 'ref',
+  options?: { throwOnError?: boolean },
+): Promise<string | null> => {
   if (!supabase) return null;
   try {
     let raw = base64Data;
@@ -254,11 +266,11 @@ export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: stri
     const byteChars = atob(raw);
     const byteArray = new Uint8Array(byteChars.length);
     for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
-    const blob = new Blob([byteArray], { type: mimeType });
-
-    return uploadBlobToPublicUrl(blob, mimeType, prefix, 'jpg');
+    const blob = await normalizeReferenceImageBlob(new Blob([byteArray], { type: mimeType }));
+    return await uploadBlobToPublicUrl(blob, blob.type, prefix, 'jpg', options);
   } catch (e: any) {
     console.warn('uploadBase64ToPublicUrl error:', e.message);
+    if (options?.throwOnError) throw e;
     return null;
   }
 };
@@ -327,6 +339,7 @@ async function saveGenerationReference(
   mediaId: string,
   userId: string,
   assertSameUser: () => Promise<void>,
+  preparedBlob?: Blob,
 ) {
   if (typeof ref.data !== 'string' || !ref.data.trim()) {
     throw new Error(`Reference image ${ref.id || 'unknown'} has no source data and was not saved.`);
@@ -344,7 +357,7 @@ async function saveGenerationReference(
   }
   await assertSameUser();
   const bucket = supabase.storage.from(MEDIA_BUCKET_NAME);
-  let blob: Blob | undefined;
+  let blob: Blob | undefined = preparedBlob;
   let storedType: string | undefined;
   if (source && !isLocalWorkspace()) {
     // A storage copy preserves its source bytes and Content-Type. Draft MIME
@@ -356,13 +369,17 @@ async function saveGenerationReference(
     const { data, error } = await bucket.download(source);
     if (error || !data) throw new Error('The local reference image is unavailable.');
     blob = data;
-  } else {
+  } else if (!blob) {
     const response = await fetch(ref.data);
     if (!response.ok) throw new Error('The reference image could not be read.');
     blob = await response.blob();
   }
-  if (blob && !blob.size) throw new Error('The reference image is empty.');
-  const contentType = (storedType || blob?.type || '').split(';')[0].trim().toLowerCase();
+  if (blob) {
+    if (!blob.size) throw new Error('The reference image is empty.');
+    const observedMime = blob.type.split(';', 1)[0].trim().toLowerCase();
+    blob = await normalizeReferenceImageBlob(blob, observedMime && observedMime !== 'application/octet-stream' ? observedMime : ref.mimeType);
+  }
+  const contentType = (blob?.type || storedType || '').split(';')[0].trim().toLowerCase();
   const mimeType = contentType.startsWith('image/') ? contentType : referenceFormats.get(sourceExt) || ref.mimeType;
   const subtype = mimeType?.split('/')[1];
   const canonicalExt = subtype === 'jpeg' ? 'jpg' : subtype || '';
@@ -1351,6 +1368,19 @@ const saveVideoWithoutQueue = async (
     let thumbnailUrl = media.thumbnailUrl;
     let uploadedThumbnailPath: string | null = media.thumbnailPath || null;
 
+    // Reject invalid local references before uploading a potentially large video.
+    // Keep the normalized blobs for persistence; stored HTTP references stay URLs.
+    const referenceBlobs = new Map<GeneratedMedia['referenceImages'][number], Blob>();
+    await Promise.all((media.referenceImages || []).map(async ref => {
+      if (!ref.data?.trim() || isPublicHttpUrl(ref.data)) return;
+      const response = await fetch(ref.data);
+      if (!response.ok) throw new Error('The reference image could not be read.');
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('The reference image is empty.');
+      const observedMime = blob.type.split(';', 1)[0].trim().toLowerCase();
+      referenceBlobs.set(ref, await normalizeReferenceImageBlob(blob, observedMime && observedMime !== 'application/octet-stream' ? observedMime : ref.mimeType));
+    }));
+
     const transferKey = `${userId}:${media.id}`;
     const previousTransfer = completedVideoTransfers.get(transferKey);
     // Another source overwrites the same stored file, so its entry no longer describes it.
@@ -1589,7 +1619,7 @@ const saveVideoWithoutQueue = async (
     const visibleRefs = media.referenceImages || [];
     const sourceRefs = visibleRefs.length ? visibleRefs : existingReferenceImages || [];
     const finalReferenceImages = await Promise.all(sourceRefs.map(ref => {
-      if (typeof ref.data === 'string' && ref.data.trim()) return saveGenerationReference(ref, media.id, userId, assertSameUser);
+      if (typeof ref.data === 'string' && ref.data.trim()) return saveGenerationReference(ref, media.id, userId, assertSameUser, referenceBlobs.get(ref));
       const stored = existingReferenceImages?.find(item => item?.id === ref.id);
       if (!stored) throw new Error('A video reference is missing its source data.');
       const merged = { ...stored, ...ref, data: stored.data };
@@ -2586,6 +2616,7 @@ export const saveTemplate = async (template: Template): Promise<Template> => {
       const url = await uploadBlobToPublicUrl(blob, reference.mimeType || blob.type, 'template_audio', 'bin', {
         expectedUserId: operationUserId || undefined,
         onUploadPath: path => uploadPaths.push(path),
+        throwOnError: true,
       });
       if (await bindMediaSession() !== operationUserId) throw new Error('The template account changed.');
       if (!url) throw new Error('Template audio could not be uploaded. Your draft is unchanged; try again.');

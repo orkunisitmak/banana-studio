@@ -94,9 +94,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (provider === 'fal') await persistFalFailure(prepareTaskRegistry, user.id, taskId, status, error, actualCostUsd);
       return res.status(200).json({status,error,actualCostUsd});
     };
-    if (['error','failed','canceled','cancelled','expired'].includes(String(data?.status).toLowerCase()))
-      return fail(/^cancel/i.test(data.status) ? 'CANCELLED' : 'FAILED', 'The provider could not generate this video. Check its task history.');
-    const state = String(data?.status || '').toLowerCase();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return res.status(502).json({ error: 'Video status is temporarily unavailable.', retryable: true });
+    const state = typeof data.status === 'string' ? data.status.trim().toLowerCase() : '';
+    if (!state) return res.status(502).json({ error: 'Video status is temporarily unavailable.', retryable: true });
+    if (['error','failed','canceled','cancelled','expired'].includes(state))
+      return fail(state === 'cancelled' || state === 'canceled' ? 'CANCELLED' : 'FAILED', state === 'cancelled' || state === 'canceled' ? 'The provider cancelled this video. Check its task history.' : 'The provider could not generate this video. Check its task history.');
     if (['in_queue','queued','pending','in_progress','processing','running'].includes(state)) return res.status(200).json({status:'RUNNING',progress:['in_queue','queued','pending'].includes(state) ? .05 : .5});
     if (state !== 'completed') return res.status(503).json({error:'The provider returned an unknown video status.',retryable:true});
     if (provider === 'fal') {

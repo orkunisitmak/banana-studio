@@ -27,7 +27,7 @@ export function SpendingMeter({ status, compact = false }: { status: SpendingSta
   return <div className={compact ? 'min-w-0' : 'min-w-0 space-y-1.5'}>
     <p className={`text-xs ${blocked ? 'text-red-300' : 'text-gray-300'}`}>{label}</p>
     {unknownNote && <p className="text-[11px] text-gray-400">{unknownNote}</p>}
-    {share != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={status.limitUsd ?? 0} aria-valuenow={status.spentUsd}
+    {share != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={label}
       className={`${compact ? 'mt-1 h-1 w-24' : 'h-1.5 w-full'} overflow-hidden rounded-full bg-white/10`}>
       <div className={`h-full ${tone}`} style={{ width: `${Math.round(share * 100)}%` }} />
     </div>}
@@ -39,8 +39,8 @@ export function useSpendingStatus(enabled: boolean) {
   const [status, setStatus] = useState<SpendingStatus | null>(null);
   useEffect(() => {
     if (!enabled) { setStatus(null); return; }
-    let active = true;
-    const refresh = () => { loadSpendingStatus().then(value => { if (active) setStatus(value); }).catch(() => { /* The meter stays hidden; the server still enforces the limit. */ }); };
+    let active = true, seq = 0;
+    const refresh = () => { const id = ++seq; loadSpendingStatus().then(value => { if (active && id === seq) setStatus(value); }).catch(() => { /* The meter stays hidden; the server still enforces the limit. */ }); };
     refresh();
     const timer = window.setInterval(refresh, 60_000);
     window.addEventListener(SPENDING_CHANGED_EVENT, refresh);

@@ -228,6 +228,10 @@ test('SpendingMeter notes generations counted at an estimate', async () => {
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 1 } })), /Includes 1 generation counted at an estimate\./);
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 3 } })), /Includes 3 generations counted at an estimate\./);
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 2 }, compact: true })), /Includes 2 estimated/);
+  const over = renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, spentUsd: 12, limitUsd: 10, unknownCostRequests: 0 } }));
+  assert.match(over, /aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="\$12\.00 of \$10\.00 this month"/);
+  const zero = renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, spentUsd: 0, limitUsd: 0, unknownCostRequests: 0 } }));
+  assert.match(zero, /aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="\$0\.00 of \$0\.00 this month"/);
 });
 
 // The limit lives in the shared admission that every paid route already

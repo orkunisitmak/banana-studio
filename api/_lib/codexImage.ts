@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { ChatPart } from './textRouting.js';
+import type { OPENAI_TEXT_MODEL, OpenAIReasoningEffort } from '../../src/lib/prompts/openaiText.js';
 
 /** GPT Image through the official Codex CLI signed in with a ChatGPT plan.
  * Desktop only: the app never reads or forwards Codex credentials; it runs
@@ -104,12 +106,20 @@ export const codexArguments = (imagePaths: string[], workingDirectory: string): 
 ];
 
 const runCodex = (binary: string, args: string[], prompt: string, signal?: AbortSignal) => new Promise<{ threadId: string; message: string }>((resolve, reject) => {
+  signal?.throwIfAborted();
   // The prompt goes through stdin, never through a shell or the argument list.
   const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: codexEnvironment(binary) });
   let threadId = '', message = '', failure = '', lastError = '', buffer = '', stderr = '';
-  const stop = (error: Error) => { child.kill('SIGTERM'); reject(error); };
-  const timer = setTimeout(() => stop(Object.assign(new Error('Codex did not finish the image in time.'), { name: 'TimeoutError' })), TIMEOUT_MS);
-  const abort = () => stop(Object.assign(new Error('The image request was cancelled.'), { name: 'AbortError' }));
+  let stopped: Error | undefined;
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = (error: Error) => {
+    if (stopped) return;
+    stopped = error;
+    child.kill('SIGTERM');
+    killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+  };
+  const timer = setTimeout(() => stop(Object.assign(new Error('Codex did not finish in time.'), { name: 'TimeoutError' })), TIMEOUT_MS);
+  const abort = () => stop(Object.assign(new Error('The Codex request was cancelled.'), { name: 'AbortError' }));
   signal?.addEventListener('abort', abort, { once: true });
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
@@ -127,9 +137,10 @@ const runCodex = (binary: string, args: string[], prompt: string, signal?: Abort
     }
   });
   child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
-  child.on('error', error => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(error); });
+  child.on('error', error => { stopped ??= error; });
   child.on('close', code => {
-    clearTimeout(timer); signal?.removeEventListener('abort', abort);
+    clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort);
+    if (stopped) return reject(stopped);
     if (failure) return reject(new Error(failure));
     if (code !== 0) return reject(new Error(lastError || `Codex exited with code ${code}. ${stderr.trim().split('\n').at(-1) || ''}`.trim()));
     if (!/^[a-zA-Z0-9-]{1,128}$/.test(threadId)) return reject(new Error('Codex did not report a session.'));
@@ -146,6 +157,40 @@ const writeReference = (directory: string, value: string, index: number): string
   fs.writeFileSync(file, Buffer.from(match[2], 'base64'), { mode: 0o600 });
   return file;
 };
+
+export async function requestCodexText(
+  { model, instructions, content, reasoningEffort, schema }: {
+    model: typeof OPENAI_TEXT_MODEL;
+    instructions: string;
+    content: ChatPart[];
+    reasoningEffort: OpenAIReasoningEffort;
+    schema?: object;
+  },
+  signal: AbortSignal,
+) {
+  const binary = findCodexBinary();
+  if (!binary || !hasChatGPTLogin()) throw new Error('Codex ChatGPT login is unavailable.');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-codex-text-'));
+  try {
+    const images: string[] = [];
+    const parts = content.map(part => {
+      if (part.type === 'text') return part.text;
+      images.push(writeReference(directory, part.image_url.url, images.length));
+      return `[Attached Image ${images.length}]`;
+    });
+    const schemaPath = path.join(directory, 'output-schema.json');
+    if (schema) fs.writeFileSync(schemaPath, JSON.stringify(schema), { mode: 0o600 });
+    const args = [
+      '-a', 'never', ...codexArguments(images, directory).slice(0, -1),
+      '--ephemeral', '--ignore-rules', '--disable', 'shell_tool', '--disable', 'image_generation',
+      '-m', model, '-c', `model_reasoning_effort="${reasoningEffort}"`, '-c', 'web_search="disabled"',
+      ...(schema ? ['--output-schema', schemaPath] : []), '-',
+    ];
+    return await runCodex(binary, args, [instructions, ...parts].join('\n\n'), signal);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
 
 /** Returns the same response shape as the API routes: `{ data: [{ b64_json }] }`. */
 export async function requestCodexImage(input: Record<string, any>, imageData: (url: string) => Promise<string>, signal?: AbortSignal): Promise<Response> {

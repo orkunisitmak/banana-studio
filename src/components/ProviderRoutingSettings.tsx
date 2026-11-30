@@ -116,6 +116,6 @@ export function ProviderRoutingSettings() {
       <p className="my-3 text-xs text-gray-400">Apply a provider or turn a model off for everyone. Let people choose restores their saved routes. A personal Off still blocks new requests.</p>
       {Object.keys(MODELS).map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     </details>}
-    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key. {isLocalWorkspace() && <>GPT Image 2.5 can also use your ChatGPT plan through the Codex CLI after <code>codex login</code>.</>}</p>
+    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key. {isLocalWorkspace() && <>GPT Image 2.5 and GPT-6.2 Sol can also use your ChatGPT plan through the Codex CLI after <code>codex login</code>.</>}</p>
   </section>;
 }

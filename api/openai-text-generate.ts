@@ -6,6 +6,7 @@ import { startOpenAIRequest, startPaidRequest, openAIErrorMessage } from './_lib
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { chatContent, evoReferenceUrl, routedChatError, vendorCost } from './_lib/textRouting.js';
 import { PROVIDER_KEYS } from '../src/lib/providers.js';
+import { requestCodexText } from './_lib/codexImage.js';
 import { buildBrainstormOutputFormat, brainstormOutputInstruction, isBrainstormCount, YOUTUBE_ANALYSIS_FORMAT, normalizeBrainstormOutput } from './_lib/textOutputFormats.js';
 
 export const config = { maxDuration: 300 };
@@ -46,14 +47,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!references) return res.status(400).json({ error: 'Unsupported reference content. Use text or JPEG, PNG, WebP images.' });
   const vendor = await admitProvider(req, res, OPENAI_TEXT_MODEL, body.provider);
   if (!vendor) return;
-  if (vendor !== 'openai' && vendor !== 'evolink') return res.status(409).json({ error: 'This provider requires the chat endpoint.' });
-  const key = process.env[PROVIDER_KEYS[vendor]]?.trim();
-  if (!key) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
-  const guard = vendor === 'openai' ? await startOpenAIRequest(req, res, user, 'text') : await startPaidRequest(req, res, user, 'text', vendor);
+  if (vendor !== 'openai' && vendor !== 'evolink' && vendor !== 'codex') return res.status(409).json({ error: 'This provider requires the chat endpoint.' });
+  const key = vendor === 'codex' ? '' : process.env[PROVIDER_KEYS[vendor]]?.trim() || '';
+  if (vendor !== 'codex' && !key) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
+  const guard = vendor === 'evolink' ? await startPaidRequest(req, res, user, 'text', vendor) : await startOpenAIRequest(req, res, user, 'text');
   if (!guard) return;
   let providerRequestId: string | null = null;
   let providerStatus: number | undefined;
   let outcome: 'completed' | 'failed' = 'failed';
+
+  const brainstorm = usageContext.action === 'brainstorm';
+  const instructions = analysisFormat
+    ? 'Prepare the requested factual episode analysis using only the verified footage observations. Do not claim to watch a video yourself or invent events, identities, prices, outcomes or timestamps. Return exactly the requested JSON object.'
+    : 'Complete the requested prompt-writing task now using the supplied brief and references. Make reasonable creative decisions without asking follow-up questions. Return only the requested finished deliverable.'
+      + (brainstorm ? brainstormOutputInstruction(wardrobeFormat, body.brainstormCount) : '');
+  const format = analysisFormat ? YOUTUBE_ANALYSIS_FORMAT : brainstorm ? buildBrainstormOutputFormat(wardrobeFormat, body.brainstormCount) : undefined;
 
   // Keep the mobile connection active while reasoning runs. Older clients
   // keep the JSON contract; new clients read a single terminal result/error.
@@ -63,23 +71,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const send = (event: unknown) => {
     if (!disconnected && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(event)}\n`);
   };
-  const close = () => { disconnected = true; clearInterval(heartbeat); };
+  const provider = createTaskDeadline(250_000);
+  const close = () => {
+    disconnected = true;
+    clearInterval(heartbeat);
+    if (vendor === 'codex' && !res.writableEnded) provider.abort();
+  };
   const fail = async (status: number, error: string) => {
     console.warn(`[openai-text-generate] action=${usageContext.action} status=${status} ms=${Date.now() - started}`);
     await guard.finish('failed', providerRequestId, providerStatus);
     if (streaming) { send({ type: 'error', error }); return res.end(); }
     return res.status(status).json({ error });
   };
+  if (streaming || vendor === 'codex') res.on('close', close);
   if (streaming) {
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
     res.setHeader('X-Accel-Buffering', 'no');
-    res.on('close', close);
     send({ type: 'status', stage: 'generating' });
     heartbeat = setInterval(() => send({ type: 'heartbeat' }), 10_000);
   }
-  const provider = createTaskDeadline(250_000);
   console.info(`[openai-text-generate] action=${usageContext.action} reasoning=${reasoningEffort} stage=generating`);
   try {
+    if (vendor === 'codex') {
+      const { message, threadId } = await requestCodexText({
+        model: OPENAI_TEXT_MODEL, instructions, content: references, reasoningEffort, schema: format?.schema,
+      }, provider.signal);
+      const text = brainstorm ? normalizeBrainstormOutput(message, wardrobeFormat, body.brainstormCount) : message.trim();
+      if (!text) return fail(502, 'Codex metni beklenen biçimde döndürmedi. Yeniden dene.');
+      providerRequestId = threadId;
+      providerStatus = 200;
+      await guard.finish('completed', providerRequestId, providerStatus);
+      outcome = 'completed';
+      const result = { text, candidates: null, usageMetadata: { textProvider: 'codex', providerCost: 0 }, requestId: guard.id };
+      if (streaming) { send({ type: 'result', result }); return res.end(); }
+      return res.status(200).json(result);
+    }
     const content = [];
     for (const part of references) content.push(part.type === 'text' ? { type: 'input_text', text: part.text } : {
       type: 'input_image', image_url: vendor === 'evolink' ? await evoReferenceUrl(key, part.image_url.url, provider.signal) : part.image_url.url, detail: 'auto',
@@ -88,9 +114,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Client-Request-Id': guard.id },
       body: JSON.stringify({
         model: OPENAI_TEXT_MODEL, input: [{ role: 'user', content }],
-        instructions: analysisFormat ? 'Prepare the requested factual episode analysis using only the verified footage observations. Do not claim to watch a video yourself or invent events, identities, prices, outcomes or timestamps. Return exactly the requested JSON object.' : 'Complete the requested prompt-writing task now using the supplied brief and references. Make reasonable creative decisions without asking follow-up questions. Return only the requested finished deliverable.'
-          + (usageContext.action === 'brainstorm' ? brainstormOutputInstruction(wardrobeFormat, body.brainstormCount) : ''),
-        ...(analysisFormat || usageContext.action === 'brainstorm' ? { text: { format: analysisFormat ? YOUTUBE_ANALYSIS_FORMAT : buildBrainstormOutputFormat(wardrobeFormat, body.brainstormCount) } } : {}),
+        instructions,
+        ...(format ? { text: { format } } : {}),
         reasoning: { effort: reasoningEffort }, max_output_tokens: 32768, store: false, ...(vendor === 'openai' && { safety_identifier: user.id }),
       }),
       signal: provider.signal,
@@ -155,6 +180,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json(result);
   } catch (error: any) {
     const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    if (vendor === 'codex') {
+      if (disconnected) return;
+      return fail(timeout ? 504 : 502, timeout
+        ? 'Codex yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.'
+        : 'Codex metin isteğini tamamlayamadı. ChatGPT oturumunu ve Codex kullanım sınırını kontrol et.');
+    }
     return fail(timeout ? 504 : 502, timeout
       ? 'GPT-6.2 Sol yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.'
       : vendor === 'openai' ? openAIErrorMessage(undefined, undefined, true) : routedChatError(vendor));

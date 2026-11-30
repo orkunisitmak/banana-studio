@@ -2,7 +2,9 @@ import { selectProvider } from './providerRouting';
 import type { GeneratedMedia, GenerationConfig } from '../types';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
-import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, SUNBURST_MODEL, validateOpenAIImageOptions, validateOpenAIImageSize } from '../lib/images/openaiImage';
+import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError } from '../lib/images/openaiImage';
+import { SEEDREAM_MODEL, getSeedreamDraftError } from '../lib/images/seedream55';
+import { getImageOperation } from '../lib/images/imageOperation';
 import { supabase, getSession } from './authService';
 import { isTransientReadError } from '../lib/shared/transientRead';
 import { getImageById, uploadBase64ToPublicUrl, refreshMediaAccessUrl } from './storageService';
@@ -11,7 +13,7 @@ import { createReferenceUploader } from '../lib/references/referenceUploadCache'
 import type { Session } from '@supabase/supabase-js';
 import { validateImageGenerationReferences } from '../lib/images/imagePrompting';
 import { imageReferenceError } from '../lib/images/imageReferences';
-import { imageGenerationQueue, type ImageSubmissionStage } from '../lib/images/imageGenerationQueue';
+import { imageGenerationQueue, createImageStageNotifier, type ImageSubmissionStage } from '../lib/images/imageGenerationQueue';
 
 export type ImageGenerationContext = { id: string; folderId?: string | null; onStage?: (stage: ImageSubmissionStage, waitReason?: 'rate'|'quota') => void };
 
@@ -61,6 +63,9 @@ const activeImageJobs = new Map<string, Promise<GeneratedMedia>>();
 export const resumeOpenAIImage = async (
   pending: GeneratedMedia, onProgress?: (progress: number) => void, onStage?: ImageGenerationContext['onStage'],
 ): Promise<GeneratedMedia> => {
+  // The UI observer must never interrupt recovery of an already accepted job.
+  // In particular, resumeOpenAIImage is also called directly after a page reload.
+  const notifyStage = createImageStageNotifier(onStage);
   let session: Session;
   for (let attempt = 1; ; attempt++) {
     try { session = await getImageSession(); break; }
@@ -96,9 +101,9 @@ export const resumeOpenAIImage = async (
     const durable = saved?.imageQueue?.version === 1 || pending.imageQueue?.version === 1;
     if (!saved && durable && Date.now() > missingDeadline) throw new Error('The saved image job could not be found. Refresh the gallery before submitting again.');
     if (durable && (!saved || saved.status === 'pending')) {
-      onStage?.('queued',saved?.imageQueueWaitReason);
+      notifyStage('queued',saved?.imageQueueWaitReason);
     } else {
-      onStage?.('generating');
+      notifyStage('generating');
       onProgress?.(estimateImageProgress(saved?.openaiStartedAt || pending.openaiStartedAt || pending.createdAt));
     }
     if (!durable && Date.now() > deadline) break;
@@ -117,9 +122,14 @@ export const generateOpenAIImage = async (
 ): Promise<GeneratedMedia> => {
   config = structuredClone(config);
   config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
-  validateImageGenerationReferences({ ...config, prompt });
-  const options = getOpenAIImageOptions(config.imageModel === SUNBURST_MODEL ? config.openaiImageOptions : undefined);
-  const optionError = validateOpenAIImageOptions(options) || validateOpenAIImageSize(getOpenAIImageSize({ ...config, openaiImageOptions: options }));
+  if (config.referenceImages?.some(ref => typeof ref.data !== 'string' || !ref.data.trim())) throw new Error('A reference image is missing its source data. Attach it again.');
+  const imageOperation = getImageOperation(config);
+  if (config.imageModel === SEEDREAM_MODEL) {
+    const error = getSeedreamDraftError(config.seedreamOptions, prompt, config.referenceImages || []);
+    if (error) throw new Error(error);
+  } else validateImageGenerationReferences({ ...config, imageOperation, prompt });
+  const options = getOpenAIImageOptions(isOpenAIImageModel(config.imageModel) ? config.openaiImageOptions : undefined, config.imageModel);
+  const optionError = validateOpenAIImageOptions(options, config.imageModel) || validateOpenAIImageSize(getOpenAIImageSize({ ...config, openaiImageOptions: options }),options.outputFormat) || getOpenAIImageOutputError(options, imageOperation, config.referenceImages?.length || 0);
   if (optionError) throw new Error(optionError);
   const refs = getSunburstReferences(config.referenceImages || []);
   const referenceError = imageReferenceError(config.imageModel, refs);
@@ -130,10 +140,12 @@ export const generateOpenAIImage = async (
   const jobKey = JSON.stringify([owner || initialSession.access_token, id]);
   const existingJob = activeImageJobs.get(jobKey);
   if (existingJob) return existingJob;
+  const notifyStage = createImageStageNotifier(context?.onStage);
   const work = (async () => {
     const pending: GeneratedMedia = { id, url: '', prompt: config.prompt, originalPrompt: config.originalPrompt,
       createdAt: Date.now(), imageQueue: { version: 1, queuedAt: Date.now() }, imageStage: 'queued', status: 'pending',
       mediaType: 'image', imageModel: config.imageModel, aspectRatio: config.aspectRatio, resolution: config.resolution,
+      seedreamOptions:config.seedreamOptions,imageOperation, generationProvider:config.imageProvider,
       folderId: context?.folderId, referenceImages: refs };
     const accepted = await imageGenerationQueue.run(initialSession.user?.id || initialSession.access_token, id, async () => {
       await assertImageSession(owner);
@@ -154,6 +166,7 @@ export const generateOpenAIImage = async (
           body: JSON.stringify({ id, model: config.imageModel, provider: config.imageProvider, prompt, displayPrompt: config.prompt,
             originalPrompt: config.originalPrompt, promptPreparation: normalizePromptPreparation(config.promptPreparation), youtubeSource: config.youtubeSource,
             aspectRatio: config.aspectRatio, resolution: config.resolution, imagePromptCategory: config.imagePromptCategory,
+            imageOperation, seedreamOptions: config.imageModel === SEEDREAM_MODEL ? config.seedreamOptions : undefined,
             options, referenceImages, folderId: context?.folderId }),
         });
       } catch {
@@ -168,9 +181,9 @@ export const generateOpenAIImage = async (
       // A 202 whose body could not be read (e.g. the timeout fired mid-body) was still accepted.
       if ((!data && (response.status === 202 || response.status >= 500)) || data?.code === 'QUEUE_STATE_UNKNOWN' || (response.status === 409 && data?.code === 'GENERATION_EXISTS')) return pending;
       throw new Error(data?.error || `Image queue request failed (${response.status}). Check the gallery before submitting again.`);
-    }, () => context?.onStage?.('preparing'));
-    context?.onStage?.('queued');
-    return resumeOpenAIImage(accepted, onProgress, context?.onStage);
+    }, () => notifyStage('preparing'));
+    notifyStage('queued');
+    return resumeOpenAIImage(accepted, onProgress, notifyStage);
   })();
   activeImageJobs.set(jobKey, work);
   try { return await work; } finally { activeImageJobs.delete(jobKey); }

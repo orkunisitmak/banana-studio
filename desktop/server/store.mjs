@@ -1,4 +1,4 @@
-import { MODEL_ROUTES } from '../../src/lib/providers.ts';
+import { isProviderChoice, upgradeModelId, upgradeProviderPreferences } from '../../src/lib/providers.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -8,6 +8,8 @@ import { WorkspaceQuery } from '../shared/query.mjs';
 const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
+const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gpt-6.2-sol']);
+const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
 const clone = value => JSON.parse(JSON.stringify(value));
 const ownField = (row, field) => {
   if (typeof field !== 'string' || !/^[a-z_][a-z0-9_]*(?:->>?[a-z0-9_]+)*$/i.test(field)) throw new Error('Invalid field.');
@@ -59,6 +61,8 @@ export class LocalWorkspace {
     this.db=new DatabaseSync(path.join(directory,'workspace.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;
+    const routes = this.setting('providerRoutes');
+    if (routes && Object.keys(routes).some(id => upgradeModelId(id) !== id)) this.setting('providerRoutes',upgradeProviderPreferences(routes));
     this.user={id:identity.userId,email:'local@example.invalid',email_confirmed_at:'2026-01-01T00:00:00Z'};
     this.put('profiles',this.user.id,{...this.user,display_name:'My workspace',role:'admin'});
     this.put('authorized_emails','local',{id:'local',email:this.user.email,is_active:true});
@@ -114,8 +118,23 @@ export class LocalWorkspace {
       if(plan.or) { if(typeof plan.or!=='string'||plan.or.length>2000)throw new Error('Invalid filter.');const ors=plan.or.split(',').map(v=>{const [column,operator,...value]=v.split('.');const raw=value.join('.');return {column,operator,value:raw==='true'?true:raw==='false'?false:raw};});rows=rows.filter(row=>ors.some(f=>filter(row,f))); }
       if(operation==='insert'||operation==='upsert') {
         const values=Array.isArray(plan.value)?plan.value:[plan.value];if(values.length>1000)throw new Error('Too many rows.');
-        rows=values.map(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid row.');const row={created_at:Date.now(),user_id:this.user.id,...clone(value)};row.id??=table==='provider_tasks'?`${row.provider}:${row.task_id}`:randomUUID();if(String(row.id).length>200)throw new Error('Invalid row ID.');const old=this.get(table,row.id);if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});return {...old,...row};});
-        this.db.exec('BEGIN IMMEDIATE');try{for(const row of rows)this.put(table,row.id,row);this.db.exec('COMMIT');}catch(error){this.db.exec('ROLLBACK');throw error;}
+        this.db.exec('BEGIN IMMEDIATE');
+        try{
+          const seen=new Map(),written=new Map();
+          for(const value of values){
+            if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid row.');
+            const cloned=clone(value),rawId=cloned.id??(table==='provider_tasks'?`${cloned.provider}:${cloned.task_id}`:randomUUID()),rowId=String(rawId);
+            if(rowId.length>200)throw new Error('Invalid row ID.');
+            const old=seen.has(rowId)?seen.get(rowId):this.get(table,rowId);
+            if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});
+            if(old&&operation==='upsert'&&plan.ignoreDuplicates===true)continue;
+            const row={created_at:Date.now(),user_id:this.user.id,...old,...cloned,id:rawId};
+            seen.set(rowId,row);written.set(rowId,row);
+          }
+          rows=[...written.values()];
+          for(const row of rows)this.put(table,row.id,row);
+          this.db.exec('COMMIT');
+        }catch(error){this.db.exec('ROLLBACK');throw error;}
       } else if(operation==='update') { if(!filters.length)throw new Error('An update needs an explicit filter.');rows=rows.map(row=>({...row,...clone(plan.value)}));for(const row of rows)this.put(table,row.id,row);
       } else if(operation==='delete') { if(!filters.length)throw new Error('A deletion needs an explicit filter.');for(const row of rows)this.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(table,String(row.id)); }
       const count=rows.length;
@@ -127,14 +146,30 @@ export class LocalWorkspace {
     } catch(error) { return fail(error.code==='23505'?'Row already exists.':'Local workspace operation could not be completed.',error.code||'LOCAL_VALIDATION'); }
   }
   rpc(name,args,trusted) {
-    if(name==='get_provider_preferences')return this.setting('providerRoutes')||{};
+    if(name==='get_provider_preferences'){
+      if(args.p_expected_user_id != null && args.p_expected_user_id !== this.user.id) throw new Error('Workspace changed.');
+      const preferences = this.setting('providerRoutes')||{};
+      return args.p_include_policy === true ? {preferences,personal:preferences,policy:{},canManage:false} : preferences;
+    }
     if(name==='save_provider_preference'){
-      if(!MODEL_ROUTES[args.p_model] || args.p_provider!=='auto'&&!MODEL_ROUTES[args.p_model].includes(args.p_provider))throw new Error('Unsupported provider choice.');
-      this.setting('providerRoutes',{...(this.setting('providerRoutes')||{}),[args.p_model]:args.p_provider});return true;
+      if(args.p_expected_user_id !== this.user.id || !isProviderChoice(args.p_model,args.p_provider)) throw new Error('Unsupported provider choice.');
+      const routes = this.setting('providerRoutes')||{};
+      if (!args.p_if_missing || !Object.hasOwn(routes,args.p_model)) this.setting('providerRoutes',{...routes,[args.p_model]:args.p_provider});
+      return true;
     }
     if(name==='get_text_model_preferences'||name==='save_text_model_preferences') {
-      if(name.startsWith('save'))this.setting('textPreferences',{model:args.p_model,thinkingLevel:args.p_gemini_thinking,reasoningEffort:args.p_openai_reasoning});
-      return {...(this.setting('textPreferences')||{model:'anthropic/claude-opus-5.5',thinkingLevel:'MEDIUM',reasoningEffort:'medium'}),source:'personal',canSaveAll:false,revision:1};
+      const previous = this.setting('textPreferences') || {model:'claude-opus-5.5',thinkingLevel:'MEDIUM',reasoningEffort:'medium'};
+      let prefs = {...previous,model:upgradeModelId(previous.model),featureModels:previous.featureModels || {}};
+      if(name.startsWith('save')){
+        if(args.p_expected_user_id !== this.user.id || args.p_scope !== 'me') throw new Error('Unsupported workspace scope.');
+        const featureModels = args.p_feature_models === undefined ? prefs.featureModels : args.p_feature_models;
+        if (!textModels.has(args.p_model) || !['LOW','MEDIUM','HIGH'].includes(args.p_gemini_thinking)
+          || !['low','medium','high','xhigh','max'].includes(args.p_openai_reasoning) || !featureModels || typeof featureModels !== 'object'
+          || Array.isArray(featureModels) || Object.entries(featureModels).some(([feature,id]) => !textFeatures.has(feature) || !textModels.has(id))) throw new Error('Invalid text preferences.');
+        prefs = {model:args.p_model,thinkingLevel:args.p_gemini_thinking,reasoningEffort:args.p_openai_reasoning,featureModels};
+        this.setting('textPreferences',prefs);
+      }
+      return {...prefs,source:'personal',canSaveAll:false,revision:1};
     }
     // A local workspace has one person, so its monthly budget applies to them
     // directly; unlike the hosted workspace there is no admin exemption.
@@ -144,7 +179,7 @@ export class LocalWorkspace {
       if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isFinite(limit)||limit<0||limit>1000000)))throw new Error('Invalid spending limit.');
       this.setting('spendingLimit',{monthlyLimitUsd:args.p_mode==='limit'?limit:null});return this.spendingStatus();
     }
-    if(name==='get_gallery_search_people')return this.all('generations').filter(row=>!args.p_after_id||row.id>args.p_after_id).sort((a,b)=>a.id.localeCompare(b.id)).slice(0,args.p_limit||500).map(row=>({id:row.id,people:searchPeople(row.reference_images)}));
+    if(name==='get_gallery_search_people')return this.all('generations').filter(row=>!args.p_after_id||row.id>args.p_after_id).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,args.p_limit||500).map(row=>({id:row.id,people:searchPeople(row.reference_images)}));
     if(!trusted)throw new Error('This operation belongs to the local worker.');
     return this.workerRpc(name,args);
   }

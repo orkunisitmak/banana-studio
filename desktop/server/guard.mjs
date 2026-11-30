@@ -3,7 +3,7 @@ import { getWorkspace, LOCAL_AUTH } from './context.mjs';
 import { requireSpendingAllowance } from '../../api/_lib/spendingLimit.ts';
 export { openAIErrorMessage } from '../../api/_lib/openaiError.ts';
 export const getOpenAISessionId = req => req[LOCAL_AUTH] ? getWorkspace().identity.sessionId : null;
-export const startPaidRequest=(req,res,user,kind)=>startOpenAIRequest(req,res,user,kind);
+export const startPaidRequest=(req,res,user,kind,_provider,generationId)=>startOpenAIRequest(req,res,user,kind,generationId);
 export async function startOpenAIRequest(req,res,user,kind,generationId) {
   if(!req[LOCAL_AUTH]){res.status(401).json({error:'Native session required.'});return null;}
   // Same admission point as the hosted guard: the monthly budget is checked before any provider call.

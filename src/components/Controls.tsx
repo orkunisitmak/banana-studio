@@ -8,6 +8,7 @@ import { videoDraftError } from '../lib/video/videoDraftValidation';
 import { resolveProvider, PROVIDER_LABELS } from '../lib/providers';
 import { SavedReferenceImages } from './SavedReferenceImages';
 import { getClipboardImages } from '../lib/references/clipboardImages';
+import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/savedReferenceFiles';
 import { displayReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
 import { getStableImageTag } from '../lib/references/referenceTokens';
 import { personColor } from './PersonAssignment';
@@ -570,6 +571,13 @@ export const Controls: React.FC<ControlsProps> = ({
   const [refGalleryError, setRefGalleryError] = useState<string | null>(null);
   const [isRefGalleryOpen, setIsRefGalleryOpen] = useState(false);
   const [refGalleryTab, setRefGalleryTab] = useState<'images' | 'people'>('images');
+  const [fileDropTab, setFileDropTab] = useState<'images' | 'people' | null>(null);
+  const [fileDropError, setFileDropError] = useState<{ tab: 'images' | 'people'; message: string } | null>(null);
+  const [savingDroppedImages, setSavingDroppedImages] = useState(false);
+  const peopleFileDrop = useRef<((files: File[]) => Promise<void>) | null>(null);
+  const libraryRefresh = useRef<Promise<SavedReferenceImage[]> | null>(null);
+  const libraryImport = useRef<Promise<void> | null>(null);
+  const libraryLifetime = useRef<AbortSignal>(undefined);
   const [draggedRefId, setDraggedRefId] = useState<string | null>(null);
   const [isDraggingToGallery, setIsDraggingToGallery] = useState(false);
   const [isDraggingSavedRef, setIsDraggingSavedRef] = useState(false); // New state for visual feedback
@@ -591,16 +599,33 @@ export const Controls: React.FC<ControlsProps> = ({
   };
   const closeRefPopover = () => setActiveRefPopover(null);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    libraryLifetime.current = controller.signal;
+    return () => controller.abort();
+  }, []);
+  useEffect(() => {
+    setFileDropTab(null);
+    setFileDropError(null);
+  }, [isRefGalleryOpen, refGalleryTab]);
+
   // Refresh shared access when the library opens; never keep revoked cards indefinitely.
   useEffect(() => {
     let cancelled = false;
+    // A reopen during a multi-file import must not install a partial, older list.
+    const refresh = libraryImport.current
+      ? libraryImport.current.catch(() => {}).then(() => getReferenceGallery())
+      : getReferenceGallery();
+    libraryRefresh.current = refresh;
     const loadRefGallery = async () => {
       try {
-        const images = await getReferenceGallery();
+        const images = await refresh;
         if (!cancelled) { setRefGallery(images); setRefGalleryError(null); }
       } catch (error) {
         // Keep the last loaded list: a failed refresh is not an empty library.
         if (!cancelled) setRefGalleryError(error instanceof Error ? error.message : 'Saved references could not be loaded.');
+      } finally {
+        if (libraryRefresh.current === refresh) libraryRefresh.current = null;
       }
     };
     void loadRefGallery();
@@ -1574,6 +1599,39 @@ export const Controls: React.FC<ControlsProps> = ({
     setIsDraggingSavedRef(false);
   };
 
+  const handleLibraryFileDrop = async (event: React.DragEvent) => {
+    if (!claimSavedFileDrag(event)) return;
+    const files = Array.from(event.dataTransfer.files) as File[];
+    setFileDropTab(null);
+    setFileDropError(null);
+    setIsDragging(false);
+    const signal = libraryLifetime.current!;
+    try {
+      if (!files.length) throw new Error('Drop image files, not folders.');
+      if (refGalleryTab === 'people') {
+        await peopleFileDrop.current!(files);
+        return;
+      }
+      if (libraryImport.current) throw new Error('Wait for these references to finish saving, then drop more files.');
+      const refresh = libraryRefresh.current;
+      const save = async () => {
+        const images = refresh ? await refresh : refGallery;
+        await saveDroppedReferences(files, images, saved => {
+          setRefGallery(current => current.some(image => image.id === saved.id) ? current : [saved, ...current]);
+        }, signal);
+      };
+      const task = save();
+      libraryImport.current = task;
+      setSavingDroppedImages(true);
+      try { await task; } finally {
+        libraryImport.current = null;
+        if (!signal.aborted) setSavingDroppedImages(false);
+      }
+    } catch (reason) {
+      if (!signal.aborted) setFileDropError({ tab: refGalleryTab, message: reason instanceof Error ? reason.message : 'Could not import the dropped files.' });
+    }
+  };
+
   const handleGalleryDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDraggingToGallery(false);
@@ -2527,7 +2585,17 @@ export const Controls: React.FC<ControlsProps> = ({
                     {isRefGalleryOpen && createPortal(
                         <div 
                             ref={galleryDropdownRef}
-                            className="fixed w-[336px] max-w-[calc(100vw-16px)] bg-[#1c2128] border border-gray-700 rounded-xl shadow-2xl z-[200] overflow-y-auto animate-in fade-in slide-in-from-bottom-2 duration-200"
+                            onDragOver={event => {
+                              if (!claimSavedFileDrag(event)) return;
+                              event.dataTransfer.dropEffect = 'copy';
+                              setIsDragging(false);
+                              setFileDropTab(refGalleryTab);
+                            }}
+                            onDragLeave={event => {
+                              if (!event.currentTarget.contains(event.relatedTarget as Node)) setFileDropTab(null);
+                            }}
+                            onDrop={handleLibraryFileDrop}
+                            className={`fixed w-[336px] max-w-[calc(100vw-16px)] bg-[#1c2128] border rounded-xl shadow-2xl z-[200] overflow-y-auto animate-in fade-in slide-in-from-bottom-2 duration-200 ${fileDropTab ? 'border-violet-400 ring-2 ring-violet-400' : 'border-gray-700'}`}
                             style={{
                                 bottom: `${refGalleryPos.bottom}px`,
                                 left: `${refGalleryPos.left}px`,
@@ -2543,7 +2611,9 @@ export const Controls: React.FC<ControlsProps> = ({
                               <button type="button" role="tab" aria-selected={refGalleryTab === 'people'} onClick={() => setRefGalleryTab('people')} className={`flex min-h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-xs ${refGalleryTab === 'people' ? 'bg-violet-500/15 text-violet-300' : 'text-gray-400 hover:bg-white/5'}`}><Users className="h-3.5 w-3.5" />People</button>
                             </div>
                             {refGalleryError && <p role="alert" className="px-3 pt-2 text-[11px] text-red-400">{refGalleryError}</p>}
-                            {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config}
+                            {fileDropError?.tab === refGalleryTab && <p role="alert" className="whitespace-pre-line px-3 pt-2 text-[11px] text-red-300">{fileDropError.message}</p>}
+                            {refGalleryTab === 'images' && savingDroppedImages && <p role="status" className="px-3 pt-2 text-[11px] text-violet-300">Saving dropped references…</p>}
+                            {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config} fileDropRef={peopleFileDrop}
                               addDisabled={isH3VideoConfig && h3State.mode !== 'reference_to_video' ? 'Choose Reference to Video Max to add a saved person, or attach individual photos for this action.' : !isH3VideoConfig && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame) ? 'Remove frame roles before adding people.' : undefined}
                               onAdd={person => onChange(addSavedPersonToDraft(config, person, maxReferenceImages))}
                               onSaved={() => {}} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}

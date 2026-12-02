@@ -29,6 +29,8 @@ Promptu kendin yazabilirsin. Enhance ve Brainstorm isteğe bağlıdır; farklı 
 
 Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme ancak açıkça **Edit image** bölümüne girip alan seçtiğinde başlar. Stil örneği görsel dil için yol gösterir; otomatik olarak kopyalanacak sahneye veya kullanılacak kimliğe dönüşmemelidir.
 
+**Saved References** penceresini klasör düğmesiyle aç. PNG, JPG veya WebP dosyalarını **Images** sekmesine bıraktığında görseller taslağa eklenmeden kütüphaneye kaydedilir. **People** sekmesine fotoğraf bırakarak yeni bir kişi oluşturabilir veya açık kişi düzenleyicisine fotoğraf ekleyebilirsin. Seçili fotoğrafları (en fazla 16) kontrol et, bir ad gir ve **Save person** düğmesine bas. Kütüphaneden seçmediğin sürece taslağa hiçbir şey eklenmez.
+
 **People** kayıtları aynı kişinin fotoğraflarını gruplar. Aynı kişiye ait birden fazla fotoğraf, birden fazla kişi istenmesi anlamına gelmez. İstediğin pozu, hareketi ve kıyafeti brief'e yaz.
 
 ## Enhance ve Brainstorm

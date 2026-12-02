@@ -1,4 +1,5 @@
 import { getSavedPersonDraftGroup } from '../lib/references/personReferences';
+import { readSavedPhoto } from '../lib/references/savedReferenceFiles';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Globe2, ImagePlus, Loader2, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import { SavedVisibilityControl } from './SavedVisibilityControl';
@@ -14,10 +15,11 @@ export const SavedPeople: React.FC<{
   draft?: Pick<GenerationConfig, 'referenceImages' | 'personGroups' | 'prompt' | 'originalPrompt'>;
   gallery: SavedReferenceImage[];
   seed?: SavedPersonSeed;
+  fileDropRef?: React.Ref<(files: File[]) => Promise<void>>;
   addDisabled?: string;
   onAdd: (person: SavedPerson) => void;
   onSaved: (person: SavedPerson, groupId?: number) => void;
-}> = ({ references, draft, gallery, seed, addDisabled, onAdd, onSaved }) => {
+}> = ({ references, draft, gallery, seed, fileDropRef, addDisabled, onAdd, onSaved }) => {
   const [people, setPeople] = useState<SavedPersonSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [coverState, setCoverState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -144,28 +146,30 @@ export const SavedPeople: React.FC<{
     finally { if (mounted.current) setBusy(false); }
   };
   const upload = async (files: File[]) => {
-    if (!editor || busy) return;
+    if (busy || (loading && seed)) throw new Error('Wait for the current person to finish loading or saving, then add the photos.');
     setBusy(true); setError('');
     try {
-      if (files.length + editor.person.photos.length > 16) throw new Error('A person can have up to 16 photos.');
-      const photos = await Promise.all(files.map(async file => {
-        if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) throw new Error('Choose image files smaller than 20 MB.');
-        const data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('Could not read photo.')); reader.readAsDataURL(file);
-        });
-        return { id: crypto.randomUUID(), data, mimeType: file.type };
-      }));
-      if (mounted.current) {
-        setExtraPhotos(current => [...current, ...photos]);
-        update({ photos: [...editor.person.photos, ...photos].filter((photo, index, all) => all.findIndex(item => item.data === photo.data) === index) });
+      const currentPhotos = editor?.person.photos || [];
+      if (files.length + currentPhotos.length > 16) throw new Error('A person can have up to 16 photos.');
+      const incoming = await Promise.all(files.map(readSavedPhoto));
+      if (!mounted.current) return;
+      const photos = [...currentPhotos];
+      for (const photo of incoming) if (!photos.some(item => item.data === photo.data)) photos.push(photo);
+      setExtraPhotos(current => editor ? [...current, ...incoming] : incoming);
+      if (editor) update({ photos });
+      else {
+        setEditor({ person: { ...emptyPerson(), photos }, isNew: true });
+        setNotice(''); setRemoved(null);
       }
-    } catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not add photos.'); }
+    }
     finally { if (mounted.current) setBusy(false); }
   };
+  React.useImperativeHandle(fileDropRef, () => upload);
 
   const button = 'flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-40 disabled:cursor-not-allowed';
   return <div className={editor ? 'p-3' : 'p-2'} aria-label="Saved people">
-    {loading ? <div className="flex items-center justify-center gap-2 py-7 text-xs text-gray-400"><Loader2 className="h-4 w-4 animate-spin" />Loading people…</div> : <>
+    <p className="mb-2 rounded-lg border border-dashed border-violet-400/40 px-2 py-1.5 text-center text-[11px] text-violet-300">{editor ? 'Drop photos here to add to this person' : 'Drop photos here to create a person'}</p>
+    {loading && !editor ? <div className="flex items-center justify-center gap-2 py-7 text-xs text-gray-400"><Loader2 className="h-4 w-4 animate-spin" />Loading people…</div> : <>
       {editor ? <div className="space-y-3">
         <div className="flex items-center gap-2">
           <button type="button" disabled={busy} aria-label="Back to saved people" className={`${button} px-1.5 text-gray-400 hover:bg-white/5`} onClick={() => { setEditor(null); setError(''); }}><ArrowLeft className="h-4 w-4" /></button>
@@ -189,7 +193,7 @@ export const SavedPeople: React.FC<{
             })}
             <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-gray-600 text-gray-400 hover:border-violet-400 hover:text-violet-300"><ImagePlus className="h-4 w-4" /><span className="text-[10px]">Upload</span></button>
           </div>
-          <input type="file" ref={fileInput} accept="image/*" multiple className="hidden" onChange={(event: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(event.target.files || []) as File[]; event.target.value = ''; void upload(files); }} />
+          <input type="file" ref={fileInput} accept="image/*" multiple className="hidden" onChange={(event: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(event.target.files || []) as File[]; event.target.value = ''; if (files.length) void upload(files).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not add photos.')); }} />
           <p className="mt-2 text-[10px] leading-4 text-gray-500">Save your changes, then choose Update photos to apply them to this draft. The scene prompt stays the same.</p>
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-3">

@@ -29,6 +29,8 @@ For example: “Create a new split-screen scene. Use the person from `@[Referenc
 
 Attaching images creates a reference-based **new generation**. A protected area edit starts only when you explicitly enter **Edit image** and select an area. A style example guides the visual language; it should not silently become the scene to copy or the identity to use.
 
+Open **Saved References** (the folder button). Drop PNG, JPG or WebP files on **Images** to save them to the library without adding them to your draft. On **People**, drop photos to start a new person, or drop more into an open person editor. Review the selected photos (up to 16), enter a name and choose **Save person**. Nothing is added to the draft until you choose it from the library.
+
 Saved **People** entries group identity photos of the same person. Multiple photos of one person do not request multiple people. State the desired pose, action and clothing in your brief.
 
 ## Enhance and brainstorm

@@ -31,7 +31,7 @@ f.client = {
   }) },
 };
 globalThis.__referenceSnapshot = f;
-const bundle = await build({ stdin: { contents: "export { saveReferenceImage, getReferenceGallery, deleteImage } from './src/services/storageService';", resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(process.cwd() + '/package.json');" }, plugins: [{ name: 'snapshot-fixture', setup(b) {
+const bundle = await build({ stdin: { contents: "export { saveReferenceImage, getReferenceGallery, deleteImage } from './src/services/storageService'; export * from './src/lib/references/savedReferenceFiles';", resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(process.cwd() + '/package.json');" }, plugins: [{ name: 'snapshot-fixture', setup(b) {
   b.onResolve({ filter: /\/authService$|^tus-js-client$/ }, args => ({ path: args.path, namespace: 'fixture' }));
   b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'tus-js-client' ? 'export class Upload {}' : "export const supabase=globalThis.__referenceSnapshot.client; export const getCurrentUserId=async()=>globalThis.__referenceSnapshot.user,SUPABASE_URL='https://storage.invalid';" }));
 } }] });
@@ -182,4 +182,78 @@ test('changing accounts during duplicate confirmation cannot return an old accou
   f.afterLookup = () => { f.user = 'other'; };
   await assert.rejects(service.saveReferenceImage(image(), [existing]), /could not be saved/);
   assert.equal(f.writes, 0);
+});
+
+test('a mixed file drop persists valid original bytes once and reports the rejected filename', async t => {
+  setup(t);
+  const files = [new File([bytes], 'first.png'), new File(['not an image'], 'invalid.png', { type: 'image/png' }), new File([bytes], 'copy.png')];
+  const published = [];
+  await assert.rejects(service.saveDroppedReferences(files, [], image => published.push(image), new AbortController().signal), /invalid\.png: Choose a PNG, JPG or WebP/);
+  assert.equal(f.writes, 1);
+  const [saved] = await service.getReferenceGallery();
+  assert.equal(saved.name, 'first.png');
+  assert.equal(saved.data, `data:image/png;base64,${bytes.toString('base64')}`);
+  assert.equal(saved.isShared, false);
+  assert.deepEqual([...new Set(published.map(image => image.id))], [saved.id]);
+});
+
+test('protected external file drags belong to the popover; text and internal app drags keep their routes', () => {
+  for (const [types, claimed] of [[['Files'], true], [['text/plain'], false], [['application/nanogen-media', 'Files'], false], [['application/nanogen-saved-ref'], false]]) {
+    const event = { dataTransfer: { types, items: [], files: [] }, preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+    assert.equal(service.claimSavedFileDrag(event), claimed);
+    assert.equal(!!event.prevented, claimed);
+    assert.equal(!!event.stopped, claimed);
+  }
+});
+
+const libraryDropSource = controls.slice(controls.indexOf('  const handleLibraryFileDrop = async'), controls.indexOf('  const handleGalleryDrop = async'));
+const libraryDrop = { exports: {} };
+new Function('module', transformSync(`module.exports = ({ claimSavedFileDrag, setFileDropTab, setFileDropError, setIsDragging, libraryLifetime, refGalleryTab, peopleFileDrop, libraryImport, libraryRefresh, refGallery, saveDroppedReferences, setRefGallery, setSavingDroppedImages }) => { ${libraryDropSource}; return handleLibraryFileDrop; };`, { loader: 'ts', format: 'cjs' }).code)(libraryDrop);
+test('dropping on the open tab never invokes the other library action or bubbles to the draft', async t => {
+  setup(t);
+  const file = new File([bytes], 'portrait.png', { type: 'image/png' });
+  let gallery = [], peopleFiles = [];
+  for (const refGalleryTab of ['people', 'images']) {
+    const event = { dataTransfer: { types: ['Files'], items: [], files: [file] }, preventDefault() {}, stopPropagation() { this.stopped = true; } };
+    await libraryDrop.exports({ ...service, refGalleryTab, refGallery: gallery, libraryLifetime: { current: new AbortController().signal },
+      libraryImport: { current: null }, libraryRefresh: { current: null }, peopleFileDrop: { current: files => peopleFiles.push(...files) },
+      setRefGallery: update => { gallery = update(gallery); }, setFileDropError: value => { if (value) assert.fail(value.message); },
+      setFileDropTab() {}, setIsDragging() {}, setSavingDroppedImages() {},
+    })(event);
+    assert.equal(event.stopped, true);
+    assert.equal(gallery.length, refGalleryTab === 'images' ? 1 : 0);
+    assert.deepEqual(peopleFiles, [file]);
+  }
+});
+
+// Exercise the same upload action the People drop target and file picker use.
+const peopleSource = readFileSync(new URL('../src/components/SavedPeople.tsx', import.meta.url), 'utf8');
+const upload = peopleSource.slice(peopleSource.indexOf('  const upload = async'), peopleSource.indexOf('  React.useImperativeHandle'));
+const personUpload = { exports: {} };
+new Function('module', transformSync(`module.exports = ({ busy, loading, seed, mounted, editor, setBusy, setError, setExtraPhotos, update, setEditor, emptyPerson, setNotice, setRemoved, readSavedPhoto }) => { ${upload}; return upload; };`, { loader: 'ts', format: 'cjs' }).code)(personUpload);
+test('People drops stage a new editor, preserve edited fields, and reject invalid batches without changing selections', async t => {
+  setup(t);
+  let editor = null, choices = [];
+  const drop = files => personUpload.exports({ mounted: { current: true }, editor, readSavedPhoto: service.readSavedPhoto,
+    setEditor: value => { editor = value; }, emptyPerson: () => ({ id: 'person', name: '', isShared: false, isMe: false }),
+    update: patch => { editor = { ...editor, person: { ...editor.person, ...patch } }; }, setExtraPhotos: set => { choices = set(choices); },
+    setBusy() {}, setError() {}, setNotice() {}, setRemoved() {},
+  })(files);
+  const a = new File([bytes], 'a.png', { type: 'image/png' });
+  const b = new File([Buffer.concat([bytes, Buffer.of(1)])], 'b.png', { type: 'image/png' });
+  await drop([a]);
+  assert.equal(editor.isNew, true);
+  assert.equal(editor.person.name, '');
+  editor = { ...editor, isNew: false, person: { ...editor.person, name: 'Portrait', isMe: true, isShared: true } };
+  await drop([a, b]);
+  assert.equal(editor.isNew, false);
+  assert.equal(editor.person.name, 'Portrait');
+  assert.equal(editor.person.isMe, true);
+  assert.equal(editor.person.isShared, true);
+  assert.deepEqual(editor.person.photos.map(p => p.data), [choices[0].data, choices.at(-1).data]);
+  const previous = editor;
+  await assert.rejects(drop([a, new File(['text'], 'notes.txt', { type: 'text/plain' })]), /image files/);
+  await assert.rejects(drop(Array(15).fill(b)), /up to 16/);
+  assert.equal(editor, previous);
+  assert.equal(f.writes, 0, 'dropping must not auto-save the person or create saved images');
 });

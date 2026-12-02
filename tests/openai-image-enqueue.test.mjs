@@ -23,15 +23,26 @@ const { generateOpenAIImage } = await import('data:text/javascript;base64,' + Bu
 
 let count = 0;
 // Every enqueue sends the card's own id once; a reconnect reads that same id back.
-const generate = async fetch => {
+const generate = async (fetch, imageModel = 'gpt-image-2.6-sunburst') => {
   const id = `img-${count++}`, sent = [];
   globalThis.__imageIds = [];
+  const previousFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body).id); return fetch(url, init); };
-  try { return { id, sent, read: globalThis.__imageIds, result: await generateOpenAIImage({ prompt: 'p', imageModel: 'nano', aspectRatio: '1:1', resolution: '1K', referenceImages: [] }, 'p', { id }) }; }
+  try { return { id, sent, read: globalThis.__imageIds, result: await generateOpenAIImage({ prompt: 'p', imageModel, aspectRatio: '1:1', resolution: '1K', referenceImages: [] }, 'p', { id }) }; }
   catch (error) { return { id, sent, read: globalThis.__imageIds, error }; }
+  finally { globalThis.fetch = previousFetch; }
 };
 const respond = (status, body) => async () => ({ status, ok: status < 300,
   json: () => body === undefined ? Promise.reject(new DOMException('The operation timed out.', 'TimeoutError')) : Promise.resolve(body) });
+
+test('an explicit retired GPT model never enqueues a replacement or reconnects to another job', async () => {
+  for (const model of ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2-beta']) {
+    const run = await generate(() => assert.fail('retired request reached the queue'), model);
+    assert.match(run.error?.message || '', /unsupported image model/i);
+    assert.deepEqual(run.sent, []);
+    assert.deepEqual(run.read, []);
+  }
+});
 
 test('an accepted enqueue whose body times out reconnects to the saved job', async () => {
   const run = await generate(respond(202));

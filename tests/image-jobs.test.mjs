@@ -17,7 +17,7 @@ test('a queued image whose reference was removed fails once without dispatch; te
   try{
     store.origin='http://127.0.0.1:12345';process.env.SUPABASE_URL=store.origin;delete process.env.VERCEL_ENV;
     const db=store.client(true),ledger=()=>store.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload));
-    const enqueue=async(id,key)=>{await store.upload(key,Buffer.from('synthetic'));store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.5-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'1:1',resolution:'1K',options:{},referenceImages:[{id:'r1',data:store.mediaUrl(key),mimeType:'image/png'}],privateReferencePaths:[key],folderId:null}});};
+    const enqueue=async(id,key)=>{await store.upload(key,Buffer.from('synthetic'));store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.6-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'1:1',resolution:'1K',options:{},referenceImages:[{id:'r1',data:store.mediaUrl(key),mimeType:'image/png'}],privateReferencePaths:[key],folderId:null}});};
     await enqueue('gone','refs/gone.png');fs.rmSync(store.mediaPath('refs/gone.png'));
     let closingCalls=0;
     const ordered={...db,rpc:async(name,args)=>{
@@ -45,7 +45,7 @@ test('a queued image rejected before dispatch finalizes its audit before the job
   try{
     store.origin='http://127.0.0.1:12345';process.env.SUPABASE_URL=store.origin;delete process.env.VERCEL_ENV;process.env.OPENAI_API_KEY='synthetic';
     const db=store.client(true),ledger=id=>store.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload)).filter(r=>r.generationId===id).map(r=>r.state);
-    const enqueue=id=>store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.5-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'2:1',resolution:'1K',options:{},referenceImages:[],privateReferencePaths:[],folderId:null}});
+    const enqueue=id=>store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.6-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'2:1',resolution:'1K',options:{},referenceImages:[],privateReferencePaths:[],folderId:null}});
     enqueue('invalid');
     const ordered={...db,rpc:async(name,args)=>{
       if(name==='finish_image_job')assert.deepEqual(ledger('invalid'),['rejected'],'audit must be finalized before the job can become terminal');
@@ -78,7 +78,7 @@ const withJobs = async run => {
       assert.match(String(url),/^https:\/\/api\.openai\.com\//);provider.calls++;
       return new Response(JSON.stringify({error:{code:'rate_limit_exceeded',message:'Synthetic refusal'}}),{status:429,headers:{'retry-after':'90','x-request-id':'req_synthetic'}});
     };
-    const enqueue=id=>store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.5-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'1:1',resolution:'1K',options:{},referenceImages:[],privateReferencePaths:[],folderId:null}});
+    const enqueue=id=>store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{},p_payload:{id,model:'gpt-image-2.6-sunburst',provider:'openai',prompt:'p',displayPrompt:'p',aspectRatio:'1:1',resolution:'1K',options:{},referenceImages:[],privateReferencePaths:[],folderId:null}});
     const audits=id=>store.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload)).filter(r=>r.generationId===id);
     await run({store,db:store.client(true),provider,enqueue,audits});
   }finally{
@@ -87,6 +87,20 @@ const withJobs = async run => {
   }
 };
 const expireLease=(store,id)=>{const job=store.job(id);job.claimedAt=0;job.retryAt=0;store.job(id,job);};
+
+test('a pre-retirement GPT payload cannot start a new provider request or change its saved model',()=>withJobs(async({store,db,provider,enqueue})=>{
+  for(const [index,model] of ['gpt-image-2.5-sunburst','gpt-image-2.6-flare'].entries()){
+    const id='archived-'+index;
+    enqueue(id);
+    const job=store.job(id);job.payload.model=model;store.job(id,job);
+    const row=store.get('generations',id);store.put('generations',id,{...row,image_model:model});
+    await runImageJob(db,{id,userId:store.user.id});
+    assert.equal(store.job(id).state,'failed');
+    assert.equal(store.job(id).dispatchedAt,undefined);
+    assert.equal(store.get('generations',id).image_model,model);
+    assert.equal(provider.calls,0);
+  }
+}));
 
 test('a claim lost during slow preparation is retried, not failed, and the retries are bounded',()=>withJobs(async({store,db,provider,enqueue,audits})=>{
   enqueue('slow');

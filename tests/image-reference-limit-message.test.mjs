@@ -13,9 +13,9 @@ test('Nano Banana names its limit of 14', () => {
   assert.equal(imageReferenceError('gemini-nano-banana-2.1', refs(14)), null);
 });
 
-test('GPT Image 2.5 names its limit of 16', () => {
-  assert.equal(imageReferenceError('gpt-image-2.5-sunburst', refs(17)), 'Attach up to 16 valid reference images.');
-  assert.equal(imageReferenceError('gpt-image-2.5-sunburst', refs(16)), null);
+test('GPT Image 2.6 Sunburst names its limit of 16', () => {
+  assert.equal(imageReferenceError('gpt-image-2.6-sunburst', refs(17)), 'Attach up to 16 valid reference images.');
+  assert.equal(imageReferenceError('gpt-image-2.6-sunburst', refs(16)), null);
 });
 
 test('a reference without data is refused with the model limit', () => {
@@ -52,8 +52,8 @@ test('the service refuses 15 Nano Banana references with the limit of 14 and sen
   assert.deepEqual(requests, []);
 });
 
-test('the service refuses 17 GPT Image 2.5 references with the limit of 16 and sends nothing', async () => {
-  const { error, requests } = await serviceCall('gpt-image-2.5-sunburst', 17);
+test('the service refuses 17 GPT Image 2.6 Sunburst references with the limit of 16 and sends nothing', async () => {
+  const { error, requests } = await serviceCall('gpt-image-2.6-sunburst', 17);
   assert.equal(error?.message, 'Attach up to 16 valid reference images.');
   assert.deepEqual(requests, []);
 });

@@ -17,19 +17,27 @@ const compiled = await build({entryPoints:['api/openai-image-generate.ts'],absWo
   }}]});
 const { executeOpenAIImage } = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
-const generate = async (referenceMissing, dispatch) => {
+const generate = async (referenceMissing, dispatch, model = 'gpt-image-2.6-sunburst') => {
   const warn = console.warn; console.warn = () => {};
   process.env.OPENAI_API_KEY = 'synthetic'; globalThis.__referenceMissing = referenceMissing; globalThis.__providerCalls = 0;
   const outcomes = [];
   const db = { from: () => ({ insert: async () => ({ error: null }), update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) }) };
-  let body; const res = { setHeader() {}, status() { return this; }, json(value) { body = value; return this; }, end() { return this; } };
+  let body, status; const res = { setHeader() {}, status(code) { status = code; return this; }, json(value) { body = value; return this; }, end() { return this; } };
   try {
-    await executeOpenAIImage({ method: 'POST', headers: {}, body: { id: 'gen1', model: 'gpt-image-2.5-sunburst', provider: 'openai', prompt: 'a red apple',
+    await executeOpenAIImage({ method: 'POST', headers: {}, body: { id: 'gen1', model, provider: 'openai', prompt: 'a red apple',
       aspectRatio: '1:1', resolution: '1K', referenceImages: [{ id: 'r1', data: 'https://media.example/r1.png', mimeType: 'image/png' }] } },
       res, { user: { id: 'u1' }, db, guard: { id: 'audit-1', async finish(outcome) { outcomes.push(outcome); } }, ...(dispatch ? { dispatch } : {}) });
   } finally { console.warn = warn; }
-  return { ledger: outcomes[0], error: body?.error, providerCalls: globalThis.__providerCalls };
+  return { status, ledger: outcomes[0], error: body?.error, providerCalls: globalThis.__providerCalls };
 };
+
+test('explicit retired GPT requests are rejected rather than spending on a substitute model', async () => {
+  for (const model of ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2-beta']) {
+    const result = await generate(false, undefined, model);
+    assert.equal(result.status, 400, model);
+    assert.equal(result.providerCalls, 0, model);
+  }
+});
 
 test('a reference that cannot be prepared is not recorded as a provider request', async () => {
   const result = await generate(true);

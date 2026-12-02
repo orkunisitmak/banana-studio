@@ -10,7 +10,7 @@ import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { buildFrameFilename, captureFrameFromUrl, captureVideoFrame, FrameCaptureError, getFrameCaptureErrorMessage, type CapturedFrame, type CapturedFrameSaveRequest } from '../lib/video/frameCapture';
 import { getPersonGroups, getPersonId } from '../lib/references/personReferences';
 import { personColor } from './PersonAssignment';
-import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, RECOVERABLE_IMAGE_MODELS, isOpenAIImageModel } from '../lib/images/openaiImage';
+import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, RECOVERABLE_IMAGE_MODELS, isStoredOpenAIImageModel } from '../lib/images/openaiImage';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
@@ -2935,7 +2935,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               const isQueuedImage = !isVideoLoading && media.imageStage === 'queued';
               const isSavingVideo = isVideoLoading && media.videoStage === 'saving' && !!media.url;
               const rawProgress = isPreparingImage || isQueuedImage ? undefined : isVideoLoading ? media.videoProgress : media.imageProgress;
-              const estimatedProgress = !isVideoLoading && !isPreparingImage && !isQueuedImage && isOpenAIImageModel(media.imageModel) && (!media.generationProvider || media.generationProvider === 'openai');
+              const estimatedProgress = !isVideoLoading && !isPreparingImage && !isQueuedImage && isStoredOpenAIImageModel(media.imageModel) && (!media.generationProvider || media.generationProvider === 'openai');
               const pct = rawProgress != null ? Math.max(0, Math.min(100, Math.round(rawProgress * 100))) : estimatedProgress ? 0 : null;
               if (isSavingVideo) {
                 return (
@@ -3574,7 +3574,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                     <Scan className="w-3.5 h-3.5 text-violet-400" />
                     <span className="text-[10px] font-bold text-gray-500 uppercase">Resolution</span>
                   </div>
-                  <span className="text-sm font-semibold text-white">{selectedMedia.imageOutputSize || (isOpenAIImageModel(selectedMedia.imageModel) ? 'Unavailable' : selectedMedia.resolution)}</span>
+                  <span className="text-sm font-semibold text-white">{selectedMedia.imageOutputSize || (isStoredOpenAIImageModel(selectedMedia.imageModel) ? 'Unavailable' : selectedMedia.resolution)}</span>
                   {selectedMedia.imageRequestedSize && (
                     <span className={`block mt-1 text-xs ${hasImageSizeMismatch(selectedMedia) ? 'text-amber-300' : 'text-gray-500'}`}>
                       Requested: {selectedMedia.imageRequestedSize}
@@ -3605,7 +3605,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                     <span className="text-[10px] font-bold text-gray-500 uppercase">{selectedMedia.generationCost?.source === 'provider_usage' ? 'Usage Cost' : 'Est. Cost'}</span>
                   </div>
                   <span className="text-sm font-semibold text-green-400">
-                    {selectedMedia.generationCost ? `$${selectedMedia.generationCost.usd.toFixed(4)}` : (isOpenAIImageModel(selectedMedia.imageModel) || selectedMedia.imageModel === 'seedream-5.5' || selectedMedia.imageModel === 'gemini-nano-banana-2.1') || selectedMedia.generationProvider ? 'Unavailable' : `~$${estimateImageCost(
+                    {selectedMedia.generationCost ? `$${selectedMedia.generationCost.usd.toFixed(4)}` : (isStoredOpenAIImageModel(selectedMedia.imageModel) || selectedMedia.imageModel === 'seedream-5.5' || selectedMedia.imageModel === 'gemini-nano-banana-2.1') || selectedMedia.generationProvider ? 'Unavailable' : `~$${estimateImageCost(
                       (selectedMedia.imageModel as keyof typeof IMAGE_COST_PER_GEN) || DEFAULT_IMAGE_MODEL,
                       selectedMedia.resolution,
                       1,

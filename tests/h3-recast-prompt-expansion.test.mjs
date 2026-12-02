@@ -38,7 +38,7 @@ globalThis.__media = 0; // every media upload or refresh the stubs see
 globalThis.fetch = async (url, init) => { sent.push({ url, body: init?.body }); return new Response(JSON.stringify({ taskId: 't1' }), { status: 200 }); };
 
 const base = {
-  mode: 'video', count: 1, imageModel: 'gpt-image-2.5-sunburst', aspectRatio: '1:1', resolution: '1K',
+  mode: 'video', count: 1, imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
   videoModel: 'minimax-h3', h3MaxMode: 'recast', videoOperation: 'generate', videoAspectRatio: 'adaptive', videoQuality: '1080p', videoDuration: -1, audioEnabled: false,
   referenceImages: [{ id: 'p1', data: 'https://cdn.example/p1.png', mimeType: 'image/png', width: 1024, height: 1024 }],
   referenceVideos: [{ id: 'v1', url: 'https://cdn.example/src.mp4', mimeType: 'video/mp4', duration: 10, width: 1920, height: 1080 }],

@@ -15,15 +15,18 @@ const ref = (id, extra = {}) => ({ id, data: `https://storage.test/${id}.png`, m
 const area = { x: .1, y: .2, width: .3, height: .4 };
 const settings = { imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '16:9', resolution: '2K' };
 
-test('GPT Image 2.6 Sunburst is the new default and 2.5 keeps its stored ID with a shorter label', () => {
+test('retired GPT choices reopen as 2.6 but retain their display labels in history', () => {
   assert.equal(api.DEFAULT_IMAGE_MODEL, 'gpt-image-2.6-sunburst');
   const labels = Object.fromEntries(api.IMAGE_MODEL_OPTIONS.map(option => [option.value, option.label]));
   assert.equal(labels['gpt-image-2.6-sunburst'], 'GPT Image 2.6 Sunburst');
   assert.equal(labels['gpt-image-2.6-flare'], undefined);
   assert.equal(api.getActiveImageModel('gpt-image-2.6-flare'), 'gpt-image-2.6-sunburst');
   assert.equal(api.getImageModelLabel('gpt-image-2.6-flare'), 'GPT Image 2.6 Flare (retired)');
-  assert.equal(labels['gpt-image-2.5-sunburst'], 'GPT Image 2.5');
-  assert.equal(api.getActiveImageModel('gpt-image-2-beta'), 'gpt-image-2.5-sunburst');
+  assert.deepEqual(Object.keys(labels).filter(id => id.startsWith('gpt-image-')), ['gpt-image-2.6-sunburst']);
+  assert.equal(api.getImageModelLabel('gpt-image-2.5-sunburst'), 'GPT Image 2.5');
+  for (const retired of ['gpt-image-2-beta', 'gpt-image-2.5-sunburst']) {
+    assert.equal(api.getActiveImageModel(retired), 'gpt-image-2.6-sunburst');
+  }
 });
 
 test('a prompt that says edit or düzenle with the Generate action never takes the edit path', () => {
@@ -54,7 +57,7 @@ test('the Edit action edits even when the prompt never says edit, and needs a so
     assert.throws(() => api.resolveImageOperation({ ...config, referenceImages }), new RegExp(api.IMAGE_EDIT_SOURCE_REQUIRED.slice(0, 30)));
     assert.throws(() => api.validateImageGenerationReferences({ ...config, referenceImages }), /source image/);
   }
-  assert.throws(() => api.validateImageGenerationReferences({ ...config, imageModel: 'gpt-image-2.5-sunburst' }), /Draw an Edit area/);
+  assert.throws(() => api.validateImageGenerationReferences({ ...config, imageModel: 'gemini-3-pro-image-preview' }), /Draw an Edit area/);
 });
 
 test('switching to Generate clears selections; older drafts without an action keep explicit selections only', () => {

@@ -24,7 +24,6 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | --- | --- | --- |
 | Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
-| Görsel | GPT Image 2.5 Sunburst | fal.ai → OpenAI → OpenRouter → [ChatGPT aboneliği (Codex)](#chatgpt-aboneliğiyle-gpt-image) |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
 | Görsel | Seedream 5.5 | fal.ai |
 | Video | Seedance 2.0 | fal.ai → EvoLink → OpenRouter |
@@ -36,11 +35,10 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
-### ChatGPT aboneliğiyle GPT Image
-
-Mac ve Windows'ta GPT Image **2.5**, API anahtarı olmadan resmî [Codex CLI](https://developers.openai.com/codex/cli) üzerinden çalışabilir. Codex'i kur, `codex login` komutuyla **Sign in with ChatGPT** seçeneğini kullan, ardından model için **ChatGPT plan (Codex)** rotasını seç. Banana Studio senin `codex` programını sınırlı ortam değişkenleriyle salt okunur bir sandbox'ta çalıştırır, prompt'u stdin üzerinden gönderir ve kaydedilen görseli okur. Yalnızca giriş türünü kontrol eder; Codex token'larını okumaz, iletmez ve sağlayıcı anahtarlarını sürece aktarmaz. Codex `PATH` üzerinde değilse `CODEX_BIN` ayarla; Windows'ta uygulama `codex.exe` arar.
-
-Görseller API faturası yerine ChatGPT aboneliğinin Codex kullanım limitinden düşer. Her görsel yaklaşık bir dakika sürer, Codex istenen orana en yakın desteklenen tuvali seçer, kalite/moderasyon ayarları iletilmez. Korumalı editlerde yine yalnızca seçili alan birleştirilir; Codex farklı oranda görsel döndürürse sonuç reddedilir. Web kurulumları bu rotayı kullanamaz. Codex her üretilen görselin bir kopyasını `CODEX_HOME` altında (varsayılan `~/.codex`) kendisi de saklar; Banana Studio bu kopyayı silmez.
+Yeni görseller ve düzenlemeler için tek GPT Image modeli 2.6 Sunburst’tür.
+Eski bir GPT Image şablonunu açtığında veya bir sonucu yeniden oluşturduğunda
+yeni istek için 2.6 seçilir. İlk kayıtta görseli üreten modelin adı korunur.
+2.6 için fal.ai veya doğrudan OpenAI seçebilirsin; ChatGPT aboneliği bir görsel rotası değildir.
 
 ### Görsel üretimi, düzenleme ve katmanlar
 

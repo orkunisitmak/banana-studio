@@ -1,5 +1,5 @@
 import type { GeneratedMedia } from '../../types';
-import { SUNBURST_MODEL } from '../images/openaiImage';
+import { isStoredOpenAIImageModel } from '../images/openaiImage';
 
 export const STUCK_PENDING_MS = 90_000;
 export const VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS = 15_000;
@@ -22,5 +22,5 @@ export const isStuckPendingMedia = (item: GeneratedMedia, now: number): boolean 
   }
   if (item.mediaType !== 'image') return false;
   const durableImage = !!item.imageQueue || !!item.imageStage;
-  return !durableImage && item.imageModel !== SUNBURST_MODEL && !item.falRequestId;
+  return !durableImage && !isStoredOpenAIImageModel(item.imageModel) && !item.falRequestId;
 };

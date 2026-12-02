@@ -90,8 +90,7 @@ function RouteControl({ route, compact = false, showError = true, workspace = fa
   const value = workspace ? route.policy ?? 'inherit' : route.personal;
   const policyLabel = route.policy === 'off' ? 'Off' : route.policy && route.policy !== 'auto' ? PROVIDER_LABELS[route.policy] : '';
   const options = [workspace ? {value:'inherit',label:'Let people choose'} : {value:'auto',label:`Auto${route.provider && route.choice === 'auto' ? ` · ${PROVIDER_LABELS[route.provider]}` : ''}`}, {value:'off',label:'Off'},
-    // Codex runs the desktop user's own CLI; hosted workspaces never offer it.
-    ...(MODEL_ROUTES[model] || []).filter(provider => provider !== 'codex' || isLocalWorkspace()).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : provider === 'codex' ? ' · sign-in needed' : ' · key needed'}`}))];
+    ...(MODEL_ROUTES[model] || []).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : ' · key needed'}`}))];
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
     {compact ? <><span className="text-gray-500">Provider</span><Dropdown label="Provider" value={value} options={options} onSelect={value => void save(value)} disabled={saving || !route.userId} compact /></> : <label className="flex items-center gap-2 text-gray-400">{workspace ? 'Workspace' : 'Provider'}
       <select aria-label={`${MODELS[model] || model} ${workspace ? 'workspace policy' : 'provider'}`} value={value} disabled={saving || !route.userId}
@@ -116,6 +115,6 @@ export function ProviderRoutingSettings() {
       <p className="my-3 text-xs text-gray-400">Apply a provider or turn a model off for everyone. Let people choose restores their saved routes. A personal Off still blocks new requests.</p>
       {Object.keys(MODELS).map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     </details>}
-    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key. {isLocalWorkspace() && <>GPT Image 2.5 can also use your ChatGPT plan through the Codex CLI after <code>codex login</code>.</>}</p>
+    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.</p>
   </section>;
 }

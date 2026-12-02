@@ -1,5 +1,5 @@
 import { getPersonId } from '../references/personReferences';
-import { isOpenAIImageModel, isGptImage26Model } from './openaiImage';
+import { isOpenAIImageModel } from './openaiImage';
 import { H3_MAX_CAPABILITIES, isH3MaxModeAvailable } from '../video/h3Max';
 import { getH3MaxMode } from '../video/h3MaxConfig';
 import type { GenerationConfig, ReferenceImage } from '../../types';
@@ -17,7 +17,7 @@ import { isFalSeedanceModel, falSeedanceLimits } from '../video/falSeedance25';
 export const toggleWholeImageEditSource = (config: GenerationConfig, id: string): GenerationConfig => {
   const source = config.referenceImages.find(ref => ref.id === id);
   if (!source || getPersonId(source) != null || source.isVideoContext) return config;
-  if (config.imageModel !== NANO_BANANA_21_MODEL && !isGptImage26Model(config.imageModel)) throw new Error('Whole-image Edit is available with GPT Image 2.6 and Nano Banana 2.1. Use Edit area with this model.');
+  if (config.imageModel !== NANO_BANANA_21_MODEL && !isOpenAIImageModel(config.imageModel)) throw new Error('Whole-image Edit is available with GPT Image 2.6 and Nano Banana 2.1. Use Edit area with this model.');
   const enable = source.editScope !== 'image';
   const ratios: GenerationConfig['aspectRatio'][] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
   const sourceRatio = source.width && source.height ? source.width / source.height : undefined;

@@ -39,7 +39,7 @@ globalThis.fetch = async (url, init) => { sent.push({ url, body: init?.body }); 
 
 const image = i => ({ id: `img-${i}`, data: `https://cdn.example/ref-${i}.png`, mimeType: 'image/png' });
 const config = {
-  mode: 'video', prompt: 'Continue the shot', count: 1, imageModel: 'gpt-image-2.5-sunburst', aspectRatio: '1:1', resolution: '1K',
+  mode: 'video', prompt: 'Continue the shot', count: 1, imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
   videoModel: 'seedance-2.0', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
   videoPromptExpansionMode: 'disabled',
   referenceImages: Array.from({ length: 9 }, (_, i) => image(i)),

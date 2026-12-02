@@ -6,6 +6,7 @@ import { readStoredImage } from './imageStorage.js';
 import { MediaAccessError } from '../../src/lib/references/mediaAccess.js';
 import type { ImageJobMessage } from './imageJobQueue.js';
 import { buildSeedreamRequest, isSeedreamEndpoint, SEEDREAM_MODEL } from '../../src/lib/images/seedream55.js';
+import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
 import { providerImageUrl } from './providerMedia.js';
@@ -85,6 +86,12 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
   if (claim?.action==='observe') return observeDispatchedJob(db,job,claim);
   if (claim?.action!=='prepare' || !claim.audit || !claim.payload) throw new Error('Invalid saved image claim.');
   const guard=finishAudit(db,claim.audit);
+  if (claim.payload.model !== SEEDREAM_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(claim.payload.model)) {
+    await guard.finish('rejected');
+    await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,
+      p_error:'The saved image model is no longer supported. No generation was submitted.'});
+    return;
+  }
   let dispatched=false;
   let rateLimitDelay=0;
   let status=500,result:any;

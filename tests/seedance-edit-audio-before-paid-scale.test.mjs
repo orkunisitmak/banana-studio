@@ -37,7 +37,7 @@ globalThis.fetch = async (url, init) => {
 };
 
 const config = audioUrl => ({
-  mode: 'video', prompt: 'Make the sky stormy', count: 1, imageModel: 'gpt-image-2.5-sunburst', aspectRatio: '1:1', resolution: '1K',
+  mode: 'video', prompt: 'Make the sky stormy', count: 1, imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
   videoModel: 'seedance-2.5', videoOperation: 'edit', videoAspectRatio: 'adaptive', videoQuality: '720p', videoDuration: -1, audioEnabled: false,
   videoPromptExpansionMode: 'disabled', referenceImages: [],
   referenceVideos: [{ id: 'v1', url: 'https://cdn.example/src.mp4', mimeType: 'video/mp4', duration: 10, width: 3840, height: 2160 }],

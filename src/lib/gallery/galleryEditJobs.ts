@@ -1,5 +1,5 @@
 import type { GeneratedMedia, ReferenceImage } from '../../types';
-import { SUNBURST_MODEL } from '../images/openaiImage.ts';
+import { isStoredOpenAIImageModel } from '../images/openaiImage.ts';
 
 export const getGalleryEditSourceId = (references: ReferenceImage[] = []): string | undefined => {
   const source = references.find(ref => ref.isEditSource && ref.editRegion);
@@ -15,7 +15,7 @@ export const getGalleryEditJobs = (sourceId: string, media: GeneratedMedia[]): G
 export const getEditJobProgress = (media: GeneratedMedia): { pending: boolean; failed: boolean; percent?: number; estimated: boolean } => {
   const failed = media.status === 'failed';
   const pending = !failed && (!!media.isLoading || media.status === 'pending' || media.status === 'processing');
-  const estimated = pending && media.imageModel === SUNBURST_MODEL;
+  const estimated = pending && isStoredOpenAIImageModel(media.imageModel) && (!media.generationProvider || media.generationProvider === 'openai');
   const raw = media.imageProgress;
   return { pending, failed, estimated, percent: pending ?
     typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(99, Math.round(raw * 100))) : undefined : failed ? undefined : 100 };

@@ -83,7 +83,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (!body?.endpoint || body.endpoint === 'openai/gpt-image-2' || body.endpoint === 'openai/gpt-image-2/edit') {
-    return res.status(410).json({ error: 'GPT Image 2 has been removed. Select GPT Image 2.5 Sunburst.' });
+    return res.status(410).json({ error: 'GPT Image 2 has been removed. Select GPT Image 2.6 Sunburst.' });
   }
 
   if (body.endpoint === 'fal-ai/nano-banana-2' || body.endpoint === 'fal-ai/nano-banana-2/edit') {

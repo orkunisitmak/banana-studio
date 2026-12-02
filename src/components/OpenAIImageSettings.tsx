@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Clock, Film, FileImage, Lightbulb, Ratio, Scan, Sparkles } from 'lucide-react';
 import type { AspectRatio, GenerationConfig, OpenAIImageOptions, Resolution } from '../types';
-import { correctOpenAIImageDimensions, getImageOutputRatio, getOpenAIImageOptions, getOpenAIImageSize, GIF_FRAME_COUNT, GPT_IMAGE_26_COMPLEXITY_OPTIONS, GPT_IMAGE_26_OUTPUT_FORMAT_OPTIONS, isGptImage26Model, SUNBURST_QUALITY_OPTIONS, validateOpenAIImageSize } from '../lib/images/openaiImage';
+import { correctOpenAIImageDimensions, getImageOutputRatio, getOpenAIImageOptions, getOpenAIImageSize, GIF_FRAME_COUNT, GPT_IMAGE_26_COMPLEXITY_OPTIONS, GPT_IMAGE_26_OUTPUT_FORMAT_OPTIONS, SUNBURST_QUALITY_OPTIONS, validateOpenAIImageSize } from '../lib/images/openaiImage';
 import { getImageOperation } from '../lib/images/imageOperation';
 import { Dropdown } from './ControlDropdown';
 
@@ -19,7 +19,6 @@ export const OpenAIImageSettings: React.FC<{
   onSizeAdjustment?: (notice: { size: string; text: string } | null) => void;
 }> = ({ config, onChange, onSizeAdjustment }) => {
   const options = getOpenAIImageOptions(config.openaiImageOptions, config.imageModel);
-  const is26 = isGptImage26Model(config.imageModel);
   const isEdit = getImageOperation(config) === 'edit';
   const sizeLocked = config.referenceImages.some(ref => ref.isEditSource && ref.editRegion);
   const [draft, setDraft] = useState({ width: String(options.width), height: String(options.height) });
@@ -98,21 +97,18 @@ export const OpenAIImageSettings: React.FC<{
     <Dropdown label="Quality" value={options.quality}
       options={SUNBURST_QUALITY_OPTIONS}
       onSelect={(quality: OpenAIImageOptions['quality']) => update({ quality })} icon={Sparkles} compact />
-    {is26 && <>
-      {/* Complexity sets how much reasoning goes into the layout; Quality sets render fidelity. */}
-      <Dropdown label="Complexity" value={options.complexity || 'high'} options={GPT_IMAGE_26_COMPLEXITY_OPTIONS}
-        onSelect={(complexity: OpenAIImageOptions['complexity']) => update({ complexity })} icon={Lightbulb} compact />
-      <Dropdown label="Output" value={options.outputFormat}
-        options={GPT_IMAGE_26_OUTPUT_FORMAT_OPTIONS.map(option => ({ ...option, disabled: isEdit && option.value !== 'png' }))}
-        onSelect={(outputFormat: OpenAIImageOptions['outputFormat']) => update({ outputFormat })} icon={FileImage} compact />
-      {options.outputFormat === 'gif' && <>
-        <Dropdown label="Frames" value={String(options.gifFrameCount)} options={GIF_FRAME_COUNT_OPTIONS}
-          onSelect={(value: string) => update({ gifFrameCount: Number(value) })} icon={Film} compact />
-        <Dropdown label="Frame duration" value={String(options.gifFrameDurationMs)}
-          options={GIF_FRAME_DURATION_OPTIONS.some(option => option.value === String(options.gifFrameDurationMs)) ? GIF_FRAME_DURATION_OPTIONS
-            : [...GIF_FRAME_DURATION_OPTIONS, { label: `${options.gifFrameDurationMs} ms`, value: String(options.gifFrameDurationMs) }]}
-          onSelect={(value: string) => update({ gifFrameDurationMs: Number(value) })} icon={Clock} compact />
-      </>}
+    <Dropdown label="Complexity" value={options.complexity || 'high'} options={GPT_IMAGE_26_COMPLEXITY_OPTIONS}
+      onSelect={(complexity: OpenAIImageOptions['complexity']) => update({ complexity })} icon={Lightbulb} compact />
+    <Dropdown label="Output" value={options.outputFormat}
+      options={GPT_IMAGE_26_OUTPUT_FORMAT_OPTIONS.map(option => ({ ...option, disabled: isEdit && option.value !== 'png' }))}
+      onSelect={(outputFormat: OpenAIImageOptions['outputFormat']) => update({ outputFormat })} icon={FileImage} compact />
+    {options.outputFormat === 'gif' && <>
+      <Dropdown label="Frames" value={String(options.gifFrameCount)} options={GIF_FRAME_COUNT_OPTIONS}
+        onSelect={(value: string) => update({ gifFrameCount: Number(value) })} icon={Film} compact />
+      <Dropdown label="Frame duration" value={String(options.gifFrameDurationMs)}
+        options={GIF_FRAME_DURATION_OPTIONS.some(option => option.value === String(options.gifFrameDurationMs)) ? GIF_FRAME_DURATION_OPTIONS
+          : [...GIF_FRAME_DURATION_OPTIONS, { label: `${options.gifFrameDurationMs} ms`, value: String(options.gifFrameDurationMs) }]}
+        onSelect={(value: string) => update({ gifFrameDurationMs: Number(value) })} icon={Clock} compact />
     </>}
   </>;
 };

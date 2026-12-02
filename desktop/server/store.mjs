@@ -83,7 +83,7 @@ export class LocalWorkspace {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;
     const routes = this.setting('providerRoutes');
-    if (routes && Object.keys(routes).some(id => upgradeModelId(id) !== id)) this.setting('providerRoutes',upgradeProviderPreferences(routes));
+    if (routes && (Object.hasOwn(routes,'gpt-image-2.5-sunburst') || Object.keys(routes).some(id => upgradeModelId(id) !== id))) this.setting('providerRoutes',upgradeProviderPreferences(routes));
     this.user={id:identity.userId,email:'local@example.invalid',email_confirmed_at:'2026-01-01T00:00:00Z'};
     this.put('profiles',this.user.id,{...this.user,display_name:'My workspace',role:'admin'});
     this.put('authorized_emails','local',{id:'local',email:this.user.email,is_active:true});
@@ -232,6 +232,8 @@ export class LocalWorkspace {
     if(name==='enqueue_image_job') {
       const existing=this.job(a.p_id);if(existing)return {state:existing.state};if(this.pendingJobs().length>=100)return {error:'full'};
       if(this.get('generations',a.p_id))return {error:'exists'};
+      const model = a.p_payload.model;
+      if (typeof model === 'string' && model.startsWith('gpt-image-') && !isProviderChoice(model,'auto')) throw new Error('Unsupported image model.');
       const job={id:a.p_id,userId:this.user.id,payload:a.p_payload,metadata:a.p_metadata,state:'queued',at:Date.now()};
       this.job(a.p_id,job);this.put('generations',a.p_id,{id:a.p_id,user_id:this.user.id,prompt:a.p_payload.displayPrompt,url:'',type:'image',aspect_ratio:a.p_payload.aspectRatio,resolution:a.p_payload.resolution,image_model:a.p_payload.model,folder_id:a.p_payload.folderId,reference_images:a.p_payload.referenceImages,created_at:job.at,status:'pending',is_favorite:false,metadata:{...a.p_metadata,imageQueue:{version:1,queuedAt:job.at},imageStage:'queued',imageJobState:'queued'}});return {state:'queued'};
     }

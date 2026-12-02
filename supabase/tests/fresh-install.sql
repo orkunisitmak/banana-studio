@@ -43,7 +43,7 @@ DO $$ DECLARE prefs jsonb; BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'magi-2','fal'); RAISE EXCEPTION 'Foreign provider saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
-  PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','codex'); RAISE EXCEPTION 'Desktop-only route saved in hosted account';
+  PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','openai'); RAISE EXCEPTION 'Retired model route saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_provider_preference('00000000-0000-4000-8000-000000000001','seedance-2.5','fal'); RAISE EXCEPTION 'Cross-account route changed';
@@ -105,8 +105,12 @@ RESET ROLE;
 -- deferral was lost is requeued. Any other dispatched job is only observed.
 INSERT INTO auth.sessions(id,user_id) VALUES('00000000-0000-4000-8000-0000000000a2','00000000-0000-4000-8000-000000000002');
 DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; session uuid:='00000000-0000-4000-8000-0000000000a2';
- payload jsonb:='{"displayPrompt":"Synthetic","aspectRatio":"1:1","resolution":"1K","model":"gpt-image-2.5-sunburst"}'; c jsonb; token uuid; attempt integer; j private.image_jobs;
+ payload jsonb:='{"displayPrompt":"Synthetic","aspectRatio":"1:1","resolution":"1K","model":"gpt-image-2.6-sunburst"}'; c jsonb; token uuid; attempt integer; j private.image_jobs;
 BEGIN
+ BEGIN
+  PERFORM public.enqueue_image_job(member,session,'retired-job',payload||'{"model":"gpt-image-2.5-sunburst"}','{}');
+  RAISE EXCEPTION 'Retired image model accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  PERFORM public.enqueue_image_job(member,session,'slow-job',payload,'{}');
  FOR attempt IN 1..5 LOOP
   token:=gen_random_uuid();c:=public.claim_image_job('slow-job',member,token);

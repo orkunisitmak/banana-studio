@@ -1,5 +1,5 @@
-import type { AIProvider } from './lib/providers.js';
-import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isOpenAIImageModel, SUNBURST_MODEL } from './lib/images/openaiImage.ts';
+import type { AIProvider, StoredAIProvider } from './lib/providers.js';
+import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.ts';
 import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.ts';
 import { MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
 export { MAGI2_MODEL, type Magi2Mode };
@@ -11,7 +11,7 @@ export type { H3MaxMode, H3MaxOptions, H3MaxSelection } from './lib/video/h3Max.
 export type AspectRatio = '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
 export type Resolution = '1K' | '2K' | '4K';
 /** Retired model IDs remain readable in historical gallery rows. */
-export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | 'gpt-image-2.5-sunburst' | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL;
+export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | typeof RETIRED_GPT_IMAGE_25_MODEL | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL;
 export type ImageOperation = 'generate' | 'edit';
 export interface OpenAIImageOptions {
   quality: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -60,20 +60,19 @@ export const IMAGE_MODEL_OPTIONS: { label: string; value: ImageModelId }[] = [
   { label: 'Nano Banana Pro', value: 'gemini-3-pro-image-preview' },
   { label: 'Nano Banana 2.1', value: 'gemini-nano-banana-2.1' },
   { label: 'GPT Image 2.6 Sunburst', value: GPT_IMAGE_26_SUNBURST_MODEL },
-  { label: 'GPT Image 2.5', value: SUNBURST_MODEL },
   { label: 'Seedream 5.5', value: SEEDREAM_MODEL },
 ];
 
 /** Resolve new drafts without relabeling or rewriting saved generations. */
 export const getActiveImageModel = (value: unknown): ImageModelId => {
   if (value === 'gemini-3.1-flash-image-preview') return 'gemini-nano-banana-2.1';
-  if (value === 'gpt-image-2-beta') return SUNBURST_MODEL;
-  if (value === 'gpt-image-2.6-flare') return GPT_IMAGE_26_SUNBURST_MODEL;
+  if (value === 'gpt-image-2-beta' || value === RETIRED_GPT_IMAGE_25_MODEL || value === 'gpt-image-2.6-flare') return GPT_IMAGE_26_SUNBURST_MODEL;
   return IMAGE_MODEL_OPTIONS.some(option => option.value === value) ? value as ImageModelId : DEFAULT_IMAGE_MODEL;
 };
 export const getImageModelLabel = (value?: string): string => {
   if (value === 'gemini-3.1-flash-image-preview') return 'Nano Banana 2';
   if (value === 'gpt-image-2-beta') return 'GPT Image 2 (retired)';
+  if (value === RETIRED_GPT_IMAGE_25_MODEL) return 'GPT Image 2.5';
   if (value === 'gpt-image-2.6-flare') return 'GPT Image 2.6 Flare (retired)';
   const model = value || DEFAULT_IMAGE_MODEL;
   return IMAGE_MODEL_OPTIONS.find(option => option.value === model)?.label || model;
@@ -439,7 +438,7 @@ export const estimateImageCost = (
 ): number | null => {
   // Historical costs cannot be inferred without Sunburst quality/size. New
   // generation previews use getImageCostPreview with the full settings.
-  if (isOpenAIImageModel(model) || model === SEEDREAM_MODEL || model === 'gpt-image-2.6-flare') return count === 0 ? 0 : null;
+  if (isStoredOpenAIImageModel(model) || model === SEEDREAM_MODEL) return count === 0 ? 0 : null;
   // Nano Banana 2.1 bills actual input, thinking and image-output tokens.
   // The queue does not expose them; never reuse Nano Banana 2's flat fees.
   if (model === 'gemini-nano-banana-2.1') return count === 0 ? 0 : null;
@@ -590,7 +589,7 @@ export const isEnhancedPromptStale = (config: GenerationConfig): boolean => Bool
 );
 
 export interface GeneratedMedia {
-  generationProvider?: AIProvider;
+  generationProvider?: StoredAIProvider;
   providerModel?: string;
   id: string;
   url: string;

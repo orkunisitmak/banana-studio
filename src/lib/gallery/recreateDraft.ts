@@ -1,5 +1,5 @@
 import type { GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson } from '../../types.js';
-import { DEFAULT_VIDEO_MODEL, getPromptEnhancementTarget } from '../../types.js';
+import { DEFAULT_VIDEO_MODEL, getActiveImageModel, getPromptEnhancementTarget } from '../../types.js';
 import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptHistory.js';
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
@@ -46,7 +46,9 @@ export async function restoreRecreateReferences(
   return restored;
 }
 
-export const createRecreateConfig = (media: GeneratedMedia, imageModel: GenerationConfig['imageModel']): GenerationConfig => {
+export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: GenerationConfig['imageModel']): GenerationConfig => {
+  const imageModel = getActiveImageModel(savedImageModel);
+  const provider = media.generationProvider === 'codex' ? undefined : media.generationProvider;
   const mode = media.mediaType === 'video' ? 'video' : 'image';
   const videoModel = media.videoModel || DEFAULT_VIDEO_MODEL;
   const operation = media.videoOperation || 'generate';
@@ -77,7 +79,7 @@ export const createRecreateConfig = (media: GeneratedMedia, imageModel: Generati
     aspectRatio: mode === 'video' ? '1:1' : media.aspectRatio,
     resolution: mode === 'video' ? '1K' : media.resolution,
     imageModel,
-    imageProvider: mode === 'image' ? media.generationProvider : undefined,
+    imageProvider: mode === 'image' && imageModel === media.imageModel ? provider : undefined,
     imageOperation: mode === 'image' ? getImageOperation({ imageModel, imageOperation: media.imageOperation, seedreamOptions: media.seedreamOptions, referenceImages }) : 'generate',
     seedreamOptions: media.seedreamOptions,
     openaiImageOptions: media.openaiImageOptions,
@@ -87,7 +89,7 @@ export const createRecreateConfig = (media: GeneratedMedia, imageModel: Generati
     referenceAudios: media.referenceAudios || [],
     mode,
     videoModel,
-    videoProvider: mode === 'video' ? media.generationProvider : undefined,
+    videoProvider: mode === 'video' ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
     falSeedanceOptions: isSeedanceModel(videoModel) ? media.falSeedanceOptions : undefined,
     h3MaxMode: videoModel === 'minimax-h3' ? media.h3MaxMode ?? (evoH3 ? 'text_to_video' : undefined) : undefined,

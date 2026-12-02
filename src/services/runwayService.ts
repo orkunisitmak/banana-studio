@@ -1,7 +1,7 @@
 import { selectProvider } from './providerRouting';
 import { videoProviderName } from '../lib/video/videoProviderName';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
-import type { AIProvider } from '../lib/providers';
+import type { AIProvider, StoredAIProvider } from '../lib/providers';
 import { isSeedanceModel, isSeedanceQuality, seedanceConfigError, seedanceMode, seedanceReferenceDurationError, type SeedanceModel, type SeedanceMode } from '../lib/video/seedance';
 import { buildFalSeedanceInput, estimateFalSeedance20Usd, falSeedanceLimits, falSeedanceReferenceError, falSeedanceReferenceDurationError, FAL_SEEDANCE_20_MODEL, type FalSeedanceModel } from '../lib/video/falSeedance25';
 import { buildEvoH3MaxInput, EVO_H3_ENDPOINTS, EVO_H3_MODEL } from '../lib/video/evoH3Max';
@@ -1402,7 +1402,7 @@ export const pollVideoTask = async (
   videoModel: VideoModelId = DEFAULT_VIDEO_MODEL,
   endpoint?: string,
   queueEndpoint?: string,
-  provider?: AIProvider,
+  provider?: StoredAIProvider,
   expectedUserId?: string,
 ): Promise<VideoTaskResult> => {
   const { data: { session: startingSession } } = await supabase.auth.getSession();

@@ -16,7 +16,7 @@ const initial: GenerationConfig = {
   referenceImages: [],
   referenceVideos: [{ id: 'source', url: videoUrl, name: 'source.mp4', mimeType: 'video/mp4', duration: 5, width: 1280, height: 720, isContinuation: true, previousPrompt: 'The previous shot' }],
   referenceAudios: [{ id: 'soundtrack', url: audioUrl, name: 'soundtrack.wav', mimeType: 'audio/wav', duration: 5 }],
-  aspectRatio: '16:9', resolution: '1K', imageModel: 'gpt-image-2.5-sunburst', count: 1,
+  aspectRatio: '16:9', resolution: '1K', imageModel: 'gpt-image-2.6-sunburst', count: 1,
   videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: true, videoPromptExpansionMode: 'balanced',
 };
 Object.assign(initial, getPromptEnhancementTarget(initial));

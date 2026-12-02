@@ -9,7 +9,7 @@ const currentUserId = async () => {
 };
 
 async function persist(userId: string, model: string, value: ProviderChoice, onlyIfMissing = false) {
-  if (!isProviderChoice(model, value) || (!isLocalWorkspace() && value === 'codex')) throw new Error('Unsupported provider choice.');
+  if (!isProviderChoice(model, value)) throw new Error('Unsupported provider choice.');
   const { error } = await supabase.rpc('save_provider_preference', {
     p_expected_user_id: userId, p_model: model, p_provider: value, ...(onlyIfMissing ? { p_if_missing: true } : {}),
   }).abortSignal(AbortSignal.timeout(10000));
@@ -24,7 +24,7 @@ async function migrateBrowserPreferences(userId: string) {
   let legacy: unknown;
   try { legacy = JSON.parse(raw); } catch { legacy = {}; }
   // Another device may already have set Off. Import missing rows only.
-  const entries = Object.entries(upgradeProviderPreferences(legacy)).filter(([, choice]) => choice !== 'codex');
+  const entries = Object.entries(upgradeProviderPreferences(legacy));
   await Promise.all(entries.map(([model, value]) => persist(userId, model, value, true)));
   try { if (localStorage.getItem(key) === raw) localStorage.removeItem(key); } catch { /* Import is idempotent. */ }
 }
@@ -61,7 +61,7 @@ export async function saveProviderPreference(model: string, value: ProviderChoic
   if (await currentUserId() !== userId) throw new Error('Session changed. Refresh AI settings.');
 }
 export async function saveWorkspaceProviderPolicy(model:string, value:ProviderChoice | null, userId:string) {
-  if (isLocalWorkspace() || (value !== null && (value === 'auto' || value === 'codex' || !isProviderChoice(model,value)))) throw new Error('Unsupported workspace policy.');
+  if (isLocalWorkspace() || (value !== null && (value === 'auto' || !isProviderChoice(model,value)))) throw new Error('Unsupported workspace policy.');
   const { error } = await supabase.rpc('save_workspace_provider_policy',{p_expected_user_id:userId,p_model:model,p_provider:value}).abortSignal(AbortSignal.timeout(10000));
   if (error) throw new Error(error.code === '42501' ? 'Workspace administrator access required.' : 'Workspace provider policy could not be saved.');
   pending.delete(userId);

@@ -9,7 +9,6 @@ const start = app.indexOf('  const handleSelectTemplate =');
 const compiled = await build({ stdin: { contents: `
   import { getActiveImageModel } from './src/types';
   import { mergePersonReferenceInputs } from './src/lib/references/personReferences';
-  import { SUNBURST_MODEL } from './src/lib/images/openaiImage';
   import { getReferenceImageLimit } from './src/lib/images/imageReferences';
   export const apply = (config, template) => {
     let applied, changes = 0; const errors = [];
@@ -25,7 +24,7 @@ const compiled = await build({ stdin: { contents: `
 `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
 const { apply } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const refs = count => Array.from({ length: count }, (_, i) => ({ id: `template-${i}`, data: `data:image/png;base64,photo${i}`, mimeType: 'image/png' }));
-const draft = { mode: 'image', imageModel: 'gpt-image-2.5-sunburst', prompt: 'Current scene', referenceImages: [], count: 3 };
+const draft = { mode: 'image', imageModel: 'gpt-image-2.6-sunburst', prompt: 'Current scene', referenceImages: [], count: 3 };
 const template = (count, patch = {}) => ({ id: 'saved', name: 'Video cast', config: {
   ...draft, mode: 'video', videoModel: 'seedance-2.5', videoOperation: 'generate', prompt: 'Saved scene', referenceImages: refs(count), ...patch,
 } });
@@ -75,8 +74,14 @@ test('H3 reference templates count attached keyframes separately without countin
   rejected(template(11, { videoModel: 'minimax-h3', h3MaxMode: 'reference_to_video', h3MaxOptions: { startImageId: 'template-0', middleImageId: 'template-0', endImageId: 'missing' } }), 10);
 });
 test('image template limits remain unchanged', () => {
-  accepted(template(16, { mode: 'image', imageModel: 'gpt-image-2.5-sunburst' }));
-  rejected(template(17, { mode: 'image', imageModel: 'gpt-image-2.5-sunburst' }), 16);
+  accepted(template(16, { mode: 'image', imageModel: 'gpt-image-2.6-sunburst' }));
+  rejected(template(17, { mode: 'image', imageModel: 'gpt-image-2.6-sunburst' }), 16);
   accepted(template(14, { mode: 'image', imageModel: 'gemini-nano-banana-2.1' }));
   rejected(template(15, { mode: 'image', imageModel: 'gemini-nano-banana-2.1' }), 14);
+});
+test('loading a retired GPT template uses 2.6 without changing the stored template', () => {
+  const value = template(1, { mode: 'image', imageModel: 'gpt-image-2.5-sunburst' });
+  const snapshot = structuredClone(value);
+  assert.equal(accepted(value).imageModel, 'gpt-image-2.6-sunburst');
+  assert.deepEqual(value, snapshot);
 });

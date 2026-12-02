@@ -9,7 +9,7 @@ import { normalizePromptPreparation } from '../src/lib/prompts/promptPreparation
 import { normalizeYouTubeSource } from '../src/lib/youtube/youtubeSource.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createUserScopedClient, requireUser, type AuthenticatedUser } from './_lib/auth.js';
-import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, SUNBURST_MODEL, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError, RECOVERABLE_IMAGE_MODELS, isOpenAIImageModel, isGptImage26Model } from '../src/lib/images/openaiImage.js';
+import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError, NATIVE_IMAGE_JOB_MODELS, isOpenAIImageModel } from '../src/lib/images/openaiImage.js';
 import { prepareSunburstGeneration, getSunburstEditIntent, moveEditSourceFirst, supportsWholeImageEdit } from '../src/lib/images/imagePrompting.js';
 import { getRequestedImageOperation, resolveImageOperation } from '../src/lib/images/imageOperation.js';
 import { EDIT_REGION_REQUIRED, isValidEditRegion, copyEditRegion, describeEditRegion } from '../src/lib/images/imageEditRegion.js';
@@ -53,14 +53,14 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
   catch { return res.status(400).json({ error: 'Invalid JSON body' }); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: 'Invalid request body' });
   const model = body.model;
-  if (!RECOVERABLE_IMAGE_MODELS.includes(model)) return res.status(400).json({ error: 'Unsupported image model' });
+  if (!NATIVE_IMAGE_JOB_MODELS.includes(model)) return res.status(400).json({ error: 'Unsupported image model' });
   if (typeof body.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.id)) return res.status(400).json({ error: 'Invalid generation ID' });
   if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 32000) return res.status(400).json({ error: 'Prompt must contain 1–32,000 characters.' });
   if (!['1:1', '4:3', '3:4', '16:9', '9:16'].includes(body.aspectRatio) || !['1K', '2K', '4K'].includes(body.resolution)) return res.status(400).json({ error: 'Invalid ratio or resolution.' });
   if (body.options != null && (typeof body.options !== 'object' || Array.isArray(body.options))) return res.status(400).json({ error: 'Invalid image options.' });
   let provider: AIProvider;
   try {
-    const admitted = context.guard ? chooseProvider(model, body.provider ?? (model === SUNBURST_MODEL ? 'openai' : 'auto')) : await admitProvider(req,res,model,body.provider);
+    const admitted = context.guard ? chooseProvider(model, body.provider ?? 'auto') : await admitProvider(req,res,model,body.provider);
     if (!admitted) return;
     provider = admitted;
   } catch (error) { return res.status(503).json({error:(error as Error).message}); }
@@ -108,7 +108,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     if (edit) {
       editReference = safeRefs[edit.sourceIndex!];
       // 2.6 treats the first input as the edit target (and applies markup to it).
-      if (isGptImage26Model(model)) {
+      if (isOpenAIImageModel(model)) {
         const moved = moveEditSourceFirst(generationPrompt, generationReferences, generationReferences.indexOf(editReference));
         generationPrompt = moved.prompt;
         generationReferences = moved.referenceImages;
@@ -118,10 +118,10 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       if (!isValidEditRegion(editReference!.editRegion)) return res.status(400).json({ error: EDIT_REGION_REQUIRED });
       protectedSource = await readEditSource(db, editReference!.data, user.id);
       size = `${protectedSource.info.width}x${protectedSource.info.height}`;
-      const sourceSizeError = isOpenAIImageModel(model) && provider !== 'codex' ? validateOpenAIImageSize(size) : null;
+      const sourceSizeError = isOpenAIImageModel(model) ? validateOpenAIImageSize(size) : null;
       if (sourceSizeError) return res.status(400).json({ error: `Protected edits use the source canvas (${size}). ${sourceSizeError}` });
       generationPrompt += '\n\n' + describeEditRegion(editReference!.editRegion!, protectedSource.info.width, protectedSource.info.height);
-      if (isGptImage26Model(model)) markup = await buildEditMarkup(protectedSource, editReference!.editRegion!);
+      if (isOpenAIImageModel(model)) markup = await buildEditMarkup(protectedSource, editReference!.editRegion!);
       if (markup) generationPrompt += '\n\nMARKUP\nThe markup layer outlines the edit areas in red on image 1. Apply the requested change only inside the red outline. The outline is a guide, not content: do not draw it, and leave no red marks in the finished image.';
     } else if (!edit && safeRefs.some(ref => ref.editRegion)) {
       return res.status(400).json({ error: 'Choose the reference with the selected Edit area.' });
@@ -167,7 +167,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       background: options.background, output_format: options.outputFormat, moderation: options.moderation,
       user: user.id,
     };
-    if (isGptImage26Model(model)) {
+    if (isOpenAIImageModel(model)) {
       input.complexity = options.complexity || 'high';
       if (options.outputFormat === 'gif') {input.frame_count = options.gifFrameCount; input.frame_duration_ms = options.gifFrameDurationMs;}
       if (markup) input.markup = {image_url:markup};
@@ -207,7 +207,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
         return res.status(202).json({ code:deferred?'IMAGE_PROVIDER_RATE_WAIT':'IMAGE_PROVIDER_RATE_STATE_UNKNOWN',retryAfter });
       }
       metadata.openaiError = { status: response.status, ...(providerErrorCode ? { code: providerErrorCode } : {}) };
-      const error = new Error(provider === 'openai' ? openAIErrorMessage(response.status, providerErrorCode) : provider === 'codex' ? `Codex could not create the image: ${String(data?.error?.message || response.status).slice(0, 500)}` : `${PROVIDER_LABELS[provider]} rejected the image request (${response.status}). Check the prompt, references, model access and account credit.`) as Error & { status?: number };
+      const error = new Error(provider === 'openai' ? openAIErrorMessage(response.status, providerErrorCode) : `${PROVIDER_LABELS[provider]} rejected the image request (${response.status}). Check the prompt, references, model access and account credit.`) as Error & { status?: number };
       error.status = response.status;
       throw error;
     }
@@ -233,8 +233,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     if ((outputFormat === 'svg' || outputFormat === 'gif') && options.outputFormat !== outputFormat) throw new SavedImageError('Provider returned an unexpected image format. It was not saved.');
     if (protectedSource && editReference?.editRegion) {
       const providerOutputSha256 = imageSha256(imageBytes);
-      // Codex picks its own supported canvas; accept it only at the source's aspect ratio.
-      const result = await compositeProtectedEdit(protectedSource, imageBytes, editReference.editRegion, !isOpenAIImageModel(model) || provider === 'codex');
+      const result = await compositeProtectedEdit(protectedSource, imageBytes, editReference.editRegion, !isOpenAIImageModel(model));
       imageBytes = result.bytes;
       metadata.imageEditProtection = { version: 1, sourceReferenceId: editReference.id, sourceSha256: protectedSource.sha256,
         sourceSize: size, region: editReference.editRegion, pixelRegion: result.bounds, preservedOutsideRegion: true, providerOutputSha256 };
@@ -277,9 +276,9 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       await db.from('generations').update({ status: 'completed', url: '', storage_path: storedPath, metadata }).eq('id', body.id).eq('user_id', user.id);
       return res.status(200).json({ id: body.id, url: '', storagePath: storedPath, referenceImages: safeRefs, metadata });
     }
-    const message = error?.name === 'TimeoutError' && provider !== 'codex'
+    const message = error?.name === 'TimeoutError'
       ? `${PROVIDER_LABELS[provider]} exceeded the request time limit. It may still have billed this request. Check usage before generating again.`
-      : error instanceof SavedImageError ? error.message : provider === 'codex' ? String(error?.message || 'Codex could not finish the image.').slice(0, 600) : provider === 'openai' ? openAIErrorMessage(error?.status, providerErrorCode) : `${PROVIDER_LABELS[provider]} could not finish the image. Check provider usage before submitting again.`;
+      : error instanceof SavedImageError ? error.message : provider === 'openai' ? openAIErrorMessage(error?.status, providerErrorCode) : `${PROVIDER_LABELS[provider]} could not finish the image. Check provider usage before submitting again.`;
     console.warn('OpenAI image request failed', { id: body.id, auditId: guard.id, status: providerStatus ?? null,
       code: providerErrorCode ?? null, elapsedMs: Date.now() - startedAt });
     await db.from('generations').update({ status: 'failed', metadata: { ...metadata, error: message } }).eq('id', body.id).eq('user_id', user.id);

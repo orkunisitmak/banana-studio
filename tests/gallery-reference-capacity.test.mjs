@@ -8,7 +8,6 @@ const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = app.indexOf('  const handleUseAsReference = async');
 const compiled = await build({ stdin: { contents: `
   import * as referenceHelpers from './src/lib/images/imageReferences';
-  import { SUNBURST_MODEL } from './src/lib/images/openaiImage';
   import { H3_MAX_CAPABILITIES } from './src/lib/video/h3Max';
   import { getH3MaxMode } from './src/lib/video/h3MaxConfig';
   export const add = async config => {
@@ -26,7 +25,7 @@ const compiled = await build({ stdin: { contents: `
   };
 `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node' });
 const { add } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
-const config = count => ({ mode: 'video', videoModel: 'seedance-2.5', videoOperation: 'generate', imageModel: 'gpt-image-2.5-sunburst',
+const config = count => ({ mode: 'video', videoModel: 'seedance-2.5', videoOperation: 'generate', imageModel: 'gpt-image-2.6-sunburst',
   prompt: 'My video scene', referenceImages: Array.from({ length: count }, (_, i) => ({ id: `photo-${i}`, data: `data:image/png;base64,${i}`, mimeType: 'image/png' })) });
 
 test('gallery Use as reference can fill the thirtieth supported Seedance image slot', async () => {

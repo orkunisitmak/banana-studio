@@ -14,7 +14,7 @@ import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfi
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
 import { resumeOpenAIImage, recoverOpenAIImage } from './services/openaiImageService';
-import { getOpenAIImageOptions, getOpenAIImageSize, isOpenAIImageModel } from './lib/images/openaiImage';
+import { getOpenAIImageOptions, getOpenAIImageSize, isOpenAIImageModel, isStoredOpenAIImageModel } from './lib/images/openaiImage';
 import { brainstormImageCount } from './lib/brainstorm/brainstormLabels';
 import { createBrainstormBatch, type BrainstormGenerationRequest } from './lib/brainstorm/brainstormGeneration';
 import { getImageCostHistory } from './services/imageCostHistory';
@@ -324,15 +324,19 @@ const AuthorizedWorkspace: React.FC<{
         ]);
         if (cancelled) return;
 
-        const normalizedTemplates = (savedTemplates || []).map(template => ({
-          ...template,
-          config: {
-            ...template.config,
-            imageModel: resolveImageModel((template.config as any)?.imageModel),
-            videoOperation: (template.config as any)?.videoOperation || 'generate',
-            videoPromptExpansionMode: (template.config as any)?.videoPromptExpansionMode || 'balanced',
-          }
-        }));
+        const normalizedTemplates = (savedTemplates || []).map(template => {
+          const imageModel = resolveImageModel(template.config?.imageModel);
+          return {
+            ...template,
+            config: {
+              ...template.config,
+              imageModel,
+              imageProvider: imageModel === template.config?.imageModel ? template.config?.imageProvider : undefined,
+              videoOperation: template.config?.videoOperation || 'generate',
+              videoPromptExpansionMode: template.config?.videoPromptExpansionMode || 'balanced',
+            },
+          };
+        });
 
         // Migrate legacy data
         const migratedHistory = history.map(normalizeStoredMedia);
@@ -553,7 +557,7 @@ const AuthorizedWorkspace: React.FC<{
   // alone cannot distinguish a fal task from one accepted by the native worker.
   const resumePendingImage = async (pending: GeneratedMedia) => {
     const rawFal = Boolean(pending.falRequestId && pending.falEndpoint);
-    if (pending.imageQueue?.version === 1 || (!rawFal && (pending.openaiStartedAt || isOpenAIImageModel(pending.imageModel)))) {
+    if (pending.imageQueue?.version === 1 || (!rawFal && (pending.openaiStartedAt || isStoredOpenAIImageModel(pending.imageModel)))) {
       setActiveRequests(prev => prev + 1);
       try {
         const media = await resumeOpenAIImage(pending, progress => {
@@ -1480,7 +1484,7 @@ const AuthorizedWorkspace: React.FC<{
     const loadId = ++recreateLoadIdRef.current;
     recreateLoadingRef.current = null;
     setIsRecreateLoading(false);
-    const initialDraft = createRecreateConfig(media, resolveImageModel(media.imageModel ?? config.imageModel));
+    const initialDraft = createRecreateConfig(media, media.imageModel ?? config.imageModel);
     // The saved prompt is already available on the card. Show it immediately;
     // private reference signing or a slow detail fetch must not gate the editor.
     setConfig(initialDraft);
@@ -1539,7 +1543,7 @@ const AuthorizedWorkspace: React.FC<{
     // no longer be signed. The provider would either reject it or blend the
     // wrong identity, so make the recovery action explicit instead.
     const recreatedMode = resolved.mediaType === 'video' ? 'video' : 'image';
-    let recreatedConfig = createRecreateConfig(resolved, resolveImageModel(resolved.imageModel ?? initialDraft.imageModel));
+    let recreatedConfig = createRecreateConfig(resolved, resolved.imageModel ?? initialDraft.imageModel);
     if (recreatedConfig.referenceImages.some(ref => (typeof ref.data !== 'string' || !ref.data.trim()) && ref.id.startsWith('saved-person:'))) {
       recreateLoadingRef.current = loadId;
       setIsRecreateLoading(true);

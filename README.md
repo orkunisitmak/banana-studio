@@ -83,7 +83,7 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 | Feature | What it does |
 | --- | --- |
-| **Image generation** | Nano Banana Pro / 2.1, GPT Image 2.5 / 2.6 Sunburst and Seedream 5.5. Seedream also extracts layers from a source image. |
+| **Image generation** | Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst and Seedream 5.5. Seedream also extracts layers from a source image. |
 | **References and `@` mentions** | Upload or reuse images; assign identity, object, style or scene roles. Attaching a reference does not force an area edit. |
 | **People** | Save grouped identity photos; several photos of one person still represent one person. |
 | **Reference library and templates** | Reuse source material and saved prompt/settings combinations across projects. |
@@ -112,9 +112,9 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 **In the current source, one `FAL_KEY` covers the default image, creative text and video routes except MAGI-2**, which uses `EVOLINK_API_KEY`. You do not need every provider account. Desktop downloads reflect the catalog of their tagged release, not later source changes.
 
-In **AI settings → Provider routing**, pin an alternative you have a key for, select **Auto** to choose the first configured route before submission, or use **Off** to stop new work on that model. Direct OpenAI, Anthropic and Google Gemini keys, OpenRouter and desktop Codex sign-in remain options for specific models. Accepted jobs keep their original provider; an uncertain paid request is not resubmitted elsewhere.
+In **AI settings → Provider routing**, pin an alternative you have a key for, select **Auto** to choose the first configured route before submission, or use **Off** to stop new work on that model. Direct OpenAI, Anthropic and Google Gemini keys and OpenRouter remain options for specific models. Accepted jobs keep their original provider; an uncertain paid request is not resubmitted elsewhere.
 
-YouTube lookup requires `YOUTUBE_API_KEY`. Reading the footage requires a direct `GEMINI_API_KEY`, independently of the provider used to write the creative brief. [See all 13 models, route priorities, key links and examples →](docs/en/models.md)
+YouTube lookup requires `YOUTUBE_API_KEY`. Reading the footage requires a direct `GEMINI_API_KEY`, independently of the provider used to write the creative brief. [See supported models, route priorities, key links and examples →](docs/en/models.md)
 
 ## How it is built
 

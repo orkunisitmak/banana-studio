@@ -12,8 +12,6 @@ const resources=windows?app:path.join(app,'Contents/Resources'),executable=path.
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'banana-generation-test-'));
 const runtime=path.join(resources,windows?'runtime/node.exe':'runtime/node');
 const runtimeEnv=windows?Object.fromEntries(['SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','LOCALAPPDATA'].filter(key=>process.env[key]).map(key=>[key,process.env[key]])):{PATH:'/usr/bin:/bin'};
-// Keep a developer's own Codex sign-in out of the mocked provider matrix.
-runtimeEnv.CODEX_ENABLED='false';
 const codecFile=path.join(root,'codec.mjs');
 if(windows)fs.writeFileSync(codecFile,`import {createRequire} from 'node:module';const sharp=createRequire(${JSON.stringify(pathToFileURL(path.join(resources,'workspace/package.json')).href)})('sharp');\nlet raw='';for await(const part of process.stdin)raw+=part;const input=JSON.parse(raw),bytes=Buffer.from(input.data,'base64');\nif(input.operation==='decode'){const {data,info}=await sharp(bytes).autoOrient().toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});process.stdout.write(JSON.stringify({data:data.toString('base64'),width:info.width,height:info.height}));}else{const data=await sharp(bytes,{raw:{width:input.width,height:input.height,channels:4}}).png().toBuffer();process.stdout.write(JSON.stringify({data:data.toString('base64')}));}`);
 const codec=input=>JSON.parse(execFileSync(windows?runtime:executable,windows?[codecFile]:['--raster-codec'],{input:JSON.stringify(input),maxBuffer:200*1024*1024,timeout:30_000,env:runtimeEnv}));
@@ -53,8 +51,8 @@ try {
  const keys={openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',fal:'FAL_KEY',gemini:'GEMINI_API_KEY',evolink:'EVOLINK_API_KEY'};
  const combinations=[
   ['fal','gpt-image-2.6-sunburst'],['openai','gpt-image-2.6-sunburst'],
-  ...['gpt-image-2.5-sunburst','gemini-3-pro-image-preview','gemini-nano-banana-2.1'].flatMap(model=>
-   ['fal','openrouter',model.startsWith('gpt-')?'openai':'gemini'].map(provider=>[provider,model])),
+  ...['gemini-3-pro-image-preview','gemini-nano-banana-2.1'].flatMap(model=>
+   ['fal','openrouter','gemini'].map(provider=>[provider,model])),
  ];
  const setKeys=async(...providers)=>{
   child.stdin.write(JSON.stringify({action:'keys',keys:Object.fromEntries(providers.map(provider=>[keys[provider],'integration-test-only-value']))})+'\n');
@@ -69,6 +67,13 @@ try {
  // A missing default fal key must not spend the configured OpenAI key.
  const unavailable=await post('/api/openai-image-enqueue',{id:'no-default-key',model:'gpt-image-2.6-sunburst',prompt:'Default provider unavailable.',aspectRatio:'1:1',resolution:'1K'});
  assert.equal(unavailable.status,503,JSON.stringify(unavailable.body));
+ for(const [index,model] of ['gpt-image-2.5-sunburst','gpt-image-2.6-flare','gpt-image-2-beta'].entries()){
+  const refused=await post('/api/openai-image-enqueue',{id:'retired-'+index,model,prompt:'Do not charge',aspectRatio:'1:1',resolution:'1K'});
+  assert.equal(refused.status,400,JSON.stringify(refused.body));
+  assert.equal(refused.body.code,'PROVIDER_ADMISSION_REJECTED');
+  assert.equal(refused.body.providerRequestSent,false);
+  assert.match(refused.body.error,/unsupported model/i);
+ }
  for(const [index,[provider,model]] of combinations.entries())for(const protectedEdit of [true,false]) {
   await setKeys(provider);
   if(index!==0)await setRoute(model,'auto'); // Explicit Auto still works with a single configured service.
@@ -97,13 +102,13 @@ try {
   const saved=await fetch(location,{headers:{Cookie:cookie}});assert.equal(saved.status,200);assert.ok(providerPNG.equals(Buffer.from(await saved.arrayBuffer())));
  }
  // An ambiguous submission cannot be retried on another configured service.
- await setKeys('openai','openrouter');await setRoute('gpt-image-2.5-sunburst','openai');
- const failed=await post('/api/openai-image-enqueue',{id:'synthetic-uncertain',model:'gpt-image-2.5-sunburst',prompt:'[simulate-uncertain]',aspectRatio:'1:1',resolution:'1K'});
+ await setKeys('openai','fal');await setRoute('gpt-image-2.6-sunburst','openai');
+ const failed=await post('/api/openai-image-enqueue',{id:'synthetic-uncertain',model:'gpt-image-2.6-sunburst',prompt:'[simulate-uncertain]',aspectRatio:'1:1',resolution:'1K'});
  assert.equal(failed.status,202);
  const original=await readRow('synthetic-uncertain');
  assert.equal(original.status,'failed');assert.equal(original.metadata.generationProvider,'openai');
- await setRoute('gpt-image-2.5-sunburst','openrouter');
- const duplicate=await post('/api/openai-image-enqueue',{id:'synthetic-uncertain',model:'gpt-image-2.5-sunburst',provider:'openrouter',prompt:'Do not resubmit',aspectRatio:'1:1',resolution:'1K'});
+ await setRoute('gpt-image-2.6-sunburst','fal');
+ const duplicate=await post('/api/openai-image-enqueue',{id:'synthetic-uncertain',model:'gpt-image-2.6-sunburst',provider:'fal',prompt:'Do not resubmit',aspectRatio:'1:1',resolution:'1K'});
  // Both SQLite and PostgreSQL acknowledge the owner's existing job; neither replaces its payload.
  assert.equal(duplicate.status,202,JSON.stringify(duplicate.body));assert.deepEqual(duplicate.body,failed.body);
  assert.deepEqual(await readRow('synthetic-uncertain'),original);

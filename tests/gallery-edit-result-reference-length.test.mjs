@@ -83,7 +83,7 @@ const galleryEditResult = { id: 'v1', mediaType: 'video', url: 'https://example.
   prompt: 'make it night', videoModel: 'seedance-2.5', videoOperation: 'edit', videoDuration: -1, videoQuality: '720p', status: 'completed' };
 
 const editConfig = { prompt: 'add falling snow', count: 1, aspectRatio: '16:9', resolution: '1K',
-  imageModel: 'gpt-image-2.5-sunburst', referenceImages: [], referenceVideos: [], referenceAudios: [], mode: 'video',
+  imageModel: 'gpt-image-2.6-sunburst', referenceImages: [], referenceVideos: [], referenceAudios: [], mode: 'video',
   videoModel: 'seedance-2.5', videoProvider: 'evolink', videoOperation: 'edit', videoAspectRatio: 'adaptive', videoQuality: '720p', videoDuration: -1,
   audioEnabled: true, videoPromptExpansionMode: 'balanced' };
 const props = (config, onChange = () => {}) => ({ config, onChange, onGenerate() {}, onBrainstormGenerate() {}, templates: [], onSaveTemplate() {},

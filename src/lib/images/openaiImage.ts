@@ -1,23 +1,21 @@
 import type { AspectRatio, GeneratedMedia, GenerationConfig, OpenAIImageOptions, ReferenceImage, Resolution } from '../../types.js';
 import { SEEDREAM_MODEL } from './seedreamModel.js';
 
-/** GPT Image 2.5. Kept selectable for history, rollback and recreate. */
-export const SUNBURST_MODEL = 'gpt-image-2.5-sunburst' as const;
+/** Historical identifier; never use it to submit a new image job. */
+export const RETIRED_GPT_IMAGE_25_MODEL = 'gpt-image-2.5-sunburst' as const;
 // https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst
 export const GPT_IMAGE_26_SUNBURST_MODEL = 'gpt-image-2.6-sunburst' as const;
 /** Every model that uses the direct OpenAI Images API pipeline. */
-export const OPENAI_IMAGE_MODELS = [GPT_IMAGE_26_SUNBURST_MODEL, SUNBURST_MODEL] as const;
+export const OPENAI_IMAGE_MODELS = [GPT_IMAGE_26_SUNBURST_MODEL] as const;
 export type OpenAIImageModelId = typeof OPENAI_IMAGE_MODELS[number];
 export const isOpenAIImageModel = (model: unknown): model is OpenAIImageModelId =>
-  OPENAI_IMAGE_MODELS.includes(model as OpenAIImageModelId);
-/** Resume saved Flare jobs through Sunburst without accepting arbitrary models. */
-export const resolveOpenAIImageModel = (model: unknown): OpenAIImageModelId | undefined =>
-  model === 'gpt-image-2.6-flare' ? GPT_IMAGE_26_SUNBURST_MODEL : isOpenAIImageModel(model) ? model : undefined;
-/** 2.6 adds complexity, SVG/GIF output and markup edits; 2.5 keeps its PNG-only contract. */
-export const isGptImage26Model = (model: unknown): model is typeof GPT_IMAGE_26_SUNBURST_MODEL =>
   model === GPT_IMAGE_26_SUNBURST_MODEL;
-/** Stored original images from the native image worker can be recovered. */
-export const RECOVERABLE_IMAGE_MODELS: readonly string[] = [...OPENAI_IMAGE_MODELS, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
+/** Only for inspecting or recovering existing native image jobs. */
+export const isStoredOpenAIImageModel = (model: unknown): boolean =>
+  isOpenAIImageModel(model) || model === RETIRED_GPT_IMAGE_25_MODEL || model === 'gpt-image-2.6-flare';
+export const NATIVE_IMAGE_JOB_MODELS: readonly string[] = [...OPENAI_IMAGE_MODELS, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
+/** Stored originals can still be recovered after a model retires. */
+export const RECOVERABLE_IMAGE_MODELS: readonly string[] = [...NATIVE_IMAGE_JOB_MODELS, RETIRED_GPT_IMAGE_25_MODEL, 'gpt-image-2.6-flare'];
 /** Keep draft/analysis inputs in attachment order. Final filtering is compiled
  * together with the provider prompt by prepareSunburstGeneration. */
 export const getSunburstReferences = (refs: ReferenceImage[]): ReferenceImage[] => refs;
@@ -85,14 +83,12 @@ const snapGifFrameDuration = (value: unknown): number => {
   return Math.max(GIF_FRAME_DURATION_MS.min, Math.min(GIF_FRAME_DURATION_MS.max, Math.round(number / GIF_FRAME_DURATION_MS.step) * GIF_FRAME_DURATION_MS.step));
 };
 
-/** Pass the model to enforce its request contract. Without a model (UI drafts),
- * valid 2.6 settings are retained so switching models does not lose them. */
+/** Normalize editable settings, leaving stored generation metadata untouched. */
 export const getOpenAIImageOptions = (options?: Partial<OpenAIImageOptions>, model?: string): OpenAIImageOptions => {
-  const legacy = model === SUNBURST_MODEL;
-  const complexity = GPT_IMAGE_26_COMPLEXITIES.includes(options?.complexity as any) ? options!.complexity
-    : isGptImage26Model(model) ? 'high' : undefined;
-  const outputFormat = !legacy && GPT_IMAGE_26_OUTPUT_FORMATS.includes(options?.outputFormat as any)
-    ? options!.outputFormat! : DEFAULT_OPENAI_IMAGE_OPTIONS.outputFormat;
+  const complexity = GPT_IMAGE_26_COMPLEXITIES.find(value => value === options?.complexity)
+    ?? (isOpenAIImageModel(model) ? 'high' : undefined);
+  const outputFormat = GPT_IMAGE_26_OUTPUT_FORMATS.find(value => value === options?.outputFormat)
+    ?? DEFAULT_OPENAI_IMAGE_OPTIONS.outputFormat;
   return {
     quality: options?.quality ?? DEFAULT_OPENAI_IMAGE_OPTIONS.quality,
     size: options?.size ?? DEFAULT_OPENAI_IMAGE_OPTIONS.size,
@@ -100,11 +96,11 @@ export const getOpenAIImageOptions = (options?: Partial<OpenAIImageOptions>, mod
     height: options?.height ?? DEFAULT_OPENAI_IMAGE_OPTIONS.height,
     // These settings are intentionally fixed, including when loading old templates.
     background: DEFAULT_OPENAI_IMAGE_OPTIONS.background,
-    // 2.5 stays PNG-only. 2.6 may choose PNG, SVG or GIF; legacy JPEG/WebP become PNG.
+    // Historical JPEG/WebP settings become PNG in an editable draft.
     outputFormat,
     outputCompression: DEFAULT_OPENAI_IMAGE_OPTIONS.outputCompression,
     moderation: DEFAULT_OPENAI_IMAGE_OPTIONS.moderation,
-    ...(!legacy && complexity ? { complexity } : {}),
+    ...(complexity ? { complexity } : {}),
     ...(outputFormat === 'gif' ? {
       gifFrameCount: Math.max(GIF_FRAME_COUNT.min, Math.min(GIF_FRAME_COUNT.max, Math.round(Number(options?.gifFrameCount) || GIF_FRAME_COUNT.default))),
       gifFrameDurationMs: snapGifFrameDuration(options?.gifFrameDurationMs),
@@ -172,8 +168,7 @@ export const validateOpenAIImageOptions = (options: OpenAIImageOptions, model?: 
   if (!['preset', 'auto', 'custom'].includes(options.size)) return 'Unsupported size mode.';
   if (!['auto', 'opaque', 'transparent'].includes(options.background)) return 'Unsupported background.';
   if (!['png', 'jpeg', 'webp', 'svg', 'gif'].includes(options.outputFormat)) return 'Unsupported output format.';
-  if (model === SUNBURST_MODEL && options.outputFormat !== 'png') return 'GPT Image 2.5 saves PNG images.';
-  if (model === SUNBURST_MODEL && options.complexity != null) return 'Complexity is available with GPT Image 2.6.';
+  if (model === RETIRED_GPT_IMAGE_25_MODEL || model === 'gpt-image-2.6-flare' || model === 'gpt-image-2-beta') return 'Unsupported image model.';
   if (options.complexity != null && !GPT_IMAGE_26_COMPLEXITIES.includes(options.complexity)) return 'Unsupported complexity.';
   if (options.outputFormat === 'gif' && (!Number.isInteger(options.gifFrameCount) || options.gifFrameCount! < GIF_FRAME_COUNT.min || options.gifFrameCount! > GIF_FRAME_COUNT.max)) return 'GIF frame count must be 2–16.';
   if (options.outputFormat === 'gif' && (!Number.isInteger(options.gifFrameDurationMs) || options.gifFrameDurationMs! < GIF_FRAME_DURATION_MS.min
@@ -222,7 +217,7 @@ export const getImageResolutionLabel = (media: Pick<GeneratedMedia, 'imageModel'
     const size = media.seedreamOptions?.mode === 'layerize' ? media.seedreamOptions.layerSize : media.seedreamOptions?.imageSize;
     return size ? `${typeof size === 'string' ? size : `${size.width}x${size.height}`} requested` : 'Size unavailable';
   }
-  if (!resolveOpenAIImageModel(media.imageModel)) return media.resolution;
+  if (!isStoredOpenAIImageModel(media.imageModel)) return media.resolution;
   if (media.imageOutputSize) return media.imageOutputSize;
   if (media.imageRequestedSize === 'auto') return 'Auto size requested';
   if (media.imageRequestedSize) return `${media.imageRequestedSize} requested`;

@@ -2,7 +2,7 @@ import type { GenerationConfig } from '../../types';
 import type { YouTubeVideoInfo } from '../../services/youtubeService';
 import type { YouTubeVideoAnalysis } from '../../services/youtubeBriefService';
 import { getPersonGroups, getPersonId } from '../references/personReferences';
-import { SUNBURST_MODEL } from '../images/openaiImage';
+import { imageReferenceLimit } from '../images/imageReferences';
 
 export interface YouTubeBrainstormPreparation {
   video: YouTubeVideoInfo;
@@ -31,7 +31,7 @@ export const prepareYouTubeBrainstormDraft = (current: GenerationConfig, prepare
   // Episode covers are never automatic generation inputs. Explicit style
   // examples and identity photos stay in their existing relative order.
   const refs = current.referenceImages.filter(ref => !ref.isVideoContext);
-  const limit = current.imageModel === SUNBURST_MODEL ? 16 : 14;
+  const limit = imageReferenceLimit(current.imageModel);
   if (refs.length > limit) throw new Error(`Remove a reference first (limit ${limit}).`);
   const cast = groups.filter(group => selected.has(group.id));
   const prompt = [

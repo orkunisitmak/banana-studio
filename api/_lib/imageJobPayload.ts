@@ -2,7 +2,7 @@ import { chooseProvider } from './providerConfiguration.js';
 import { isSecureReferenceUrl } from './providerMedia.js';
 import type { ReferenceImage } from '../../src/types.js';
 import { getPersonId, cleanPersonName, normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
-import { getOpenAIImageOptions, getOpenAIImageSize, getOpenAIImageOutputError, validateOpenAIImageOptions, validateOpenAIImageSize, isOpenAIImageModel, RECOVERABLE_IMAGE_MODELS } from '../../src/lib/images/openaiImage.js';
+import { getOpenAIImageOptions, getOpenAIImageSize, getOpenAIImageOutputError, validateOpenAIImageOptions, validateOpenAIImageSize, isOpenAIImageModel, NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { getRequestedImageOperation, resolveImageOperation } from '../../src/lib/images/imageOperation.js';
 import { DEFAULT_SEEDREAM_OPTIONS, getSeedreamDraftError, SEEDREAM_MODEL } from '../../src/lib/images/seedream55.js';
 import { prepareSunburstGeneration, supportsWholeImageEdit } from '../../src/lib/images/imagePrompting.js';
@@ -30,7 +30,7 @@ export const privateReferencePath = (value: string): string | null => {
 export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('Invalid image job.');
   const seedream = body.model === SEEDREAM_MODEL;
-  if ((!seedream && !RECOVERABLE_IMAGE_MODELS.includes(body.model)) || typeof body.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.id)) invalid('Invalid image job ID or model.');
+  if ((!seedream && !NATIVE_IMAGE_JOB_MODELS.includes(body.model)) || typeof body.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.id)) invalid('Invalid image job ID or model.');
   if (seedream && body.seedreamOptions != null && (typeof body.seedreamOptions !== 'object' || Array.isArray(body.seedreamOptions) || Object.keys(body.seedreamOptions).some(key => !Object.hasOwn(DEFAULT_SEEDREAM_OPTIONS,key)))) invalid('Invalid Seedream options.');
   const seedreamOptions = seedream ? { ...DEFAULT_SEEDREAM_OPTIONS, ...body.seedreamOptions } : undefined;
   if (typeof body.prompt !== 'string' || (!body.prompt.trim() && seedreamOptions?.mode !== 'layerize') || body.prompt.length > 32000) invalid('A prompt of up to 32,000 characters is required except for layer extraction.');

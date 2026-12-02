@@ -24,7 +24,6 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | --- | --- | --- |
 | Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
-| Image | GPT Image 2.5 Sunburst | fal.ai → OpenAI → OpenRouter → [ChatGPT plan (Codex)](#use-gpt-image-with-a-chatgpt-plan) |
 | Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
 | Image | Seedream 5.5 | fal.ai |
 | Video | Seedance 2.0 | fal.ai → EvoLink → OpenRouter |
@@ -36,11 +35,10 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
-### Use GPT Image with a ChatGPT plan
-
-On Mac and Windows, GPT Image **2.5** can use the official [Codex CLI](https://developers.openai.com/codex/cli) with no API key. Install Codex, run `codex login`, choose **Sign in with ChatGPT**, then select **ChatGPT plan (Codex)** for this model. Banana Studio runs your `codex` binary in a read-only sandbox with a minimal environment, sends the prompt over stdin and reads the saved image. It checks the sign-in mode, never reads or forwards Codex tokens, and does not pass provider keys to the process. Set `CODEX_BIN` if Codex isn't on `PATH`; on Windows the app looks for `codex.exe`.
-
-Images count toward your ChatGPT plan's Codex usage limits instead of API billing. Each image takes about a minute, Codex chooses the nearest supported canvas for the requested ratio, and quality/moderation settings are not forwarded. Protected edits still composite only the selected area and are rejected if Codex returns a different aspect ratio. Hosted web workspaces cannot use this route. Codex also keeps its own copy of each generated image under `CODEX_HOME` (by default `~/.codex`); Banana Studio does not delete it.
+GPT Image 2.6 Sunburst is the only GPT Image model for new images and edits.
+Reopening an older GPT Image template or re-creating a result selects 2.6 for
+the new request. The original result still shows the model that produced it.
+For 2.6, choose fal.ai or direct OpenAI; a ChatGPT plan is not an image route.
 
 ### Image generation, edits and layers
 

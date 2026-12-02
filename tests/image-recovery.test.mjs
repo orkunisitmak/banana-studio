@@ -24,7 +24,7 @@ const recoverRow = async image_model => {
 };
 
 test('every model saved by the durable image pipeline can recover its stored file', async () => {
-  for (const model of ['gpt-image-2.5-sunburst', 'gemini-nano-banana-2.1', 'gemini-3-pro-image-preview']) {
+  for (const model of ['gpt-image-2.6-sunburst', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gemini-nano-banana-2.1', 'gemini-3-pro-image-preview']) {
     const result = await recoverRow(model);
     assert.equal(result.status, 200, model);
     assert.equal(result.body.url, 'https://media.example/openai/u1/gen1.png', model);

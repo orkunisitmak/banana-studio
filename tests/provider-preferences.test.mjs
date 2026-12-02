@@ -50,11 +50,11 @@ test('overlapping saves preserve every model choice and previously stored prefer
   const entries = setup(t);
   entries.set('banana-provider-routes-v1:user-1', JSON.stringify({ 'gemini-3.8-flash':'auto', 'gpt-image-2.5-sunburst':'openrouter' }));
   await Promise.all([
-    saveProviderPreference('gpt-image-2.5-sunburst', 'openai'),
+    saveProviderPreference('gpt-image-2.6-sunburst', 'openai'),
     saveProviderPreference('gemini-nano-banana-2.1', 'fal'),
   ]);
   assert.deepEqual(await getProviderPreferences(), {
-    'gemini-4-hydrogen': 'auto', 'gpt-image-2.5-sunburst': 'openai', 'gemini-nano-banana-2.1': 'fal',
+    'gemini-4-hydrogen': 'auto', 'gpt-image-2.6-sunburst': 'openai', 'gemini-nano-banana-2.1': 'fal',
   });
   assert.equal(entries.size, 0, 'legacy device preferences retired only after import succeeds');
 });
@@ -63,26 +63,26 @@ test('malformed stored JSON recovers without changing another account', async t 
   const entries = setup(t);
   entries.set('banana-provider-routes-v1:user-1', '{invalid');
   entries.set('banana-provider-routes-v1:user-2', '{"other":"auto"}');
-  await saveProviderPreference('gpt-image-2.5-sunburst', 'auto');
-  assert.deepEqual(await getProviderPreferences(), { 'gpt-image-2.5-sunburst': 'auto' });
+  await saveProviderPreference('gpt-image-2.6-sunburst', 'auto');
+  assert.deepEqual(await getProviderPreferences(), { 'gpt-image-2.6-sunburst': 'auto' });
   assert.equal(entries.get('banana-provider-routes-v1:user-2'), '{"other":"auto"}');
 });
 
 test('failed persistence and missing sessions still reject saves', async t => {
   const entries = setup(t);
   state.query = () => ({ error: { code:'503' } });
-  await assert.rejects(saveProviderPreference('gpt-image-2.5-sunburst', 'openai'), /could not be saved/);
+  await assert.rejects(saveProviderPreference('gpt-image-2.6-sunburst', 'openai'), /could not be saved/);
   await assert.rejects(getProviderPreferences(), /could not be loaded/);
   state.userId = null;
-  await assert.rejects(saveProviderPreference('gpt-image-2.5-sunburst', 'openai'), /Sign in/);
+  await assert.rejects(saveProviderPreference('gpt-image-2.6-sunburst', 'openai'), /Sign in/);
   assert.equal(entries.size, 0);
 });
 
 test('desktop saves continue to use the workspace RPC without browser storage', async t => {
   const entries = setup(t);
   state.local = true;
-  await saveProviderPreference('gpt-image-2.5-sunburst', 'codex');
-  assert.deepEqual(state.rpc, [{ name: 'save_provider_preference', args: { p_expected_user_id:'user-1', p_model:'gpt-image-2.5-sunburst', p_provider:'codex' } }]);
+  await saveProviderPreference('gpt-image-2.6-sunburst', 'openai');
+  assert.deepEqual(state.rpc, [{ name: 'save_provider_preference', args: { p_expected_user_id:'user-1', p_model:'gpt-image-2.6-sunburst', p_provider:'openai' } }]);
   assert.equal(entries.size, 0);
 });
 

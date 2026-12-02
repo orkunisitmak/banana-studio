@@ -11,7 +11,7 @@ import { Upload } from 'tus-js-client';
 import { MAX_VIDEO_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_MB } from '../lib/references/mediaUploadLimits';
 import { normalizeH3MaxMode, H3_MAX_ENDPOINTS } from '../lib/video/h3Max';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
-import { isOpenAIImageModel, SUNBURST_MODEL } from '../lib/images/openaiImage';
+import { isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from '../lib/images/openaiImage';
 import { MAGI2_ENDPOINTS, type Magi2Mode } from '../lib/video/magi2';
 import { videoTaskProvider } from '../lib/video/videoProviderName';
 
@@ -815,7 +815,7 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     aspectRatio: row.aspect_ratio || '1:1',
     resolution: row.resolution || '1K',
     // Missing model columns belong to historical rows, not today's default for new drafts.
-    imageModel: isVideo ? undefined : (row.image_model || row.imageModel || SUNBURST_MODEL),
+    imageModel: isVideo ? undefined : (row.image_model || row.imageModel || RETIRED_GPT_IMAGE_25_MODEL),
     openaiImageOptions: meta.openaiImageOptions,
     imageOperation: meta.imageOperation,
     seedreamOptions: meta.seedreamOptions,
@@ -1143,7 +1143,7 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
       // uploading, so a failed read cannot leave new storage objects without
       // the matching row update.
       let existingImageMetadata: Record<string, unknown> = {};
-      const hasImageMetadata = isOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageEditSourceId
+      const hasImageMetadata = isStoredOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageEditSourceId
         || media.imageEditProtection || media.promptPreparation || media.youtubeSource || media.originalPrompt != null
         || media.imageOperation || media.generationProvider || media.generationCost
         || media.imageOutputSize != null || media.imageRequestedSize != null;
@@ -1158,7 +1158,7 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
 
       // Preserve the format and exact bytes of originals already archived by a worker.
       const alreadyStored = Boolean(media.storagePath && extractStoragePathFromUrl(downloadUrl) === storagePath
-        && (isOpenAIImageModel(media.imageModel) && storagePath.startsWith(`openai/${userId}/`)
+        && (isStoredOpenAIImageModel(media.imageModel) && storagePath.startsWith(`openai/${userId}/`)
           || media.imageModel === 'seedream-5.5' && storagePath.startsWith(`${userId}/seedream/`)));
       await assertSameUser();
       if (!alreadyStored) {

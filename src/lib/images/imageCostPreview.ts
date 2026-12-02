@@ -1,44 +1,10 @@
 import { estimateImageCost, type GeneratedMedia, type GenerationConfig, type OpenAIImageOptions } from '../../types';
-import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, GPT_IMAGE_26_SUNBURST_MODEL, isOpenAIImageModel, SUNBURST_MODEL, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage';
+import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, GPT_IMAGE_26_SUNBURST_MODEL, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage';
 import { estimateNanoBanana21OutputCost, NANO_BANANA_21_MODEL } from './nanoBanana21';
 import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55';
 import { getSeedreamCostBounds } from './seedreamPricing';
 
-type ExplicitQuality = Exclude<OpenAIImageOptions['quality'], 'auto'>;
 const dollars = (value: number) => `$${value.toFixed(value > 0 && value < 1 ? 3 : 2)}`;
-const QUALITY_GRID: Record<ExplicitQuality, number> = { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 };
-
-// OpenAI's GPT Image 2.5 calculator, verified 2026-09-08:
-// https://developers.openai.com/api/docs/guides/image-generation#cost-and-latency
-// Its aspect-ratio scaling rounds half ties to even; Math.round alone differs.
-export const estimateSunburstOutputTokens = (width: number, height: number, quality: ExplicitQuality): number => {
-  const longGrid = QUALITY_GRID[quality];
-  const scaled = longGrid * Math.min(width, height) / Math.max(width, height);
-  const floor = Math.floor(scaled);
-  const shortGrid = scaled - floor === 0.5 ? floor + floor % 2 : Math.round(scaled);
-  return Math.ceil(longGrid * shortGrid * (2_000_000 + width * height) / 4_000_000);
-};
-
-// Auto size can choose any supported dimensions. Cache the complete valid-size
-// bounds instead of pretending it uses the ratio/resolution hidden in the UI.
-const autoBounds = new Map<ExplicitQuality, [number, number]>();
-const getAutoBounds = (quality: ExplicitQuality): [number, number] => {
-  const saved = autoBounds.get(quality);
-  if (saved) return saved;
-  let min = Infinity, max = 0;
-  for (let width = 16; width <= 3840; width += 16) {
-    for (let height = 16; height <= width; height += 16) {
-      const pixels = width * height;
-      if (pixels < 655360 || pixels > 8294400 || width / height > 3) continue;
-      const tokens = estimateSunburstOutputTokens(width, height, quality);
-      min = Math.min(min, tokens); max = Math.max(max, tokens);
-    }
-  }
-  const bounds: [number, number] = [min, max];
-  autoBounds.set(quality, bounds);
-  return bounds;
-};
-
 export interface ImageCostPreview {
   min: number | null;
   max: number | null;
@@ -103,16 +69,6 @@ const getGpt26CostPreview = (config: CostConfig, options: OpenAIImageOptions, si
   };
 };
 
-const referenceKey = (references: GenerationConfig['referenceImages']): string | null => {
-  // Do not identify unrelated photos merely by their count. Reference IDs survive upload.
-  if (references.some(ref => !ref || typeof ref.id !== 'string' || !ref.id)) return null;
-  return JSON.stringify(references.map(ref => [ref.id, ref.mimeType]));
-};
-
-// The per-size output table is documented for GPT Image 2.5 PNG output only.
-const isSunburstOutputEstimate = (model: GenerationConfig['imageModel'], options: { outputFormat: string }) =>
-  model === SUNBURST_MODEL && options.outputFormat === 'png';
-
 type CostConfig = Pick<GenerationConfig, 'imageProvider' | 'imageModel' | 'resolution' | 'aspectRatio' | 'openaiImageOptions' | 'seedreamOptions' | 'referenceImages' | 'count'>;
 export const getImageCostPreview = (config: CostConfig, count = config.count, history: ImageCostSample[] = []): ImageCostPreview => {
   // Reject invalid draft counts before selecting a model-specific estimator.
@@ -123,7 +79,6 @@ export const getImageCostPreview = (config: CostConfig, count = config.count, hi
       description: 'Choose a positive whole number of images before estimating generation cost.',
       note: '', basis: 'unknown' };
   }
-  if (config.imageProvider === 'codex') return { min: null, max: null, label: 'ChatGPT plan', description: 'Runs through your Codex sign-in. No API charge; each image uses your ChatGPT plan’s Codex usage limits.', note: '', basis: 'unknown' };
   if (config.imageProvider && config.imageProvider !== 'fal' && !(isOpenAIImageModel(config.imageModel) && config.imageProvider === 'openai')) return { min: null, max: null, label: 'Provider usage-based', description: 'This route uses the selected provider’s billing. Actual cost is shown when returned; another provider’s estimate is not used.', note: '', basis: 'unknown' };
   if (config.imageModel === SEEDREAM_MODEL) {
     const options = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
@@ -149,63 +104,13 @@ export const getImageCostPreview = (config: CostConfig, count = config.count, hi
   }
   const options = getOpenAIImageOptions(config.openaiImageOptions, config.imageModel);
   const size = getOpenAIImageSize(config);
-  if (!Number.isInteger(count) || count < 0 || validateOpenAIImageOptions(options, config.imageModel) || validateOpenAIImageSize(size, options.outputFormat)) {
+  if (validateOpenAIImageOptions(options, config.imageModel) || validateOpenAIImageSize(size, options.outputFormat)) {
     return { min: null, max: null, label: 'Choose valid size', description: 'Choose valid image settings to preview cost.', note: '', basis: 'unknown' };
   }
   const fal = config.imageProvider === 'fal';
   const providerHistory = history.filter(sample => fal ? sample.generationProvider === 'fal' : !sample.generationProvider || sample.generationProvider === 'openai');
-  if (config.imageModel === GPT_IMAGE_26_SUNBURST_MODEL) {
-    const preview = getGpt26CostPreview(config, options, size, count, providerHistory);
-    if (!fal || preview.basis === 'history') return preview;
-  }
-  if (fal) return { min: null, max: null, label: 'Usage-based', basis: 'unknown', note: 'Billed by fal.ai',
+  const preview = getGpt26CostPreview(config, options, size, count, providerHistory);
+  if (!fal || preview.basis === 'history') return preview;
+  return { min: null, max: null, label: 'Usage-based', basis: 'unknown', note: 'Billed by fal.ai',
     description: 'fal.ai determines the charge from the image settings and usage.' };
-  const refs = getSunburstReferences(config.referenceImages);
-  const key = referenceKey(refs);
-  const seen = new Set<string>();
-  const totals = providerHistory.flatMap(sample => {
-    // Each GPT Image model, complexity and GIF frame count bills differently.
-    if (!sample.id || seen.has(sample.id) || key == null || sample.imageModel !== config.imageModel
-      || sample.imageRequestedSize !== size || (size !== 'auto' && sample.imageOutputSize !== size)
-      || sample.openaiImageOptions?.quality !== options.quality
-      || sample.openaiImageOptions?.outputFormat !== options.outputFormat
-      || (options.complexity != null && sample.openaiImageOptions?.complexity !== options.complexity)
-      || (options.outputFormat === 'gif' && sample.openaiImageOptions?.gifFrameCount !== options.gifFrameCount)
-      || !Array.isArray(sample.referenceImages) || referenceKey(sample.referenceImages) !== key) return [];
-    const usage: any = sample.openaiUsage;
-    // Lite gallery rows omit references. Nonzero image input usage must not
-    // accidentally become a matching text-only generation after a reload.
-    if (!refs.length && usage?.input_tokens_details?.image_tokens !== 0) return [];
-    const total = calculateOpenAIImageCost(usage);
-    if (total == null || total <= 0) return [];
-    seen.add(sample.id);
-    return [total];
-  });
-  if (totals.length >= 3) {
-    const min = Math.min(...totals) * count, max = Math.max(...totals) * count;
-    return {
-      min, max, basis: 'history',
-      label: dollars(min) === dollars(max) ? `~${dollars(max)}` : `~${dollars(min)}–${dollars(max)}`,
-      note: `Total estimate · ${totals.length} matching generations`,
-      description: `Estimated total for ${count} image${count === 1 ? '' : 's'}, including prompt, reference and output costs. Based on ${totals.length} past generations with the same model, quality, size, format and reference photos. This is the observed cost range, not a spending limit; prompt changes and caching can change the final cost.`,
-    };
-  }
-  if (!isSunburstOutputEstimate(config.imageModel, options)) {
-    return { min: null, max: null, label: 'Usage-based', basis: 'unknown', note: '',
-      description: 'Provider usage determines the final cost. No verified output estimate is available for these settings.' };
-  }
-  const qualities: ExplicitQuality[] = options.quality === 'auto' ? ['low', 'max'] : [options.quality];
-  const tokens = qualities.flatMap(quality => {
-    if (size === 'auto') return getAutoBounds(quality);
-    const [width, height] = size.split('x').map(Number);
-    return [estimateSunburstOutputTokens(width, height, quality)];
-  });
-  const min = Math.min(...tokens) * 30 / 1_000_000 * count;
-  const max = Math.max(...tokens) * 30 / 1_000_000 * count;
-  return {
-    min, max,
-    label: min === max ? `~${dollars(min)} output` : `~${dollars(min)}–${dollars(max)} output`,
-    basis: 'output', note: [options.quality === 'auto' ? 'Auto quality · Low–Max' : '', size === 'auto' ? 'Auto size' : ''].filter(Boolean).join(' · '),
-    description: `Output-only estimate for ${count} image${count === 1 ? '' : 's'}, not the total price. Prompt and reference costs are extra for every image, including repeated references in a batch. A total estimate needs at least 3 past generations with matching settings and reference photos.${options.quality === 'auto' ? ' Auto quality shows the estimated Low–Max output range, not a price limit.' : ''}${size === 'auto' ? ' Auto size includes all supported dimensions.' : ''} Final cost is saved from provider usage after generation.`,
-  };
 };

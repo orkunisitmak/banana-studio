@@ -24,13 +24,16 @@ test('every key combination selects only a configured route for the same model',
       const expected=routes.find(provider=>available[provider]);
       if(expected)assert.equal(resolveProvider(model,'auto',available),expected);
       else assert.throws(()=>resolveProvider(model,'auto',available),/key|keys/);
-      if(routes.includes('codex'))assert.equal(routes.at(-1),'codex','Auto prefers configured API keys over the ChatGPT plan');
       for(const provider of providers){
         if(routes.includes(provider)&&available[provider])assert.equal(resolveProvider(model,provider,available),provider);
         else assert.throws(()=>resolveProvider(model,provider,available));
       }
     }
   }
+  for (const provider of ['auto', 'openai', 'fal', 'openrouter', 'codex']) {
+    assert.throws(() => resolveProvider('gpt-image-2.5-sunburst', provider, {openai:true,fal:true,openrouter:true,codex:true}), /Unsupported/);
+  }
+  assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
     assert.equal(routes[0],model === 'magi-2' ? 'evolink' : 'fal');
@@ -72,9 +75,10 @@ test('native route preferences survive restart and cannot select a foreign model
     assert.deepEqual(detail,{preferences:{'seedance-2.5':'off'},personal:{'seedance-2.5':'off'},policy:{},canManage:false});
     assert.throws(()=>store.rpc('save_workspace_provider_policy',{p_expected_user_id:store.user.id,p_model:'minimax-h3',p_provider:'off'},false));
     assert.throws(()=>save('minimax-h3','openrouter'));
+    assert.throws(()=>save('gpt-image-2.5-sunburst','openai'));
     assert.throws(()=>save('__proto__','off'));
     assert.throws(()=>save('seedance-2.5','fal','wrong-account'));
-    store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini'});
+    store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini','gpt-image-2.5-sunburst':'codex'});
     store.close();store=new LocalWorkspace(directory);
     assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'seedance-2.5':'off','claude-opus-5.5':'anthropic','gemini-4-hydrogen':'gemini'});
   }finally{store.close();fs.rmSync(directory,{recursive:true,force:true});}
@@ -105,7 +109,7 @@ test('OpenRouter local frame uploads use bytes without requiring an EvoLink or f
 });
 
 test('all image cost routes reject invalid counts before showing a billable estimate',()=>{
-  for(const imageModel of ['gpt-image-2.5-sunburst','gemini-nano-banana-2.1','gemini-3-pro-image-preview']) {
+  for(const imageModel of ['gpt-image-2.6-sunburst','gemini-nano-banana-2.1','gemini-3-pro-image-preview']) {
     for(const count of [0,-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]) {
       const preview=getImageCostPreview({imageModel,count,resolution:'1K',aspectRatio:'1:1',referenceImages:[]});
       assert.equal(preview.min,null, imageModel+' '+count);
@@ -117,15 +121,32 @@ test('all image cost routes reject invalid counts before showing a billable esti
 });
 
 test('positive image counts retain provider-specific cost previews',()=>{
-  for(const imageModel of ['gpt-image-2.5-sunburst','gemini-nano-banana-2.1','gemini-3-pro-image-preview']) {
+  for(const imageModel of ['gpt-image-2.6-sunburst','gemini-nano-banana-2.1','gemini-3-pro-image-preview']) {
     const config={imageModel,count:2,resolution:'1K',aspectRatio:'1:1',referenceImages:[]};
     const preview=getImageCostPreview(config);
+    assert.deepEqual(getImageCostPreview({...config,count:0},2),preview);
+    if (imageModel === 'gpt-image-2.6-sunburst') {
+      assert.equal(preview.label, '$30 / 1M output tokens');
+      assert.equal(preview.min, null); assert.equal(preview.max, null);
+      continue;
+    }
     assert.equal(typeof preview.min,'number');
     assert.ok(preview.min>0,imageModel);
     assert.ok(preview.max>=preview.min,imageModel);
     assert.notEqual(preview.basis,'unknown');
-    assert.deepEqual(getImageCostPreview({...config,count:0},2),preview);
   }
+});
+
+test('GPT preview estimates use only history from the selected provider and current model',()=>{
+  const config={imageModel:'gpt-image-2.6-sunburst',count:2,resolution:'1K',aspectRatio:'1:1',referenceImages:[]};
+  const sample=(id,generationProvider,usd)=>({id,generationProvider,imageModel:config.imageModel,imageRequestedSize:'1024x1024',referenceImages:[],generationCost:{usd,source:'provider_actual'}});
+  const direct=sample('direct','openai',.12), fal=sample('fal','fal',.45);
+  const old={...sample('archived','openai',.9),imageModel:'gpt-image-2.5-sunburst'};
+  const preview=(imageProvider,history)=>getImageCostPreview({...config,imageProvider},2,history);
+  assert.equal(preview('openai',[old,fal]).label,'$30 / 1M output tokens');
+  assert.equal(preview('fal',[direct]).label,'Usage-based');
+  assert.equal(preview('openai',[old,direct,fal]).min,.24);
+  assert.equal(preview('fal',[old,direct,fal]).min,.9);
 });
 
 test('a prompt-only Seedance task uses the app mode name on every provider',()=>{

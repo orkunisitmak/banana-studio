@@ -1,15 +1,15 @@
-import { PROVIDER_LABELS, type AIProvider } from '../providers';
+import { PROVIDER_LABELS, type StoredAIProvider } from '../providers';
 
 /** Encoded task identity wins over a mutable provider preference. Legacy raw
  * IDs predate provider selection: H3 used fal; Seedance used EvoLink. */
-export const videoTaskProvider = (taskId?: string, saved?: AIProvider, legacyH3 = false): AIProvider | undefined =>
+export const videoTaskProvider = (taskId?: string, saved?: StoredAIProvider, legacyH3 = false): StoredAIProvider | undefined =>
   taskId?.startsWith('bs_fal_') ? 'fal' : taskId?.startsWith('bs_openrouter_') ? 'openrouter'
     : taskId?.startsWith('bs_evolink_') ? 'evolink' : saved ?? (legacyH3 ? 'fal' : taskId ? 'evolink' : undefined);
 
-export const videoProviderName = (taskId?: string, legacyH3 = false, savedProvider?: AIProvider): string =>
+export const videoProviderName = (taskId?: string, legacyH3 = false, savedProvider?: StoredAIProvider): string =>
   PROVIDER_LABELS[videoTaskProvider(taskId, savedProvider, legacyH3) ?? 'evolink'];
 
-type BrokenVideoMedia = { mediaType?: string; taskId?: string; videoModel?: string; generationProvider?: AIProvider };
+type BrokenVideoMedia = { mediaType?: string; taskId?: string; videoModel?: string; generationProvider?: StoredAIProvider };
 
 /** Null when the row gives us no evidence of a provider. */
 const brokenVideoProviderName = (media: BrokenVideoMedia): string | null => {

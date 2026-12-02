@@ -53,7 +53,7 @@ const base = { mode: 'video', videoModel: 'minimax-h3', h3MaxMode: 'reference_to
   prompt: 'Keep this scene and soundtrack', referenceImages: [image('scene')],
   referenceVideos: [{ id: 'source', url: 'https://media.invalid/source.mp4', name: 'source.mp4', duration: 5, isContinuation: true, previousPrompt: 'The previous shot' }],
   referenceAudios: [{ id: 'sound', url: 'blob:soundtrack', name: 'soundtrack.wav', duration: 5, mimeType: 'audio/wav' }],
-  aspectRatio: '16:9', resolution: '1K', imageModel: 'gpt-image-2.5-sunburst', count: 1 };
+  aspectRatio: '16:9', resolution: '1K', imageModel: 'gpt-image-2.6-sunburst', count: 1 };
 
 test('Clear followed by Undo restores video and audio inputs with their source metadata', () => {
   const f = scenario(base);

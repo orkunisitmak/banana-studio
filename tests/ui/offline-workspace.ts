@@ -9,7 +9,7 @@ const ok = (data: unknown) => Response.json({ data, error: null });
 window.fetch = async (input, init) => {
   switch (String(input)) {
     case '/api/workspace-config': return Response.json({ mode: 'local', userId, sessionId });
-    case '/api/gemini-status': return Response.json({ configured: true, providers: { fal: true, evolink: true, openai: true, openrouter: true, anthropic: false, gemini: false, codex: false } });
+    case '/api/gemini-status': return Response.json({ configured: true, providers: { fal: true, evolink: true, openai: true, openrouter: true, anthropic: false, gemini: false } });
     case '/local/query': {
       const { rpc, args, operation, table, single } = JSON.parse(String(init?.body));
       if (rpc === 'get_provider_preferences') return ok(routes);

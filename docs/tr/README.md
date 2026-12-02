@@ -81,7 +81,7 @@ fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, 
 
 | Özellik | Ne işe yarar? |
 | --- | --- |
-| **Görsel üretimi** | Nano Banana Pro / 2.1, GPT Image 2.5 / 2.6 Sunburst ve Seedream 5.5. Seedream bir kaynak görselden katman da çıkarabilir. |
+| **Görsel üretimi** | Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst ve Seedream 5.5. Seedream bir kaynak görselden katman da çıkarabilir. |
 | **Referanslar ve `@` etiketleri** | Görsel yükle veya yeniden kullan; kimlik, nesne, stil veya sahne rolü ver. Referans eklemek alan editini zorlamaz. |
 | **People** | Aynı kişinin kimlik fotoğraflarını grupla; birden fazla fotoğraf hâlâ tek kişiyi temsil eder. |
 | **Referans kütüphanesi ve şablonlar** | Kaynakları, kayıtlı prompt ve ayar kombinasyonlarını farklı projelerde yeniden kullan. |
@@ -110,9 +110,9 @@ fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, 
 
 **Güncel kaynak kodda `FAL_KEY`, MAGI-2 dışında varsayılan görsel, yaratıcı metin ve video rotalarına yeter.** MAGI-2, `EVOLINK_API_KEY` kullanır. Her sağlayıcıda hesap açman gerekmez. İndirilen masaüstü paketinde, daha sonraki kaynak kod değişiklikleri değil, yayımlanan sürümün model listesi bulunur.
 
-**AI settings → Provider routing** bölümünde anahtarına uygun bir sağlayıcıyı sabitle, gönderimden önce yapılandırılmış ilk rotayı seçmek için **Auto** kullan veya modelde yeni işleri **Off** ile kapat. Modele göre doğrudan OpenAI, Anthropic ve Google Gemini anahtarları, OpenRouter ve masaüstünde Codex girişi de kullanılabilir. Kabul edilmiş iş kendi sağlayıcısında kalır; sonucu belirsiz ücretli istek başka servise gönderilmez.
+**AI settings → Provider routing** bölümünde anahtarına uygun bir sağlayıcıyı sabitle, gönderimden önce yapılandırılmış ilk rotayı seçmek için **Auto** kullan veya modelde yeni işleri **Off** ile kapat. Modele göre doğrudan OpenAI, Anthropic ve Google Gemini anahtarları veya OpenRouter da kullanılabilir. Kabul edilmiş iş kendi sağlayıcısında kalır; sonucu belirsiz ücretli istek başka servise gönderilmez.
 
-YouTube araması `YOUTUBE_API_KEY` gerektirir. Görüntüleri okumak için yaratıcı brief'i yazan sağlayıcıdan bağımsız olarak doğrudan `GEMINI_API_KEY` gerekir. [13 model, rota öncelikleri, anahtar bağlantıları ve örnekler →](models.md)
+YouTube araması `YOUTUBE_API_KEY` gerektirir. Görüntüleri okumak için yaratıcı brief'i yazan sağlayıcıdan bağımsız olarak doğrudan `GEMINI_API_KEY` gerekir. [Desteklenen modeller, rota öncelikleri, anahtar bağlantıları ve örnekler →](models.md)
 
 ## Hangi sistemlerle çalışıyor?
 

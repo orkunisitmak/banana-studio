@@ -36,7 +36,7 @@ const cases = [
   ['gemini-nano-banana-2.1', 'gemini', 'Google Gemini'],
   ['gemini-nano-banana-2.1', 'openrouter', 'OpenRouter'],
   ['gemini-nano-banana-2.1', 'fal', 'fal.ai'],
-  ['gpt-image-2.5-sunburst', 'openai', 'OpenAI'],
+  ['gpt-image-2.6-sunburst', 'openai', 'OpenAI'],
 ];
 
 for (const [model, provider, label] of cases) {

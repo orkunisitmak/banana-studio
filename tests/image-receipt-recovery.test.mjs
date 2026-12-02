@@ -13,7 +13,7 @@ async function resume(fields, error) {
   let cards = [{ id:'job', status:'processing', referenceImages:[], ...fields }];
   const env = {
     setGeneratedMedia: fn => { cards = fn(cards); }, setActiveRequests: () => {},
-    isOpenAIImageModel: model => model === 'sunburst', isSeedreamEndpoint: endpoint => endpoint === 'seedream/layers',
+    isStoredOpenAIImageModel: model => ['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst'].includes(model), isSeedreamEndpoint: endpoint => endpoint === 'seedream/layers',
     FalImageTaskFailedError: Terminal, assertWorkspaceSession: async () => {},
     resumeOpenAIImage: async () => { calls.push('worker'); return archived; },
     pollImageTask: async id => { calls.push(['poll', id]); if (error) throw error; },
@@ -28,9 +28,12 @@ async function resume(fields, error) {
 }
 
 test('durable queue takes precedence over raw handles, but raw Sunburst is not mistaken for native OpenAI', async () => {
-  const receipt = { imageModel:'sunburst', falRequestId:'accepted', falEndpoint:'fal/sunburst' };
-  assert.deepEqual((await resume({ ...receipt, imageQueue:{ version:1 } })).calls, ['worker']);
-  assert.deepEqual((await resume({ ...receipt, referenceImages:[{id:'r'}] })).calls, [['raw','accepted'], 'save', 'completed']);
+  for (const imageModel of ['gpt-image-2.5-sunburst','gpt-image-2.6-sunburst']) {
+    const receipt = { imageModel, falRequestId:'accepted', falEndpoint:'fal/sunburst' };
+    assert.deepEqual((await resume({ imageModel })).calls, ['worker']);
+    assert.deepEqual((await resume({ ...receipt, imageQueue:{ version:1 } })).calls, ['worker']);
+    assert.deepEqual((await resume({ ...receipt, referenceImages:[{id:'r'}] })).calls, [['raw','accepted'], 'save', 'completed']);
+  }
 });
 
 test('raw Seedream resumes the server-archived gallery set; only a terminal outcome fails it', async () => {

@@ -24,7 +24,7 @@ const { getReferenceImageLimit } = await import('data:text/javascript;base64,' +
 const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const templateStart = appSource.indexOf('  const handleSelectTemplate =');
 const templateCode = transformSync(`module.exports = env => {
-  const { config, resolveImageModel, mergePersonReferenceInputs, SUNBURST_MODEL, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, getH3MaxUIState, getReferenceImageLimit, toast } = env;
+  const { config, resolveImageModel, mergePersonReferenceInputs, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, getH3MaxUIState, getReferenceImageLimit, toast } = env;
   ${appSource.slice(templateStart, appSource.indexOf('  const displayedMedia', templateStart))}
   return handleSelectTemplate;
 };`, { loader: 'ts', format: 'cjs' }).code;
@@ -46,7 +46,7 @@ function scenario(videos = [], mode = 'insert_video', deferred = false, h3 = tru
     drop: names => api().handleDrop({ preventDefault() {}, dataTransfer: { getData: () => '', files: names.map(name => ({ name, size: 1, type: name.endsWith('.png') ? 'image/png' : name.endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4' })) } }),
     discardRender: () => { const previous = state; state = { ...state, videoModel: 'uncommitted-model' }; api(false); state = previous; },
     clear: () => api().handleClearAll(), replaceDraft: () => { state = { ...state, prompt: 'New draft', referenceVideos: [] }; version++; api(); },
-    loadTemplate: () => { templateMod.exports({ getH3MaxUIState, getReferenceImageLimit, config: state, resolveImageModel: value => value, SUNBURST_MODEL: 'test-image',
+    loadTemplate: () => { templateMod.exports({ getH3MaxUIState, getReferenceImageLimit, config: state, resolveImageModel: value => value,
       mergePersonReferenceInputs: (references, current, prompt) => ({ references, prompt, personGroups: [] }),
       recreateLoadIdRef: { current: 0 }, recreateLoadingRef: { current: null }, setIsRecreateLoading() {},
       setConfig: value => { state = value; }, setPromptLoadVersion: update => { version = update(version); },

@@ -2,7 +2,7 @@ import { selectProvider } from './providerRouting';
 import type { GeneratedMedia, GenerationConfig } from '../types';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
-import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError } from '../lib/images/openaiImage';
+import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, NATIVE_IMAGE_JOB_MODELS, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError } from '../lib/images/openaiImage';
 import { SEEDREAM_MODEL, getSeedreamDraftError } from '../lib/images/seedream55';
 import { getImageOperation } from '../lib/images/imageOperation';
 import { supabase, getSession } from './authService';
@@ -120,6 +120,7 @@ export const generateOpenAIImage = async (
   context?: ImageGenerationContext,
   onProgress?: (progress: number) => void,
 ): Promise<GeneratedMedia> => {
+  if (config.imageModel !== SEEDREAM_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(config.imageModel)) throw new Error('Unsupported image model.');
   config = structuredClone(config);
   config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
   if (config.referenceImages?.some(ref => typeof ref.data !== 'string' || !ref.data.trim())) throw new Error('A reference image is missing its source data. Attach it again.');

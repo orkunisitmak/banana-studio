@@ -29,7 +29,7 @@ const run = async ({ signFails = false, auditFails = false }) => {
   const guard = { id: 'audit-1', async finish(outcome) { if (auditFails && outcome === 'completed') throw new Error('Audit could not be confirmed.'); } };
   let status = 0, body;
   const res = { setHeader() {}, status(value) { status = value; return this; }, json(value) { body = value; return this; }, end() { return this; } };
-  const req = { method: 'POST', headers: {}, body: { id: 'gen1', model: 'gpt-image-2.5-sunburst', provider: 'openai', prompt: 'a red apple', aspectRatio: '1:1', resolution: '1K', referenceImages: [] } };
+  const req = { method: 'POST', headers: {}, body: { id: 'gen1', model: 'gpt-image-2.6-sunburst', provider: 'openai', prompt: 'a red apple', aspectRatio: '1:1', resolution: '1K', referenceImages: [] } };
   await executeOpenAIImage(req, res, { user: { id: 'u1' }, db, guard, dispatch: async () => true }).catch(() => {});
   return { status, rowStatus: row.status, body };
 };

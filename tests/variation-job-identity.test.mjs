@@ -22,10 +22,10 @@ const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = source.indexOf('  const handleGenerateVariation = async');
 const end = source.indexOf('  // The limit is checked', start);
 const compiled = transformSync(`module.exports = env => {
-  const SEEDREAM_MODEL='seedream-5.5', isOpenAIImageModel=m=>m==='gpt-image-2.5-sunburst', ownImageJobsRef={current:new Set()},
+  const SEEDREAM_MODEL='seedream-5.5', isOpenAIImageModel=m=>m==='gpt-image-2.6-sunburst', ownImageJobsRef={current:new Set()},
     selectProvider=async()=>"openai", getImageOperation=()=>"generate", resolveImageDraft=c=>c;
   const { config, currentFolderId, toast, resolveImageModel, getImageById, resolveTextModelPreferences, generatePromptVariation,
-    createPromptPreparation, DEFAULT_VIDEO_MODEL, SUNBURST_MODEL, getOpenAIImageOptions, getOpenAIImageSize,
+    createPromptPreparation, DEFAULT_VIDEO_MODEL, getOpenAIImageOptions, getOpenAIImageSize,
     setGeneratedMedia, setActiveRequests, prepareProtectedImageSource, generateMedia, finishProtectedImageEdit,
     assertWorkspaceSession, saveImage, mergeSavedMedia, parseErrorMessage } = env;
   ${source.slice(source.indexOf('  const runImageGeneration ='), source.indexOf('  const handleGenerate = async'))}
@@ -45,11 +45,11 @@ function setup(t, failPrompt) {
     return new Response(JSON.stringify({ id: body.id, durable: true }), { status: 202 });
   });
   const mod = { exports: {} }; new Function('module', compiled)(mod);
-  const handler = mod.exports({ config: { imageModel: 'gpt-image-2.5-sunburst' }, currentFolderId: 'folder',
+  const handler = mod.exports({ config: { imageModel: 'gpt-image-2.6-sunburst' }, currentFolderId: 'folder',
     toast: { loading: () => (calls.loading++, ++toastId), updateToast() {}, dismissToast() {}, success() {}, error: (...args) => errors.push(args) },
     resolveImageModel: value => value, getImageById: async () => assert.fail('No missing references'),
     resolveTextModelPreferences: async () => ({ model: 'gpt-6.2-sol' }), generatePromptVariation: async prompt => (calls.prompt++, `Variation of ${prompt}`),
-    createPromptPreparation: () => ({ kind: 'variation' }), DEFAULT_VIDEO_MODEL: 'seedance-2.5', SUNBURST_MODEL: 'gpt-image-2.5-sunburst',
+    createPromptPreparation: () => ({ kind: 'variation' }), DEFAULT_VIDEO_MODEL: 'seedance-2.5',
     getOpenAIImageOptions: () => ({}), getOpenAIImageSize: () => '1024x1024',
     setGeneratedMedia: update => { media = update(media); }, setActiveRequests: update => { active = update(active); },
     prepareProtectedImageSource: async () => undefined,
@@ -58,7 +58,7 @@ function setup(t, failPrompt) {
     saveImage: async () => assert.fail('Durable worker results are already saved'), mergeSavedMedia: value => value,
     parseErrorMessage: error => ({ title: 'Generation failed', message: error.message }),
   });
-  const original = prompt => ({ id: prompt, prompt, mediaType: 'image', aspectRatio: '1:1', resolution: '1K', imageModel: 'gpt-image-2.5-sunburst', referenceImages: [] });
+  const original = prompt => ({ id: prompt, prompt, mediaType: 'image', aspectRatio: '1:1', resolution: '1K', imageModel: 'gpt-image-2.6-sunburst', referenceImages: [] });
   return { run: prompt => handler(original(prompt)), runVideo: id => handler({ ...original(id), mediaType: 'video', videoModel: 'seedance-2.5' }), calls, requests, errors, media: () => media, active: () => active };
 }
 test('concurrent variations sharing a clock tick enqueue distinct jobs and retain both results', async t => {

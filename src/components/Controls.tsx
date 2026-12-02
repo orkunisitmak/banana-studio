@@ -33,7 +33,7 @@ import { enhancePrompt, enhanceVideoPrompt } from '../services/geminiService';
 import { compressImage, refreshMediaAccessUrl, estimateBase64Size, saveReferenceImage, getReferenceGallery, deleteReferenceImage, uploadVideoBlobToPublicUrl } from '../services/storageService';
 import { YouTubeChannelRef } from './YouTubeChannelRef';
 import { resolveTextModelPreferences } from '../lib/prompts/textModels';
-import { getTextModelLabel, TEXT_MODEL_OPTIONS } from '../types';
+import { getImageModelLabel, getTextModelLabel, TEXT_MODEL_OPTIONS } from '../types';
 import { createPromptPreparation } from '../lib/prompts/promptPreparation';
 import type { TextTaskStage } from '../services/geminiClient';
 import type { BrainstormGenerationRequest } from '../lib/brainstorm/brainstormGeneration';
@@ -728,10 +728,10 @@ export const Controls: React.FC<ControlsProps> = ({
         : 'Generate';
   const enhancedPromptTargetLabel = config.enhancedForMode === 'video'
     ? config.enhancedForVideoModel === 'minimax-h3' && config.enhancedForH3MaxMode ? H3_MAX_MODE_OPTIONS.find(option => option.value === config.enhancedForH3MaxMode)?.label || 'MiniMax H3 Max' : `${formatVideoModel(config.enhancedForVideoModel)} · ${formatVideoOperation(config.enhancedForVideoOperation)}`
-    : IMAGE_MODEL_OPTIONS.find(model => model.value === config.enhancedForImageModel)?.label || 'Image';
+    : config.enhancedForImageModel ? getImageModelLabel(config.enhancedForImageModel) : 'Image';
   const currentPromptTargetLabel = config.mode === 'video'
     ? isMagi2 ? `MAGI-2 · ${MAGI2_ACTIONS.find(option => option.value === magi2Mode)?.label}` : isEvoH3 ? `EvoLink · ${EVO_H3_ACTIONS.find(option => option.value === evoH3Mode)?.label}` : isH3VideoConfig ? H3_MAX_MODE_OPTIONS.find(option => option.value === h3State.mode)?.label || 'MiniMax H3 Max' : `${formatVideoModel(config.videoModel)} · ${formatVideoOperation(getVideoPromptIntent(config))}`
-    : IMAGE_MODEL_OPTIONS.find(model => model.value === config.imageModel)?.label || 'Image';
+    : getImageModelLabel(config.imageModel);
   const hasEnhanceInput = h3PromptSupported && (config.prompt.trim().length > 0
     || config.referenceImages.length > 0
     || (config.mode === 'video' && ((config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0)));

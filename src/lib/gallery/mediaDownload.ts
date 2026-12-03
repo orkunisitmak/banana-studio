@@ -1,7 +1,10 @@
 import type { GeneratedMedia } from '../../types';
 
 export function originalDownloadExtension(item: Pick<GeneratedMedia, 'mediaType' | 'openaiImageOptions' | 'seedreamOptions' | 'falSeedanceOptions'>, mime: string) {
-  if (item.mediaType === 'video') return mime === 'video/quicktime' || item.falSeedanceOptions?.outputFormat === 'mov' ? 'mov' : 'mp4';
+  if (item.mediaType === 'video') {
+    if (mime === 'video/webm') return 'webm';
+    return mime === 'video/quicktime' || item.falSeedanceOptions?.outputFormat === 'mov' ? 'mov' : 'mp4';
+  }
   switch (mime.toLowerCase()) {
     case 'image/jpeg': return 'jpg';
     case 'image/webp': return 'webp';

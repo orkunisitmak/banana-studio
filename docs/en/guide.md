@@ -96,6 +96,8 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 
 **MAGI-2 prompt examples**
 
+With MAGI-2 selected, **Enhance** sends your draft and mode-specific instructions to your chosen text model. It asks for a JSON shot plan using [Sand.ai’s text and image caption guides](https://github.com/SandAI-org/MAGI-2-Preview/tree/main/inference/prompt_enhancement/prompts), adapted to the [flagship model](https://sand.ai/blog/magi-2/) and your selected duration, framing and audio setting. Image mode includes the actual first frame and optional last frame; reference mode uses numbered inputs without treating them as frames. Review or edit the result before generating. Enhance is optional.
+
 - **Image to Video:** Attach the closed-umbrella photo as the first frame and the open-umbrella photo as the last. “Keep the camera fixed. The person slowly opens the closed red umbrella until it matches the open umbrella in the last frame. Keep the same person and framing.”
 - **Reference to Video:** “Keep the person from Image 1 and match the shape and color of their umbrella. Use only the camera movement from Video 1. Have the person turn the umbrella to the beat of Audio 1.”
 - **Reference to Video, audio only:** “In a dark shop window, a red neon sign flashes on each drumbeat in Audio 1.”

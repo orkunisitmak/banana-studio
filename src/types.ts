@@ -1,7 +1,7 @@
 import type { AIProvider, StoredAIProvider } from './lib/providers.js';
 import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.ts';
 import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.ts';
-import { MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
+import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
 export { MAGI2_MODEL, type Magi2Mode };
 export { MAGI2_ENDPOINTS } from './lib/video/magi2.ts';
 export { EVO_H3_MODEL } from './lib/video/evoH3Max.ts';
@@ -533,10 +533,13 @@ export const getVideoPromptIntent = (
   : config.videoOperation || 'generate';
 
 export const getVideoEnhancementReferenceKey = (
-  config: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoDuration'> & Partial<Pick<GenerationConfig, 'videoModel' | 'magi2Mode' | 'audioEnabled' | 'videoProvider'>>,
+  config: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoDuration'> & Partial<Pick<GenerationConfig, 'videoModel' | 'magi2Mode' | 'audioEnabled' | 'videoProvider' | 'videoAspectRatio'>>,
 ): string => JSON.stringify({
   duration: config.videoDuration,
-  ...(config.videoModel === MAGI2_MODEL ? { magi2Mode: config.magi2Mode ?? 'text_only', generateAudio: config.audioEnabled !== false } : {}),
+  ...(config.videoModel === MAGI2_MODEL ? {
+    magi2Mode: config.magi2Mode ?? 'text_only', generateAudio: config.audioEnabled !== false,
+    aspectRatio: config.videoAspectRatio ?? getMagi2AspectRatios(config.magi2Mode ?? 'text_only')[0],
+  } : {}),
   ...(config.videoModel === 'minimax-h3' && config.videoProvider === 'evolink' ? { provider: 'evolink' } : {}),
   images: (config.referenceImages || []).map(image => [
     image.id, !!image.isSubjectImage, !!image.isSecondPerson, image.personId, image.personName, !!image.isFirstFrame, !!image.isLastFrame,

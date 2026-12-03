@@ -1215,7 +1215,7 @@ export const Controls: React.FC<ControlsProps> = ({
           config.referenceAudios || [],
           textOptions,
           isEvoH3 ? { mode: evoH3Mode } : isH3VideoConfig ? { mode: h3State.mode, options: config.h3MaxOptions } : undefined,
-          isMagi2 ? { mode: magi2Mode, audioEnabled: config.audioEnabled } : undefined,
+          isMagi2 ? { mode: magi2Mode, audioEnabled: config.audioEnabled, aspectRatio: config.videoAspectRatio } : undefined,
         );
       } else {
         enhanced = await enhancePrompt(config.prompt, config.referenceImages, config, textOptions);

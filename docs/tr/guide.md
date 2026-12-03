@@ -96,6 +96,8 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 **MAGI-2 prompt örnekleri**
 
+MAGI-2 seçiliyken **Enhance**, taslağını ve seçtiğin moda özel yönergeleri seçili metin modeline gönderir. Modelden, [Sand.ai’nin metin ve görsel kılavuzlarını](https://github.com/SandAI-org/MAGI-2-Preview/tree/main/inference/prompt_enhancement/prompts) temel alan bir JSON çekim planı ister. Yönergeler [MAGI-2’nin tam sürümüne](https://sand.ai/blog/magi-2/) ve seçtiğin süreye, görüntü oranına ve ses ayarına uyarlanır. Görsel modunda ilk kare ve varsa son kare metin modeline de gönderilir. Referans modunda numaralı girdiler ilk veya son kare sayılmaz. Üretmeden önce planı okuyup düzenleyebilir veya Enhance kullanmadan devam edebilirsin.
+
 - **Image to Video:** İlk kareye kapalı, son kareye açık şemsiyeli fotoğrafı ekle. “Kamera sabit kalsın. İlk karedeki kişi kapalı kırmızı şemsiyesini yavaşça açsın. Son karede şemsiye, bitiş fotoğrafındaki gibi tamamen açık olsun. Kişi ve kadraj değişmesin.”
 - **Reference to Video:** “Image 1’deki kişi aynı kalsın; şemsiyesinin biçimini ve rengini koru. Video 1’den yalnızca kamera hareketini al. Kişi şemsiyesini Audio 1’in ritmine göre çevirsin.”
 - **Reference to Video, yalnızca ses:** “Karanlık bir vitrindeki kırmızı neon tabela, Audio 1’de davulun her vuruşunda yanıp sönsün.”

@@ -12,6 +12,8 @@ export const MAGI2_LIMITS = {
   maxImages: 10, maxVideos: 5, maxAudios: 5,
   imageMaxMB: 30, videoMaxMB: 200, audioMaxMB: 15,
 } as const;
+export const isMagi2Duration = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= MAGI2_LIMITS.minDuration && value <= MAGI2_LIMITS.maxDuration;
 const fixedRatios = ['16:9', '9:16', '1:1', '4:3', '3:4'] as const;
 const imageRatios = ['adaptive', ...fixedRatios] as const;
 const textRatios = [...fixedRatios, '21:9'] as const;
@@ -97,7 +99,7 @@ export function buildMagi2Input(body: unknown): Magi2Input {
   const prompt = typeof request.prompt === 'string' ? request.prompt.trim() : '';
   if (!prompt) throw new Error('MAGI-2 requires a nonblank prompt.');
   if (exceedsCharacterLimit(prompt, MAGI2_LIMITS.maxPromptLength)) throw new Error('MAGI-2 prompts must not exceed 15,000 characters.');
-  if (typeof duration !== 'number' || !Number.isInteger(duration) || duration < MAGI2_LIMITS.minDuration || duration > MAGI2_LIMITS.maxDuration) throw new Error('MAGI-2 duration must be a whole number from 4 to 30 seconds.');
+  if (!isMagi2Duration(duration)) throw new Error('MAGI-2 duration must be a whole number from 4 to 30 seconds.');
   if (quality !== '1080p') throw new Error('MAGI-2 quality must be 1080p.');
   if (typeof generateAudio !== 'boolean') throw new Error('generateAudio must be a boolean.');
   const ratios = getMagi2AspectRatios(mode);

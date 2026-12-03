@@ -22,8 +22,9 @@ import { exceedsCharacterLimit } from '../lib/video/providerTextLimits';
 import { resolveH3MaxMode } from '../lib/video/h3Max';
 import { buildH3MaxPromptGuide, getH3MaxPromptImages, h3MaxAcceptsPrompt, normalizeH3MaxPromptLanguage, type H3MaxEnhancementContext } from '../lib/video/h3MaxPromptGuide';
 import { getOmniMode, normalizeOmniPrompt, OMNI_LIMITS, OMNI_MODEL } from '../lib/video/omniFlash';
-import { MAGI2_ENDPOINTS, MAGI2_LIMITS, MAGI2_MODEL, validateMagi2MediaCounts, type Magi2Mode } from '../lib/video/magi2';
-import { getMagi2Images, getMagi2Prompt } from '../lib/video/magi2Config';
+import { MAGI2_ENDPOINTS, MAGI2_LIMITS, MAGI2_MODEL, isMagi2Duration, validateMagi2MediaCounts, type Magi2Mode } from '../lib/video/magi2';
+import { getMagi2Images, getMagi2Prompt, isMagi2Caption } from '../lib/video/magi2Config';
+import { buildMagi2PromptGuide } from '../lib/video/magi2PromptGuide';
 import { getEvoH3DraftMode, normalizeEvoH3Prompt, toEvoH3Mode } from '../lib/video/evoH3MaxConfig';
 import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH3Max';
 import { selectProvider } from './providerRouting';
@@ -405,19 +406,21 @@ Return ONLY the enhanced prompt—no explanations, no markdown formatting.`;
 export const enhanceVideoPrompt = async (
   prompt: string,
   referenceImages: ReferenceImage[] = [],
-  duration: number = 10,
+  duration: number | undefined = undefined,
   videoModel: VideoModelId = DEFAULT_VIDEO_MODEL,
   videoOperation: VideoOperation = 'generate',
   referenceVideos: ReferenceVideo[] = [],
   referenceAudios: ReferenceAudio[] = [],
   taskOptions: TextTaskOptions = {},
   h3Context?: H3MaxEnhancementContext,
-  magi2Context?: { mode: Magi2Mode; audioEnabled?: boolean },
+  magi2Context?: { mode: Magi2Mode; audioEnabled?: boolean; aspectRatio?: GenerationConfig['videoAspectRatio'] },
 ): Promise<string> => {
+  duration ??= videoModel === MAGI2_MODEL ? 5 : 10;
   const assets = { referenceImages, referenceVideos, referenceAudios };
   const magi2Mode = videoModel === MAGI2_MODEL ? magi2Context?.mode ?? 'text_only' : undefined;
   if (videoModel === MAGI2_MODEL) {
     if (!magi2Mode || !Object.hasOwn(MAGI2_ENDPOINTS, magi2Mode) || videoOperation !== 'generate') throw new Error('Choose a valid MAGI-2 generation mode.');
+    if (!isMagi2Duration(duration)) throw new Error('Choose a whole MAGI-2 duration from 4 to 30 seconds before enhancing.');
     validateMagi2MediaCounts(magi2Mode, referenceImages.length, referenceVideos.length, referenceAudios.length);
   }
   const omniMode = videoModel === OMNI_MODEL ? getOmniMode({ ...assets, videoOperation }) : undefined;
@@ -464,20 +467,30 @@ export const enhanceVideoPrompt = async (
       parts.push({ text: label }, { inlineData: { data, mimeType: 'image/jpeg' } });
     }
     const normalize = (value: string) => magi2Mode ? getMagi2Prompt({ ...assets, magi2Mode, prompt: value }) : normalizeOmniPrompt(value, omniMode!, images);
-    const instruction = mode === 'text_to_video' || mode === 'text_only' ? 'Generate from text alone; no references are attached.'
-      : mode === 'image_to_video' ? 'Animate the first frame and, only when supplied, end on the last frame. Keep the subjects and composition consistent.'
-      : mode === 'edit' ? 'Describe only the requested edits to the supplied video. Preserve all unrelated details.'
-      : mode === 'extend' ? 'Describe the continuation after the supplied video, not a replacement for it.'
-      : `Guide the shot using only the ordered assets: ${images.length} images, ${referenceVideos.length} videos, ${referenceAudios.length} audio clips. ${omniMode ? 'Use zero-based <IMAGE_REF_n> and <VIDEO_REF_n> labels.' : 'Use one-based Image N, Video N and Audio N labels.'}`;
-    parts.push({ text: `Write a production prompt for ${name}, mode ${mode}${duration > 0 ? `, ${duration} seconds` : ''}. ${instruction}
-${magi2Context?.audioEnabled === false ? 'Generated audio is off; describe visual action only.' : 'Preserve requested sound or dialogue without inventing dialogue.'}
-Respect the requested subject, movement, camera and timing. Do not invent content from audio or video metadata. Use natural language, no URLs, editor tags or unsupported controls. Return only the finished prompt, at most ${limit} characters.
+    let guide: string;
+    if (magi2Mode) {
+      guide = buildMagi2PromptGuide({
+        mode: magi2Mode, duration, aspectRatio: magi2Context?.aspectRatio, audioEnabled: magi2Context?.audioEnabled,
+        images: images.length, videos: referenceVideos.length, audios: referenceAudios.length,
+      });
+    } else {
+      const instruction = mode === 'text_to_video' ? 'Generate from text alone; no references are attached.'
+        : mode === 'image_to_video' ? 'Animate the first frame and, only when supplied, end on the last frame. Keep the subjects and composition consistent.'
+        : mode === 'edit' ? 'Describe only the requested edits to the supplied video. Preserve all unrelated details.'
+        : mode === 'extend' ? 'Describe the continuation after the supplied video, not a replacement for it.'
+        : `Guide the shot using only the ordered assets: ${images.length} images, ${referenceVideos.length} videos, ${referenceAudios.length} audio clips. Use zero-based <IMAGE_REF_n> and <VIDEO_REF_n> labels.`;
+      guide = `Write a production prompt for ${name}, mode ${mode}${duration > 0 ? `, ${duration} seconds` : ''}. ${instruction}
+Preserve requested sound or dialogue without inventing dialogue.
+Respect the requested subject, movement, camera and timing. Do not invent content from audio or video metadata. Use natural language, no URLs, editor tags or unsupported controls. Return only the finished prompt, at most ${limit} characters.`;
+    }
+    parts.push({ text: `${guide}
 User-provided video notes: ${JSON.stringify(referenceVideos.map((video, index) => ({ video: index + 1, seconds: video.duration, description: video.previousPrompt })))}
 User draft: ${normalize(prompt)}` });
     const response = await generateTextContent(ai, parts, 'video_enhance', prompt, options);
     await finishTextUsage(logUsage('video_enhance', response.model, prompt, 0, { usageMetadata: response.usageMetadata, targetVideoModel: videoModel }));
-    const enhanced = normalize(response.text || '');
+    const enhanced = magi2Mode ? (response.text ?? '').trim() : normalize(response.text || '');
     if (!enhanced || exceedsCharacterLimit(enhanced, limit)) throw new Error(`The enhanced ${name} prompt must contain 1–${limit} characters.`);
+    if (magi2Mode && !isMagi2Caption(enhanced, magi2Mode)) throw new Error('MAGI-2 Enhance did not return a valid JSON caption with a shot timeline. Your draft was not changed.');
     return enhanced;
   }
 

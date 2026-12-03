@@ -1,6 +1,6 @@
 import { exceedsCharacterLimit } from './providerTextLimits.ts';
 import type { GenerationConfig, ReferenceImage } from '../../types.js';
-import { MAGI2_LIMITS, getMagi2AspectRatios, isMagi2PublicUrl, validateMagi2Durations, validateMagi2MediaCounts, type Magi2Mode } from './magi2.ts';
+import { MAGI2_LIMITS, getMagi2AspectRatios, isMagi2Duration, isMagi2PublicUrl, validateMagi2Durations, validateMagi2MediaCounts, type Magi2Mode } from './magi2.ts';
 import { getSeedanceFrameError } from './seedanceFrames.ts';
 import { EVO_H3_CLIP_MIME, normalizeEvoH3Prompt } from './evoH3MaxConfig.ts';
 import { getStableImageTag, mapUnquotedPrompt } from '../references/referenceTokens.ts';
@@ -22,8 +22,31 @@ export function getMagi2Images(config: Pick<GenerationConfig, 'magi2Mode' | 'ref
     ? [images[1], images[0]] : images;
 }
 
+/** Recognize the caption envelope, not arbitrary JSON or ordinary user-written prompts. */
+export function isMagi2Caption(prompt: string, mode: Magi2Mode): boolean {
+  if (!prompt.startsWith('{')) return false;
+  const record = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+  const timeline = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(record);
+  try {
+    const caption: unknown = JSON.parse(prompt);
+    if (!record(caption)) return false;
+    if (mode === 'image_to_video') {
+      return record(caption.global_caption) && timeline(caption.shot_timeline)
+        && ['reference_bank', 'audio_event_timeline', 'visible_text', 'generation_requirements'].every(key => Array.isArray(caption[key]));
+    }
+    return record(caption.global_layer) && record(caption.dynamic_layer) && timeline(caption.dynamic_layer.timeline_segments);
+  } catch {
+    return false;
+  }
+}
+
 export function getMagi2Prompt(config: Pick<GenerationConfig, 'magi2Mode' | 'prompt' | 'referenceImages' | 'referenceVideos' | 'referenceAudios'>): string {
   const mode = config.magi2Mode ?? 'text_only';
+  // Provider-ready JSON may contain escaped dialogue quotes and literal @ tags.
+  // The prose editor-token parser has no JSON escape semantics; never run it on a caption.
+  const trimmed = config.prompt.trim();
+  if (isMagi2Caption(trimmed, mode)) return trimmed;
   const ordered = getMagi2Images(config);
   // Resolve positional aliases in their original editor order before translating them to frame roles.
   const prompt = ordered === config.referenceImages ? config.prompt : mapUnquotedPrompt(config.prompt, text => text
@@ -63,7 +86,7 @@ export function getMagi2Error(config: GenerationConfig): string | null {
     if (error) return error;
   } else if (images.some(image => image.isFirstFrame || image.isLastFrame)) return 'Frame roles require MAGI-2 Image to Video.';
   const duration = config.videoDuration ?? 5;
-  if (!Number.isInteger(duration) || duration < MAGI2_LIMITS.minDuration || duration > MAGI2_LIMITS.maxDuration) return 'Choose a whole output duration from 4 to 30 seconds.';
+  if (!isMagi2Duration(duration)) return 'Choose a whole output duration from 4 to 30 seconds.';
   if (config.videoQuality !== undefined && config.videoQuality !== '1080p') return 'MAGI-2 supports 1080p only.';
   if (config.videoAspectRatio !== undefined && !getMagi2AspectRatios(mode).some(r => r === config.videoAspectRatio)) return 'Choose a supported MAGI-2 aspect ratio for this mode.';
   if (config.audioEnabled !== undefined && typeof config.audioEnabled !== 'boolean') return 'Choose whether to generate synchronized audio.';

@@ -94,6 +94,12 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 | Gemini Omni 1.2 Flash | Generate from text, frames or references; edit, extend or upscale a source video on fal.ai. |
 | MAGI-2 | Use EvoLink for text, first/last frames or reference generation; reference mode also accepts audio alone. |
 
+**MAGI-2 prompt examples**
+
+- **Image to Video:** Attach the closed-umbrella photo as the first frame and the open-umbrella photo as the last. “Keep the camera fixed. The person slowly opens the closed red umbrella until it matches the open umbrella in the last frame. Keep the same person and framing.”
+- **Reference to Video:** “Keep the person from Image 1 and match the shape and color of their umbrella. Use only the camera movement from Video 1. Have the person turn the umbrella to the beat of Audio 1.”
+- **Reference to Video, audio only:** “In a dark shop window, a red neon sign flashes on each drumbeat in Audio 1.”
+
 The interface validates inputs and shows mode-specific controls. Some reference-video preprocessing also needs fal.ai. Keep the desktop app open during jobs. The hosted version has a durable queue for OpenAI image jobs; other providers use their task histories and polling. A timeout does not prove that a paid request was never accepted. Check the task/result before submitting it again.
 
 [![A real generated video preview](../assets/video-preview.gif)](https://github.com/orkunisitmak/banana-studio/raw/refs/heads/main/docs/assets/video-demo.mp4)

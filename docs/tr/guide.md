@@ -94,6 +94,12 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 | Gemini Omni 1.2 Flash | fal.ai üzerinden metin, kare veya referanslarla üret; kaynak videoyu düzenle, uzat veya çözünürlüğünü yükselt. |
 | MAGI-2 | EvoLink üzerinden metin, ilk/son kare veya referanslarla üret. Referans modu tek başına ses de kabul eder. |
 
+**MAGI-2 prompt örnekleri**
+
+- **Image to Video:** İlk kareye kapalı, son kareye açık şemsiyeli fotoğrafı ekle. “Kamera sabit kalsın. İlk karedeki kişi kapalı kırmızı şemsiyesini yavaşça açsın. Son karede şemsiye, bitiş fotoğrafındaki gibi tamamen açık olsun. Kişi ve kadraj değişmesin.”
+- **Reference to Video:** “Image 1’deki kişi aynı kalsın; şemsiyesinin biçimini ve rengini koru. Video 1’den yalnızca kamera hareketini al. Kişi şemsiyesini Audio 1’in ritmine göre çevirsin.”
+- **Reference to Video, yalnızca ses:** “Karanlık bir vitrindeki kırmızı neon tabela, Audio 1’de davulun her vuruşunda yanıp sönsün.”
+
 Arayüz girdileri kontrol eder, moda uygun kontrolleri gösterir. Bazı video referanslarının hazırlanması ayrıca fal.ai gerektirir. İşler sürerken masaüstü uygulamasını açık tut. Webde OpenAI görsel işleri için kalıcı kuyruk vardır; diğer servislerin kendi iş kayıtları ve takip akışları kullanılır. Zaman aşımı, ücretli isteğin hiç kabul edilmediği anlamına gelmez. Yeniden göndermeden önce işi/sonucu kontrol et.
 
 [![Gerçek video üretimi önizlemesi](../assets/video-preview.gif)](https://github.com/orkunisitmak/banana-studio/raw/refs/heads/main/docs/assets/video-demo.mp4)

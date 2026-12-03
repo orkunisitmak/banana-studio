@@ -7,7 +7,7 @@ const compiled = await build({ entryPoints: [fileURLToPath(new URL('../src/lib/b
 const { createBrainstormBatch } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const gate = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-const base = { prompt: 'A synthetic product photograph', mode: 'image', imageModel: 'gpt-image-2.5-sunburst',
+const base = { prompt: 'A synthetic product photograph', mode: 'image', imageModel: 'gpt-image-2.6-sunburst',
   count: 2, aspectRatio: '1:1', resolution: '1K', referenceImages: [] };
 
 function scenario(options = {}) {

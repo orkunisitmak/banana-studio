@@ -64,14 +64,27 @@ test('control: Favorites filter is a real button', () => {
 // The card's key handling and label come from a small module, so the real code runs here.
 const keyboard = await load('/src/lib/gallery/cardKeyboard.ts');
 
-test('Enter and Space on the card activate it; other keys, keys inside its buttons and held-key repeats do not', () => {
-  assert.equal(keyboard.isCardActivationKey('Enter', true), true);
-  assert.equal(keyboard.isCardActivationKey(' ', true), true);
-  for (const key of ['Tab', 'a', 'Escape', 'ArrowRight']) assert.equal(keyboard.isCardActivationKey(key, true), false, key);
-  assert.equal(keyboard.isCardActivationKey('Enter', false), false);
-  assert.equal(keyboard.isCardActivationKey(' ', false), false);
-  assert.equal(keyboard.isCardActivationKey('Enter', true, true), false);
-  assert.equal(keyboard.isCardActivationKey(' ', true, true), false);
+test('Enter and Space on the card activate it once and suppress the default action on repeats', () => {
+  const card = {};
+  const button = {};
+  const press = (key, { target = card, repeat = false, shiftKey = false } = {}) => {
+    let prevented = false;
+    const activations = [];
+    keyboard.handleCardActivationKey({
+      key, target, currentTarget: card, repeat, shiftKey,
+      preventDefault() { prevented = true; },
+    }, shift => activations.push(shift));
+    return { prevented, activations };
+  };
+
+  for (const key of ['Enter', ' ']) {
+    assert.deepEqual(press(key, { shiftKey: true }), { prevented: true, activations: [true] });
+    assert.deepEqual(press(key, { repeat: true }), { prevented: true, activations: [] });
+    assert.deepEqual(press(key, { target: button }), { prevented: false, activations: [] });
+  }
+  for (const key of ['Tab', 'a', 'Escape', 'ArrowRight']) {
+    assert.deepEqual(press(key), { prevented: false, activations: [] }, key);
+  }
 });
 
 test('the card label names its action and position: open normally, select or deselect in selection mode', () => {

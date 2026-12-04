@@ -257,7 +257,13 @@ internal static partial class Updater
             var deadline = Stopwatch.StartNew();
             while (deadline.Elapsed < timeout)
             {
-                if (healthy()) { TryDeleteDirectory(backup); return true; }
+                if (healthy())
+                {
+                    // Antivirus often holds the just-closed old exe for a moment; a single attempt would leave a
+                    // partial backup beside the install that nothing removes later. A final failure is ignored.
+                    try { delete(backup); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    return true;
+                }
                 Thread.Sleep(250);
             }
         }
@@ -472,6 +478,12 @@ internal static partial class Updater
             RollbackFails("moveBack", null, (source, destination) => { if (++moves == 2) throw new IOException("locked"); Directory.Move(source, destination); });
             Require(!Directory.Exists(Path.Combine(directory, "moveBack")), "moveBack left no partial install");
             RollbackFails("deleteNew", _ => throw new UnauthorizedAccessException("locked"), null);
+
+            // After a healthy start the backup goes through the retrying delete, and a final failure is ignored.
+            var cleaned = Install("cleaned", "old");
+            var deleted = new List<string>();
+            Require(Apply(cleaned, Install("cleanedNew", "new"), () => () => { }, () => true, TimeSpan.FromSeconds(5), path => { deleted.Add(path); throw new IOException("held by antivirus"); }), "healthy apply with a held backup");
+            Require(deleted.Count == 1 && Path.GetFileName(deleted[0]).StartsWith("cleaned.previous-", StringComparison.Ordinal) && Marker(cleaned) == "new", "backup deleted through the retrying delete");
 
             // The install folder cannot be moved aside at all: nothing changes and no new copy is started.
             var locked = Install("locked", "old");

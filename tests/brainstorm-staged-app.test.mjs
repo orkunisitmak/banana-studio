@@ -26,7 +26,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const gate = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 
 function scenario(options = {}) {
-  const original = { prompt: 'Synthetic concept', mode: 'image', imageModel: 'gpt-image-2.5-sunburst', count: 2,
+  const original = { prompt: 'Synthetic concept', mode: 'image', imageModel: 'gpt-image-2.6-sunburst', count: 2,
     aspectRatio: '1:1', resolution: '1K', referenceImages: [] };
   const draft = { current: original }, batches = { current: new Map() }, mediaRef = { current: [] }, calls = [], gates = [];
   let media = [], active = 0, review = null, preparing = false, toastCounter = 0;

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const compiled = await build({ entryPoints: ['src/lib/gallery/mediaDownload.ts'], absWorkingDir: fileURLToPath(new URL('..', import.meta.url)), bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { fetchMediaBlob, shouldOpenDownloadFallback } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const { fetchMediaBlob, originalDownloadExtension, shouldOpenDownloadFallback } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
 test('an HTTP error is reported instead of saved or opened in a new tab', async () => {
   const error = await fetchMediaBlob('https://cdn/expired', async () => new Response('{"error":"InvalidJWT"}', { status: 400 })).catch(error => error);
@@ -36,4 +36,14 @@ test('a mislabeled JPEG keeps its bytes and correct extension', async () => {
   }));
   assert.equal(blob.type, 'image/jpeg');
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
+});
+
+test('a mislabeled WebM keeps its bytes and video extension', async () => {
+  const bytes = Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, 0, 1);
+  const blob = await fetchMediaBlob('https://cdn/video', async () => new Response(bytes, {
+    headers: { 'content-type': 'text/plain' },
+  }));
+  assert.equal(blob.type, 'video/webm');
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes);
+  assert.equal(originalDownloadExtension({ mediaType: 'video' }, blob.type), 'webm');
 });

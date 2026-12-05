@@ -4,6 +4,8 @@ import { readMediaDownloadBlob, originalDownloadExtension } from './mediaDownloa
 
 export interface BatchDownloadFile { name: string; blob: Blob }
 
+const RESPONSE_TIMEOUT_MS = 30_000;
+
 /** Fetch every selected item on its own, so one failed download no longer
  * cancels the whole ZIP. Items missing from the loaded list count as failed.
  * Image URLs are signed for a limited time, so renew them first, as single
@@ -12,6 +14,7 @@ export interface BatchDownloadFile { name: string; blob: Blob }
 export const collectBatchDownload = async (
   ids: string[], media: Pick<GeneratedMedia, 'id' | 'url' | 'mediaType' | 'seedreamResult' | 'openaiImageOptions' | 'falSeedanceOptions'>[], fetcher: typeof fetch = fetch,
   refreshUrl: (url: string) => Promise<string> = async url => url, renewTimeoutMs = 10_000,
+  responseTimeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<{ files: BatchDownloadFile[]; failed: number }> => {
   const results = await Promise.allSettled(ids.map(async id => {
     const item = media.find(entry => entry.id === id);
@@ -22,7 +25,15 @@ export const collectBatchDownload = async (
         const renewal = createTaskDeadline(renewTimeoutMs);
         try { url = await waitForTask(refreshUrl(source), renewal.signal); } catch { /* Keep the existing link. */ } finally { renewal.dispose(); }
       }
-      return readMediaDownloadBlob(await fetcher(url));
+      // Bound the wait for headers without imposing a deadline on large bodies.
+      const request = createTaskDeadline(responseTimeoutMs);
+      let response: Response;
+      try {
+        response = await waitForTask(fetcher(url, { signal: request.signal }), request.signal);
+      } finally {
+        request.dispose();
+      }
+      return readMediaDownloadBlob(response);
     };
     const result = item.seedreamResult;
     if (!result?.images.length) {

@@ -41,7 +41,7 @@ import { describeBatchDelete } from '../lib/gallery/deleteConfirmation';
 import { groupBrainstormImages } from './galleryOrdering';
 import { LazyDialogErrorBoundary } from './LazyDialogErrorBoundary';
 import { fetchMediaBlob, originalDownloadExtension, shouldOpenDownloadFallback } from '../lib/gallery/mediaDownload';
-import { galleryCardLabel, isCardActivationKey } from '../lib/gallery/cardKeyboard';
+import { galleryCardLabel, handleCardActivationKey } from '../lib/gallery/cardKeyboard';
 import { getGalleryAspectRatio, getGalleryCardStyle, getGallerySwipeDirection, isGalleryDismissSwipe, getNavigableGalleryMedia, type GallerySwipeStart } from './galleryPresentation';
 import { GALLERY_DRAG_TYPE, GALLERY_DRAG_ID, GALLERY_DRAG_MEDIA_IDS, getDraggedMediaIds, readGalleryDragPayload, getMediaIdsForMove, canMoveGalleryFolder, type GalleryDragPayload } from './galleryDragDrop';
 
@@ -3051,11 +3051,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 aria-label={galleryCardLabel(media.mediaType, media.prompt, isSelectionMode, isSelected, mediaIndex + 1, visibleImages.length)}
                 aria-pressed={isSelectionMode ? isSelected : undefined}
                 onClick={(e) => activateCard(e.shiftKey)}
-                onKeyDown={(e) => {
-                  if (!isCardActivationKey(e.key, e.target === e.currentTarget, e.repeat)) return;
-                  e.preventDefault();
-                  activateCard(e.shiftKey);
-                }}
+                onKeyDown={(e) => handleCardActivationKey(e, activateCard)}
                 style={cardStyle}
                 className={`group relative bg-gray-800 rounded-2xl overflow-hidden border transition-all shadow-lg ${isSelected
                     ? 'border-violet-500 ring-2 ring-violet-500/50 scale-[0.98]'

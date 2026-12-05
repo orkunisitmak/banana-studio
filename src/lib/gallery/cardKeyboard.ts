@@ -1,6 +1,12 @@
-// Enter and Space on the card itself activate it; keys pressed inside its action buttons do not.
-// A held key repeats keydown, and each repeat would toggle the selection again, so repeats are ignored.
-export const isCardActivationKey = (key: string, onCardItself: boolean, repeat = false) => onCardItself && !repeat && (key === 'Enter' || key === ' ');
+type CardKeyEvent = Pick<KeyboardEvent, 'key' | 'target' | 'currentTarget' | 'repeat' | 'shiftKey' | 'preventDefault'>;
+
+export const handleCardActivationKey = (event: CardKeyEvent, activate: (shiftKey: boolean) => void) => {
+  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+
+  // A held Space must stay consumed without toggling the selection again.
+  event.preventDefault();
+  if (!event.repeat) activate(event.shiftKey);
+};
 
 // The position tells cards with the same prompt apart, for example several variants of one idea.
 export const galleryCardLabel = (mediaType: string | undefined, prompt: string | undefined, isSelectionMode: boolean, isSelected: boolean, position: number, total: number) => {

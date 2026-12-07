@@ -31,6 +31,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
 | Video | MAGI-2 | EvoLink |
+| Video | Happy Wan | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
@@ -55,6 +56,84 @@ Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliği
 | **MiniMax H3 Max** | EvoLink metinden, ilk/son kareden veya referanstan üretimi 480p/768p ve 5–15 saniyede destekler. Extend, Lip Sync veya Recast için fal.ai seç. |
 | **Gemini Omni 1.2 Flash** | Yalnızca fal.ai. Metinden, karelerden veya referanslardan üretir. Edit, Extend ve Upscale kaynak video üzerinde çalışır; Upscale prompt almadan çözünürlüğü artırır. |
 | **MAGI-2** | Yalnızca EvoLink. 1080p, 4–30 saniye üretir. Görsel modu ilk kareyi ve isteğe bağlı son kareyi alır. Referans modu en fazla on görsel, beş video ve beş ses klibi kabul eder; yalnızca ses de kullanılabilir. |
+| **Happy Wan** | Yalnızca fal.ai. Alibaba Wan 4.0: 30'dan fazla dil ve lehçede doğal sesle 45 saniyeye kadar video, çoklu çekim sürekliliği, en fazla 70 referans (50 görsel, 10 video, 10 ses klibi) ve kaynak video üzerinde Edit ile Extend. |
+
+### Happy Wan
+
+Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinden çalışır. Beş rota da `alibaba/happy-wan` kuyruk uygulamasını paylaşır.
+
+| İşlem | Rota (`alibaba/happy-wan/...`) | Zorunlu girdiler | İsteğe bağlı girdiler |
+| --- | --- | --- | --- |
+| Generate (metin) | [`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api) | `prompt` | `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (kareler) | [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api) | `prompt`, `start_image_url` ve/veya `end_image_url` (en az biri) | `start_image_url`, `end_image_url`, `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (referanslar) | [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api) | `prompt`, en az bir referans listesi | `reference_image_urls` (≤50), `reference_video_urls` (≤10), `reference_audio_urls` (≤10), `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Edit | [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `audio`, `enable_safety_checker` |
+| Extend | [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `duration` (yeni bölüm), `audio`, `enable_safety_checker` |
+
+| Parametre | Aralık / tür | Varsayılan | Rotalar | Notlar |
+| --- | --- | --- | --- | --- |
+| `prompt` | Metin, 1–20.000 Unicode karakter | — | Beşi de | Zorunlu. Editör etiketleri gönderimden önce fal adreslemesine çevrilir. |
+| `resolution` | `"480p" \| "720p" \| "1080p"` | `"1080p"` | Beşi de | Çıktı çözünürlüğü; saniye başı ücret katmanını belirler. |
+| `aspect_ratio` | `"adaptive" \| "21:9" \| "16:9" \| "4:3" \| "1:1" \| "3:4" \| "9:16"` | `"adaptive"` | Metin, Görsel, Referans | `adaptive`, ekli medya varsa onun oranını izler. Edit ve Extend’de gönderilmez ve reddedilir. |
+| `duration` | Tam sayı `2`–`45` veya JSON `null` (Auto) | `5` | Metin, Görsel, Referans, Extend | Arayüz Auto için `-1` saklar ve JSON `null` gönderir. Extend’de yalnızca **eklenen yeni bölümün** süresidir. Edit’te gönderilmez ve reddedilir (çıktı `video_url` süresini izler). |
+| `audio` | `boolean` | `true` | Beşi de | Çıktı videosuna üretilen ses kanalını ekler. |
+| `enable_safety_checker` | `boolean` | `true` | Beşi de | fal girdi/çıktı denetimi. Kapatmak için fal hesap yetkisi gerekir; yetkisiz istekler her zaman denetlenir ve üst sağlayıcı kontrolü kapatılamaz. |
+| `start_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının ilk karesi; tek başına veya `end_image_url` ile kullanılabilir. |
+| `end_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının son karesi; tek başına veya `start_image_url` ile kullanılabilir. |
+| `video_url` | HTTPS URL | — | Edit, Extend | Kaynak klip (`Video 1`). 45 saniyelik video toplamına dahildir ve ücretlendirilir. |
+| `reference_image_urls` | En fazla 50 HTTPS URL | — | Referans, Edit, Extend | 1’den başlayan liste sırası (`Image 1`, `Image 2`, …). |
+| `reference_video_urls` | En fazla 10 HTTPS URL (Referans) veya en fazla 9 (Edit/Extend) | — | Referans, Edit, Extend | Referans modunda `Video 1`’den, Edit ve Extend’de `Video 2`’den başlar. |
+| `reference_audio_urls` | En fazla 10 HTTPS URL | — | Referans, Edit, Extend | 1’den başlayan liste sırası (`Audio 1`, `Audio 2`, …). |
+
+**Referans sınırları**
+
+- İstek başına en fazla 70 referans: 50 görsel, 10 video ve 10 ses klibi.
+- **Videolar:** MP4 veya MOV, klip başına 2–45 sn, 24–60 fps, dosya başına ≤100 MB; istekteki tüm videoların toplamı ≤45 sn. Edit ve Extend’de kaynak `video_url` bu 45 saniyelik toplama dahildir ve geriye en fazla 9 ek referans videosu (`Video 2`–`Video 10`) kalır.
+- **Sesler:** WAV veya MP3, klip başına 2–45 sn, dosya başına ≤15 MB; istekteki tüm ses kliplerinin toplamı ≤45 sn.
+
+**Arayüz eşleşmesi**
+
+- **İşlem menüsü:** Happy Wan, ortak **Generate**, **Edit** ve **Extend** menüsünü kullanır. **Generate** seçiliyken rota yalnızca ekli dosyalardan belirlenir: herhangi bir görseli İlk Kare veya Son Kare olarak işaretlemek `image-to-video` seçer (en fazla bir ilk ve bir son kare; video ve ses eklenmez); aksi hâlde ekli herhangi bir görsel, video veya ses `reference-to-video`, hiç ek yoksa `text-to-video` kullanır.
+- **Edit ve Extend kaynağı:** Listedeki ilk ekli video `video_url` (`Video 1`) olarak gönderilir; sonraki videolar ek referans (`Video 2`, …) olur. Görsel ve ses klipleri referans olarak eklenebilir.
+- **Auto süre:** Auto seçildiğinde JSON `null` gönderilir ve model süreyi prompt ile ekli medyadan belirler. Edit’te süre seçimi gizlenir (kaynak süresini izler). Extend yalnızca yeni eklenen bölümü döndürür; kaynak klibin birleştirilmiş kopyasını üretmez.
+- **Prompt etiketleri:** Alıntılanan diyalog dışındaki editör etiketleri gönderimden önce dönüştürülür: Referans, Edit ve Extend’de `@REF_IMAGE_n` / `@REFERENCE[id]` → `Image N`, `@VIDEO_n` → `Video N`, `@AUDIO_n` → `Audio N`, kişi etiketleri → `the person shown in Image a and Image b`; Image to video modunda kare etiketleri `the first frame` / `the last frame` olur.
+
+**Fiyatlandırma**
+
+fal, çıktı çözünürlüğüne göre saniye başına ücretlendirir: 480p’de **0,05 $/sn**, 720p’de **0,10 $/sn**, 1080p’de **0,20 $/sn**. Metin ve Görsel rotaları yalnızca üretilen saniyeyi ücretlendirir (kareler, referans görseller ve ses klipleri ek ücret getirmez). Referans, Edit ve Extend rotalarında girdi video saniyeleri de hesaba katılır:
+
+- **Metin / Görsel (5 sn):** 480p’de 0,25 $, 720p’de 0,50 $, 1080p’de 1,00 $.
+- **Referans (720p’de 5 sn çıktı + 5 sn referans video):** 1,00 $.
+- **Edit (1080p’de 10 sn kaynak — 10 sn çıktı + 10 sn kaynak):** 4,00 $.
+- **Extend (1080p’de 10 sn kaynak + 5 sn yeni bölüm):** 3,00 $.
+
+Gerekli bir süre bilinmiyorsa (Auto süre veya süresi ölçülmemiş video klibi) önizleme tahmin yürütmek yerine maliyeti boş bırakır.
+
+#### Happy Wan prompt rehberi
+
+Happy Wan seçiliyken **Enhance**, fal’ın yayın örneklerine ve Alibaba’nın Wan serisi prompt kılavuzuna dayanan moda özel yönergeler kullanır. Genel geçer sıfatlar yerine somut görsel, fiziksel ve işitsel ayrıntılar daha iyi sonuç verir.
+
+- **Önerilen yapı (çoklu çekim veya ~6 saniyeden uzun klipler):** tek cümlelik özet (format, tür, toplam süre — Auto’da süreyi yazma) → **Characters** (büyük harfli `NAME` ile tutarlı yüz, kıyafet ve aksesuarlar) → **Look** (ortam/film dokusu, ışık yönü, palet, yüzey dokuları) → **Camera** (lens hissi, kamera hareketi, odak) → **Zaman kodlu akış** (`0-6s:`, `6-12s:`, … toplam süreyi boşluksuz kaplayacak şekilde; Auto’da `Shot 1:`, `Shot 2:`; ≤6 sn klipleri tek kesintisiz çekim olarak bırak) → **Sound** (ortam sesi, foley, enstrümanlar veya `no music`; `audio` kapalıysa ses yönergesi ekleme) → **Kapanış kısıtları** (kesme kuralı, kimlik kilidi ve ekranda yazı istenmiyorsa `No subtitles, no captions, no on-screen text, no logos, no watermarks.`).
+- **Moda özel kurallar:**
+  - **Text to video:** Her karakteri, kıyafeti, mekânı, ışığı ve sesi sözlerle kur.
+  - **Image to video:** Verilen ilk ve/veya son kareyi kesin görsel referans say; durağan görselle çelişmeden hareketi, kamera yolunu ve geçişi anlat.
+  - **Reference to video:** Ekli dosyaları liste sırasıyla (`Image 1`, `Video 1`, `Audio 1`) an, her birinin rolünü bir kez belirt, ses klonlama için bir kez `Voice timbre references Audio N` yaz ve ekli olmayan bir numaraya atıf yapma.
+  - **Video edit:** `Video 1` üzerinde neyin ekleneceğini, silineceğini, değişeceğini veya yeniden aydınlatılacağını doğrudan söyle (gerekirse `4-6s` gibi aralıklarla) ve nelerin değişmeden kalacağını açıkça belirt. Ek referans videoları `Video 2`’den başlar; süre veya görüntü oranı yazma.
+  - **Extend video:** `Extend Video 1:` ile başla ve yalnızca son kareden kesintisiz devam eden yeni bölümü anlat; karakter, kıyafet, ışık, kamera ivmesi ve ortam sesi tutarlılığını yinele.
+- **Diyalog biçimi:** Konuşmaları `NAME (delivery): "exact line"` biçiminde ve istenen dilde aynen yaz (30’dan fazla dil ve lehçe desteklenir). Konuşma istemiyorsan açıkça `No dialogue.` ekle.
+
+**Örnekler**
+
+- **Text to video (5 sn):**
+  > A 5-second tabletop commercial shot of a ceramic pour-over dripper in a sunlit Kyoto cafe. Look: 35mm macro lens, soft morning window light from camera left, fine steam, warm walnut and matte stoneware, natural film grain. Camera: slow controlled push-in from medium close-up to tight detail as a gooseneck kettle pours a thin ribbon of hot water in a spiral over fresh coffee grounds, dark bloom rising and amber coffee dripping into a glass carafe. Sound: steady water pour, soft hiss of blooming grounds, quiet wooden room tone, no music. No dialogue. One single continuous take, absolutely no cuts. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Reference to video (12 sn):**
+  > A 12-second editorial fashion scene. Image 1 is the model’s face and hair; Image 2 is the tailored olive trench coat she wears; Image 3 is the brutalist concrete courtyard location; Audio 1 is her voice timbre. Look: large-format digital cinema, crisp overcast daylight, cool concrete against warm olive fabric, subtle film grain. Camera: smooth tracking shot moving alongside her, then circling to a close-up. 0-6s: Full-body tracking shot as the woman from Image 1 crosses the wet concrete plaza of Image 3 wearing the unbuttoned coat from Image 2, hem lifting in a breeze. 6-12s: Medium close-up as she stops beside a pillar, glances over her shoulder, and speaks in the voice timbre of Audio 1. MODEL (calm, understated): "Autumn starts when the rain hits stone." Sound: heels on damp concrete, soft wind across the courtyard, quiet acoustic bass note, no extra crowd noise. Use hard cuts only between shots, no morphing or dissolves. Keep every character and garment identical to Image 1 and Image 2. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Video edit:**
+  > Edit Video 1: replace the runner’s grey hoodie with the red quilted vest from Image 1 and shift the bright afternoon street to light evening snowfall with wet dark pavement and warm streetlamp reflections. Keep the runner’s face, stride rhythm, camera tracking speed, passing pedestrians, and surrounding buildings from Video 1 completely unchanged. Sound: keep the original footstep cadence and breathing while softening the street ambience into muffled winter air, no music. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Extend video (10 sn):**
+  > Extend Video 1: continue seamlessly for 10 seconds from the final frame as the detective in the charcoal overcoat pushes open the heavy oak door and steps inside the darkened archive room. Camera: keep the exact handheld over-the-shoulder momentum from Video 1, gliding past his shoulder into the room as his flashlight beam sweeps tall wooden shelves and stops on an open ledger on the desk. 0-5s: He crosses the threshold, door creaking half-shut behind him, dust motes flaring in the torch beam. 5-10s: Camera pushes past him toward the desk as he leans in and turns one yellowed page with a gloved thumb. Sound: heavy door latch, muffled rain outside fading behind the wall, floorboards creaking under boots, crisp paper rustle, no music. No dialogue. One single continuous take, absolutely no cuts. Keep the detective’s face, coat, lighting, and film grain identical to Video 1. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+
+**Kaynaklar:** [fal üzerinde Happy Wan](https://fal.ai/happy-wan) · fal API şemaları ([`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api), [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api), [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api), [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api), [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api)) · [Alibaba Cloud Model Studio: Wan 3.0 Video Generation Prompt Guide](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide) (aynı Alibaba Wan model ailesinin Wan 3.0 prompt kılavuzu) · [fal: How to Use Wan 3](https://fal.ai/learn/tools/how-to-use-wan-3).
 
 Bazı referans videolarının hazırlanması ayrı bir fal.ai isteği gerektirir. Üretimi başka sağlayıcı yapsa da bu adım için `FAL_KEY` gerekir. Fiyat, izin ve sınırları her sağlayıcı kendisi belirler. Bir seçenek desteklenmiyorsa uygulama başka bir ücretli modele veya sağlayıcıya geçmez.
 

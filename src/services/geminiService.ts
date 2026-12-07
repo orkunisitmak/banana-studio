@@ -4,7 +4,7 @@ import { buildBrainstormWardrobeGuidance, buildConceptWardrobeGuidance, complete
 import { applyYouTubeCameraGaze, preserveYouTubeCameraGaze, stripYouTubeCameraGaze } from '../lib/youtube/youtubeCameraGaze';
 import { buildEditableReferenceGuidance, prepareEditableImagePrompt } from '../lib/references/dynamicReferences';
 import { getPersonId, getPersonGroups, buildPersonIdentityContract, buildPersonSeparationRule, normalizeReferencePrompt } from '../lib/references/personReferences';
-import { GeneratedMedia, GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, BrainstormCategory, BrainstormIdea, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, ImageModelId, VideoModelId, VideoOperation } from "../types";
+import { GeneratedMedia, GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, BrainstormCategory, BrainstormIdea, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, ImageModelId, VideoAspectRatio, VideoModelId, VideoOperation, VideoQuality } from "../types";
 import { getGeminiClient, getOpenAITextClient, Modality, ThinkingLevel, type TextTaskOptions } from "./geminiClient";
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
 import { compressBase64Image } from "./imageCompression";
@@ -25,6 +25,8 @@ import { getOmniMode, normalizeOmniPrompt, OMNI_LIMITS, OMNI_MODEL } from '../li
 import { MAGI2_ENDPOINTS, MAGI2_LIMITS, MAGI2_MODEL, isMagi2Duration, validateMagi2MediaCounts, type Magi2Mode } from '../lib/video/magi2';
 import { getMagi2Images, getMagi2Prompt, isMagi2Caption } from '../lib/video/magi2Config';
 import { buildMagi2PromptGuide } from '../lib/video/magi2PromptGuide';
+import { getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, normalizeHappyWanPrompt } from '../lib/video/happyWan';
+import { buildHappyWanPromptGuide } from '../lib/video/happyWanPromptGuide';
 import { getEvoH3DraftMode, normalizeEvoH3Prompt, toEvoH3Mode } from '../lib/video/evoH3MaxConfig';
 import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH3Max';
 import { selectProvider } from './providerRouting';
@@ -414,14 +416,32 @@ export const enhanceVideoPrompt = async (
   taskOptions: TextTaskOptions = {},
   h3Context?: H3MaxEnhancementContext,
   magi2Context?: { mode: Magi2Mode; audioEnabled?: boolean; aspectRatio?: GenerationConfig['videoAspectRatio'] },
+  happyWanContext?: { audioEnabled?: boolean; aspectRatio?: VideoAspectRatio; quality?: VideoQuality },
 ): Promise<string> => {
-  duration ??= videoModel === MAGI2_MODEL ? 5 : 10;
+  duration ??= videoModel === MAGI2_MODEL || videoModel === HAPPY_WAN_MODEL ? 5 : 10;
   const assets = { referenceImages, referenceVideos, referenceAudios };
   const magi2Mode = videoModel === MAGI2_MODEL ? magi2Context?.mode ?? 'text_only' : undefined;
   if (videoModel === MAGI2_MODEL) {
     if (!magi2Mode || !Object.hasOwn(MAGI2_ENDPOINTS, magi2Mode) || videoOperation !== 'generate') throw new Error('Choose a valid MAGI-2 generation mode.');
     if (!isMagi2Duration(duration)) throw new Error('Choose a whole MAGI-2 duration from 4 to 30 seconds before enhancing.');
     validateMagi2MediaCounts(magi2Mode, referenceImages.length, referenceVideos.length, referenceAudios.length);
+  }
+  const isHappyWan = videoModel === HAPPY_WAN_MODEL;
+  const happyWanMode = isHappyWan ? getHappyWanMode({ ...assets, videoOperation }) : undefined;
+  if (isHappyWan) {
+    if (!prompt.trim()) throw new Error('Enter a prompt for Happy Wan.');
+    const happyWanError = getHappyWanConfigError({
+      videoOperation,
+      videoQuality: happyWanContext?.quality ?? '1080p',
+      videoDuration: videoOperation === 'edit' ? -1 : duration,
+      videoAspectRatio: happyWanContext?.aspectRatio ?? 'adaptive',
+      referenceImages,
+      referenceVideos,
+      referenceAudios,
+      audioEnabled: happyWanContext?.audioEnabled,
+      prompt: 'draft',
+    });
+    if (happyWanError) throw new Error(happyWanError);
   }
   const omniMode = videoModel === OMNI_MODEL ? getOmniMode({ ...assets, videoOperation }) : undefined;
   if (omniMode === 'upscale') throw new Error('Omni upscale does not use a prompt.');
@@ -491,6 +511,53 @@ User draft: ${normalize(prompt)}` });
     const enhanced = magi2Mode ? (response.text ?? '').trim() : normalize(response.text || '');
     if (!enhanced || exceedsCharacterLimit(enhanced, limit)) throw new Error(`The enhanced ${name} prompt must contain 1–${limit} characters.`);
     if (magi2Mode && !isMagi2Caption(enhanced, magi2Mode)) throw new Error('MAGI-2 Enhance did not return a valid JSON caption with a shot timeline. Your draft was not changed.');
+    return enhanced;
+  }
+
+  if (happyWanMode) {
+    const frames = getHappyWanFrames(referenceImages);
+    const labeledImages = happyWanMode === 'image_to_video'
+      ? [
+          ...(frames.start ? [{ label: 'START FRAME', image: frames.start }] : []),
+          ...(frames.end ? [{ label: 'END FRAME', image: frames.end }] : []),
+        ]
+      : referenceImages.map((image, index) => ({ label: `Image ${index + 1}`, image }));
+    for (const { label, image } of labeledImages) {
+      const data = await resolveReferenceImageData(image, options.signal);
+      if (!data) throw new Error(`Happy Wan: could not read ${label}.`);
+      parts.push({ text: `=== ${label} ===` }, { inlineData: { data, mimeType: 'image/jpeg' } });
+    }
+    const sourceContext = referenceVideos.map((video, index) => ({
+      video: index + 1, duration: video.duration, description: video.previousPrompt || undefined,
+    }));
+    const audioContext = referenceAudios.map((audio, index) => ({ audio: index + 1, duration: audio.duration }));
+    const isGenerate = happyWanMode === 'text_to_video' || happyWanMode === 'image_to_video' || happyWanMode === 'reference_to_video';
+    const guide = buildHappyWanPromptGuide(happyWanMode, {
+      duration: happyWanMode === 'edit' ? -1 : duration,
+      aspectRatio: isGenerate ? happyWanContext?.aspectRatio : undefined,
+      audioEnabled: happyWanContext?.audioEnabled !== false,
+      images: referenceImages.length,
+      videos: referenceVideos.length,
+      audios: referenceAudios.length,
+      hasStartFrame: Boolean(frames.start),
+      hasEndFrame: Boolean(frames.end),
+    });
+    const normalizedDraft = normalizeHappyWanPrompt(prompt, happyWanMode, referenceImages, referenceVideos, referenceAudios);
+    parts.push({
+      text: `${guide}\n\nAttached video metadata (descriptions are unverified user context): ${JSON.stringify(sourceContext)}\nAttached audio metadata: ${JSON.stringify(audioContext)}\n\nUser Draft: ${normalizedDraft || 'Describe the selected shot using only the attached inputs.'}`,
+    });
+    const response = await generateTextContent(ai, parts, 'video_enhance', prompt, options);
+    await finishTextUsage(logUsage('video_enhance', response.model, prompt || '[video-enhance-empty]', 0, {
+      usageMetadata: response.usageMetadata,
+      referenceImageCount: referenceImages.length,
+      referenceVideoCount: referenceVideos.length,
+      referenceAudioCount: referenceAudios.length,
+      targetVideoModel: videoModel,
+    }));
+    const enhanced = normalizeHappyWanPrompt(response.text || prompt, happyWanMode, referenceImages, referenceVideos, referenceAudios).trim();
+    if (!enhanced || exceedsCharacterLimit(enhanced, HAPPY_WAN_LIMITS.prompt)) {
+      throw new Error(`The enhanced Happy Wan prompt must contain 1–${HAPPY_WAN_LIMITS.prompt} characters.`);
+    }
     return enhanced;
   }
 

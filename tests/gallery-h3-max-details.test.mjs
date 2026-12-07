@@ -59,3 +59,16 @@ test('gallery details distinguish fal and EvoLink actions on the same logical mo
   assert.equal(details(video('us', { videoModel: 'seedance-2.5', generationProvider: 'fal', videoOperation: 'generate', falEndpoint: 'bytedance/seedance-2.5/us/image-to-video' })).action, 'First / last frames');
   assert.equal(details(video('magi', { videoModel: 'magi-2', generationProvider: 'evolink', magi2Mode: 'reference_to_video' })).action, 'Reference to Video');
 });
+
+test('gallery details label Happy Wan model, provider, route action and generated audio', () => {
+  const media = video('hw-1', {
+    videoModel: 'happy-wan', generationProvider: 'fal', videoOperation: 'edit', videoQuality: '1080p',
+    videoDuration: -1, audioEnabled: false, falEndpoint: 'alibaba/happy-wan/edit-video',
+  });
+  const html = renderToStaticMarkup(React.createElement(Gallery, { images: [media], currentFolderId: null, onFolderSelect() {}, selectedImageId: media.id, onImageSelect() {},
+    onClear() {}, onUseAsReference() {}, onRecreate() {}, onDelete() {}, onDeleteMultiple() {}, onMove() {}, onToggleFavorite() {} }));
+  assert.equal(details(media).action, 'Video edit');
+  assert.match(html, />Happy Wan</);
+  assert.match(html, />fal\.ai</);
+  assert.match(html, />Generated audio<\/div><span[^>]*>Off</);
+});

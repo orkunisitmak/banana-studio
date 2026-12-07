@@ -118,6 +118,7 @@ test('logical video IDs dispatch to their selected native routes only after refe
       ['minimax-h3','evolink',{h3MaxMode:'text_to_video',videoQuality:'768p'},'/api/evolink-generate','text_only'],
       ['magi-2','evolink',{magi2Mode:'text_only',videoQuality:'1080p'},'/api/evolink-generate','text_only'],
       ['gemini-omni-1.2-flash','fal',{},'/api/fal-h3-video','text_to_video'],
+      ['happy-wan','fal',{videoQuality:'1080p',videoAspectRatio:'adaptive'},'/api/fal-h3-video','text_to_video'],
     ]) {
       globalThis.__route=provider;
       const events=[], config={...base,...opts,videoModel,videoProvider:provider};

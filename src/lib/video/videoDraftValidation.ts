@@ -6,6 +6,7 @@ import { seedanceProviderError } from './seedanceProviders';
 import { getOmniConfigError, OMNI_MODEL } from './omniFlash';
 import { MAGI2_MODEL } from './magi2';
 import { getMagi2Error } from './magi2Config';
+import { getHappyWanConfigError, HAPPY_WAN_MODEL } from './happyWan';
 import { getEvoH3MaxError } from './evoH3MaxConfig';
 import { getH3MaxConfigError } from './h3MaxConfig';
 
@@ -34,6 +35,7 @@ export function videoDraftError(config: GenerationConfig): string | null | undef
   const model = config.videoModel;
   if (model === MAGI2_MODEL) return getMagi2Error(config);
   if (model === OMNI_MODEL) return getOmniConfigError(config);
+  if (model === HAPPY_WAN_MODEL) return getHappyWanConfigError(config);
   if (model === 'minimax-h3') return config.videoProvider === 'evolink' ? getEvoH3MaxError(config) : getH3MaxConfigError(config);
   const images = config.referenceImages, videos = config.referenceVideos || [], audios = config.referenceAudios || [];
   const mode = seedanceMode(images, videos, audios, config.videoOperation);

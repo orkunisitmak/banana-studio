@@ -9,26 +9,33 @@ const audio = src.slice(src.indexOf('  const processAudioFiles ='), src.indexOf(
 const pif = src.slice(src.indexOf('  const processImageFiles ='), src.indexOf('  // --- Upload Handlers ---'));
 const ds = src.indexOf('    // 1. Handle Desktop Files', src.indexOf('  const handleDrop = async'));
 const drop = src.slice(ds, src.indexOf('    // 2. Handle Gallery Drops', ds));
-const code = transformSync(`module.exports = env => { let { config, onChange, setAttachmentError, maxReferenceImages, maxReferenceVideos, maxReferenceAudios, isH3VideoConfig, readFileAsBase64, getMimeType, estimateBase64Size, compressImage, processVideoFiles, readAudioDuration, URL, audioInputRef, attachLimitsRef, uploadingReferenceVideos, videoUploadDraft, insertUploadDraftRef, addAttachmentError, flushSync } = env;
-  const isMagi2=false, falCaps=null, readAttachments=fn=>fn();
+const pvf = src.slice(src.indexOf('  const processVideoFiles = async'), src.indexOf('  // Several attachment problems in one action'));
+const code = transformSync(`module.exports = env => { let { config, onChange, setAttachmentError, maxReferenceImages, maxReferenceVideos, maxReferenceAudios, isH3VideoConfig, readFileAsBase64, getMimeType, estimateBase64Size, compressImage, processVideoFiles, uploadReferenceVideo, setUploadingReferenceVideos, readAudioDuration, URL, audioInputRef, attachLimitsRef, uploadingReferenceVideos, videoUploadDraft, insertUploadDraftRef, addAttachmentError, flushSync } = env;
+  const isMagi2=false, isHappyWan=env.isHappyWan??false, isEvoH3=false, isFalSeedance20=false, falCaps=null, seedanceLimits=null, h3State={}, readAttachments=fn=>fn();
+  const HAPPY_WAN_CLIP_MIME = { video: /^video\\/(?:mp4|quicktime|mov)$/i, audio: /^audio\\/(?:mpeg|mp3|wav|wave|x-wav|vnd\\.wave)$/i };
+  const HAPPY_WAN_LIMITS = { videoMaxMB: 100, audioMaxMB: 15 };
+  const currentReferenceVideos = config.referenceVideos || [], currentReferenceAudios = config.referenceAudios || [];
+  const realProcessVideoFiles = (() => { ${pvf}\n return processVideoFiles; })();
+  processVideoFiles ??= realProcessVideoFiles;
   ${audio}
   ${pif}
   return { processImageFiles, handleAudioFileUpload, drop: async e => { ${drop} } }; };`, { loader: 'ts', format: 'cjs' }).code;
-const setup = (start, gate, max = 14, failRead, queued, audios = 3) => {
+const setup = (start, gate, max = 14, failRead, queued, audios = 3, extraEnv = {}) => {
   let state = start;
   // queued: updates wait for a render, as React batches them; flushSync applies them now.
   const pending = [];
   const render = () => { while (pending.length) state = pending.shift()(state); };
   // What a re-render publishes after commit; tests change it to simulate a model switch.
-  const limits = { images: max, audios };
+  const limits = { images: max, videos: extraEnv.maxReferenceVideos ?? 3, audios };
   const errors = [], revoked = [], videoUploadDraft = {};
   const env = { config: start, onChange: v => { const update = typeof v === 'function' ? v : () => v; if (queued) pending.push(update); else state = update(state); }, setAttachmentError: e => errors.push(e), flushSync: fn => { fn(); render(); },
     videoUploadDraft, insertUploadDraftRef: { current: { token: videoUploadDraft } },
-    maxReferenceImages: max, maxReferenceVideos: 3, maxReferenceAudios: audios, isH3VideoConfig: false,
+    maxReferenceImages: max, maxReferenceVideos: limits.videos, maxReferenceAudios: audios, isH3VideoConfig: false,
     readFileAsBase64: async f => { if (gate) await gate; if (failRead?.(f)) throw new Error('read failed'); return 'data:' + f.name; }, getMimeType: f => f.type, estimateBase64Size: () => 10, compressImage: async d => d,
-    processVideoFiles: async files => { env.onChange(prev => ({ ...prev, referenceVideos: [...(prev.referenceVideos || []), ...files.map(f => ({ id: f.name }))], mode: 'video' })); },
+    processVideoFiles: extraEnv.useRealProcessVideoFiles ? undefined : async files => { env.onChange(prev => ({ ...prev, referenceVideos: [...(prev.referenceVideos || []), ...files.map(f => ({ id: f.name }))], mode: 'video' })); },
+    uploadReferenceVideo: async f => ({ id: f.name }), setUploadingReferenceVideos() {},
     readAudioDuration: async () => { if (gate) await gate; return 3; }, audioInputRef: { current: null }, uploadingReferenceVideos: 0, addAttachmentError: e => errors.push(e), URL: { createObjectURL: f => 'blob:' + f.name, revokeObjectURL: url => revoked.push(url) },
-    attachLimitsRef: { get current() { return { ...limits, config: state }; } } };
+    attachLimitsRef: { get current() { return { ...limits, config: state }; } }, ...extraEnv };
   const mod = { exports: {} }; new Function('module', code)(mod);
   return { api: mod.exports(env), env, limits, errors, revoked, render, get: () => state };
 };
@@ -120,4 +127,58 @@ test('a failed read leaves the draft unchanged and a retry adds the image exactl
   assert.deepEqual(t.get(), base);
   fail = false; await t.api.processImageFiles([file('x.png', 'image/png')]);
   assert.deepEqual(t.get().referenceImages.map(x => x.data), ['data:x.png']);
+});
+
+test('Happy Wan rejects unsupported audio MIME and files over 15 MB while accepting MP3/WAV up to 15 MB', async () => {
+  const t = setup({ ...base, mode: 'video', videoModel: 'happy-wan' }, undefined, 50, undefined, false, 10, { isHappyWan: true, maxReferenceVideos: 10 });
+  await t.api.handleAudioFileUpload({ target: { files: [{ name: 'bad.ogg', type: 'audio/ogg', size: 1024 }] } });
+  assert.equal(t.get().referenceAudios.length, 0);
+  assert.match(t.errors.at(-1), /15 MB/);
+  await t.api.handleAudioFileUpload({ target: { files: [{ name: 'big.wav', type: 'audio/wav', size: 15 * 1024 * 1024 + 1 }] } });
+  assert.equal(t.get().referenceAudios.length, 0);
+  await t.api.handleAudioFileUpload({ target: { files: [{ name: 'ok.mp3', type: 'audio/mpeg', size: 15 * 1024 * 1024 }] } });
+  assert.equal(t.get().referenceAudios.length, 1);
+});
+
+test('Happy Wan multi-file drop preserves an earlier image error alongside a video error and rejects 0-byte videos', async () => {
+  const errors = [];
+  let t;
+  t = setup(
+    { ...base, mode: 'video', videoModel: 'happy-wan' },
+    undefined,
+    50,
+    undefined,
+    false,
+    10,
+    {
+      isHappyWan: true,
+      useRealProcessVideoFiles: true,
+      maxReferenceVideos: 10,
+      readFileAsBase64: async f => {
+        t.limits.images = 0;
+        return 'data:' + f.name;
+      },
+      setAttachmentError: e => {
+        const next = typeof e === 'function' ? e(errors.at(-1) ?? null) : e;
+        errors.push(next);
+      },
+      addAttachmentError: msg => {
+        const prev = errors.at(-1) ?? null;
+        const next = prev?.includes(msg) ? prev : prev ? `${prev}\n${msg}` : msg;
+        errors.push(next);
+      },
+    },
+  );
+  await t.api.drop({
+    dataTransfer: {
+      files: [
+        { name: 'img.png', type: 'image/png', size: 128 },
+        { name: 'empty.mp4', type: 'video/mp4', size: 0 },
+      ],
+    },
+  });
+  assert.equal(t.get().referenceImages.length, 0);
+  assert.equal(t.get().referenceVideos.length, 0);
+  assert.match(errors.at(-1), /Limit reached: 0 images max\./);
+  assert.match(errors.at(-1), /Choose non-empty MP4 or MOV videos up to 100 MB each\./);
 });

@@ -4,6 +4,7 @@ import { H3_MAX_ENDPOINTS } from '../src/lib/video/h3Max.js';
 import { reconcileH3Usage } from './_lib/h3Usage.js';
 import { SEEDREAM_ENDPOINTS } from '../src/lib/images/seedream55.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
+import { HAPPY_WAN_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { FAL_SEEDANCE_20_ENDPOINTS, FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
 
 const EVOLINK_BASE = 'https://api.evolink.ai';
@@ -32,6 +33,7 @@ const FAL_IMAGE_ENDPOINTS = new Set([
 const FAL_VIDEO_ENDPOINTS = new Set([
   ...Object.values(H3_MAX_ENDPOINTS),
   ...Object.values(OMNI_ENDPOINTS),
+  ...Object.values(HAPPY_WAN_ENDPOINTS),
   ...Object.values(FAL_SEEDANCE_20_ENDPOINTS),
   ...Object.values(FAL_SEEDANCE_ENDPOINTS),
   'fal-ai/workflow-utilities/scale-video',

@@ -2,7 +2,7 @@ import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
-import { GeneratedMedia, Template, Folder, SavedReferenceImage, SavedPerson, SavedPersonSummary, ReferenceVideo, ReferenceAudio, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, VideoModelId, VideoOperation, VideoQuality, estimateVideoCost, normalizeYouTubeSource } from '../types';
+import { GeneratedMedia, Template, Folder, SavedReferenceImage, SavedPerson, SavedPersonSummary, ReferenceVideo, ReferenceAudio, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, VideoModelId, VideoOperation, VideoQuality, estimateVideoCost, normalizeYouTubeSource } from '../types';
 import { isAuthSessionMissingError } from '@supabase/supabase-js';
 import { supabase, getCurrentUserId, SUPABASE_URL } from './authService';
 import { retryTransientRead } from '../lib/shared/transientRead';
@@ -104,7 +104,7 @@ const resolveVideoModel = (value: unknown): VideoModelId => {
   if (value === 'seedance-2.0' || value === 'seedance2') return 'seedance-2.0';
   if (value === 'seedance-2.5' || value === 'seedance2.5') return 'seedance-2.5';
   if (value === 'minimax-h3' || value === 'minimax/h3') return 'minimax-h3';
-  if (value === 'gemini-omni-1.2-flash' || value === 'magi-2') return value;
+  if (value === 'gemini-omni-1.2-flash' || value === 'magi-2' || value === HAPPY_WAN_MODEL) return value;
   return DEFAULT_VIDEO_MODEL;
 };
 
@@ -750,7 +750,7 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
   const magiEndpointMode = isVideo ? magiModeByEndpoint.get(savedModel) ?? magiModeByEndpoint.get(meta.providerModel) : undefined;
   const videoModel = !isVideo ? undefined : magiEndpointMode ? 'magi-2' : resolveVideoModel(savedModel);
   const magi2Mode = videoModel === 'magi-2' ? magiEndpointMode ?? meta.magi2Mode ?? 'text_only' : undefined;
-  const generationProvider = isVideo ? videoTaskProvider(row.task_id, meta.generationProvider, videoModel === 'minimax-h3') : meta.generationProvider;
+  const generationProvider = isVideo ? videoTaskProvider(row.task_id, meta.generationProvider, videoModel === 'minimax-h3' || videoModel === 'gemini-omni-1.2-flash' || videoModel === HAPPY_WAN_MODEL) : meta.generationProvider;
   const evoH3 = videoModel === 'minimax-h3' && generationProvider === 'evolink';
   const referenceVideos = sanitizePublicMediaRefs(meta.referenceVideos)
     .map(ref => ({ ...ref, url: resolveMediaReference(ref.url) || '' })) as ReferenceVideo[];
@@ -843,14 +843,15 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     mediaType: isVideo ? 'video' : 'image',
     videoModel,
     magi2Mode,
+    happyWanOptions: videoModel === HAPPY_WAN_MODEL ? meta.happyWanOptions : undefined,
     videoReferenceImageIds: Array.isArray(meta.videoReferenceImageIds) ? meta.videoReferenceImageIds : undefined,
     falSeedanceOptions: meta.falSeedanceOptions,
     falSeedanceResult: meta.falSeedanceResult && { ...meta.falSeedanceResult, lastFrameUrl: resolveMediaReference(meta.falSeedanceResult.lastFrameUrl) },
     videoOperation: isVideo ? resolveVideoOperation(meta.videoOperation) : undefined,
-    videoAspectRatio: meta.videoAspectRatio || (magi2Mode === 'image_to_video' ? 'adaptive' : isVideo ? row.aspect_ratio : undefined),
-    videoQuality: meta.videoQuality || (videoModel === 'magi-2' ? '1080p' : evoH3 ? '768p' : isVideo ? row.resolution || '720p' : undefined),
-    videoDuration: meta.videoDuration,
-    audioEnabled: meta.audioEnabled,
+    videoAspectRatio: meta.videoAspectRatio || (magi2Mode === 'image_to_video' || videoModel === HAPPY_WAN_MODEL ? 'adaptive' : isVideo ? row.aspect_ratio : undefined),
+    videoQuality: meta.videoQuality || (videoModel === 'magi-2' || videoModel === HAPPY_WAN_MODEL ? '1080p' : evoH3 ? '768p' : isVideo ? row.resolution || '720p' : undefined),
+    videoDuration: meta.videoDuration ?? (videoModel === HAPPY_WAN_MODEL ? 5 : undefined),
+    audioEnabled: meta.audioEnabled ?? (videoModel === HAPPY_WAN_MODEL ? true : undefined),
     videoPromptExpansionMode: meta.videoPromptExpansionMode,
     h3MaxMode: modernH3Mode,
     h3MaxOptions: meta.h3MaxOptions,
@@ -1550,6 +1551,7 @@ const saveVideoWithoutQueue = async (
     const newMeta: Record<string, any> = {
       videoModel: media.videoModel || DEFAULT_VIDEO_MODEL,
       magi2Mode: media.magi2Mode,
+      happyWanOptions: media.videoModel === HAPPY_WAN_MODEL ? media.happyWanOptions : undefined,
       videoReferenceImageIds: media.videoReferenceImageIds ?? existingMeta.videoReferenceImageIds ?? media.referenceImages?.map(ref => ref.id),
       falSeedanceOptions: media.falSeedanceOptions,
       falSeedanceResult,
@@ -1572,7 +1574,7 @@ const saveVideoWithoutQueue = async (
       referenceVideos: finalReferenceVideos.length > 0 ? finalReferenceVideos.map(ref => ({ ...ref, url: persistMediaReference(ref.url) })) : undefined,
       referenceAudios: finalReferenceAudios.length > 0 ? finalReferenceAudios.map(ref => ({ ...ref, url: persistMediaReference(ref.url) })) : undefined,
       providerModel: media.providerModel || media.falEndpoint,
-      generationProvider: videoTaskProvider(media.taskId, media.generationProvider ?? existingMeta.generationProvider, media.videoModel === 'minimax-h3'),
+      generationProvider: videoTaskProvider(media.taskId, media.generationProvider ?? existingMeta.generationProvider, media.videoModel === 'minimax-h3' || media.videoModel === 'gemini-omni-1.2-flash' || media.videoModel === HAPPY_WAN_MODEL),
       falEndpoint: media.falEndpoint,
       falQueueEndpoint: media.falQueueEndpoint,
     };
@@ -1683,7 +1685,7 @@ export const createPendingVideo = async (
   id: string,
   taskId: string,
   prompt: string,
-  config: Partial<Pick<GeneratedMedia, 'generationProvider' | 'providerModel' | 'videoModel' | 'videoOperation' | 'videoAspectRatio' | 'videoQuality' | 'videoDuration' | 'audioEnabled' | 'videoPromptExpansionMode' | 'h3MaxMode' | 'h3MaxOptions' | 'falSeedanceOptions' | 'magi2Mode' | 'folderId' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'generationCost' | 'generationStartedAt' | 'originalPrompt' | 'promptPreparation'>>,
+  config: Partial<Pick<GeneratedMedia, 'generationProvider' | 'providerModel' | 'videoModel' | 'videoOperation' | 'videoAspectRatio' | 'videoQuality' | 'videoDuration' | 'audioEnabled' | 'videoPromptExpansionMode' | 'h3MaxMode' | 'h3MaxOptions' | 'falSeedanceOptions' | 'magi2Mode' | 'happyWanOptions' | 'folderId' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'generationCost' | 'generationStartedAt' | 'originalPrompt' | 'promptPreparation'>>,
 ): Promise<boolean> => {
   if (!supabase) return false;
   try {
@@ -1716,6 +1718,7 @@ export const createPendingVideo = async (
         videoDuration: config.videoDuration,
         generationProvider: config.generationProvider, providerModel: config.providerModel,
         falSeedanceOptions: config.falSeedanceOptions, magi2Mode: config.magi2Mode,
+        happyWanOptions: config.videoModel === HAPPY_WAN_MODEL ? config.happyWanOptions : undefined,
         videoReferenceImageIds: config.referenceImages?.map(ref => ref.id),
         audioEnabled: config.audioEnabled,
         videoPromptExpansionMode: config.videoPromptExpansionMode,

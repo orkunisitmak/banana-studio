@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   CircleQuestionMark,
+  Copy,
   Film,
   Image as ImageIcon,
   Lightbulb,
@@ -16,6 +17,8 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react';
+import { HAPPY_WAN_MODE_LABELS } from '../lib/video/happyWan';
+import { HAPPY_WAN_PROMPT_EXAMPLES } from '../lib/video/happyWanPromptGuide';
 
 interface HelpCenterProps {
   open: boolean;
@@ -83,20 +86,55 @@ const Note: React.FC<{ title: string; children: React.ReactNode; tone?: 'violet'
   );
 };
 
-const PromptExample: React.FC<{ label: string; children: React.ReactNode; result?: string }> = ({ label, children, result }) => (
-  <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111720]">
-    <div className="flex items-center gap-2 border-b border-white/[0.07] px-4 py-3">
-      <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-      <span className="text-xs font-semibold text-gray-300">{label}</span>
-    </div>
-    <div className="whitespace-pre-wrap px-4 py-4 font-mono text-xs leading-6 text-gray-300 sm:text-[13px]">{children}</div>
-    {result && (
-      <div className="border-t border-white/[0.07] bg-black/10 px-4 py-3 text-xs leading-5 text-gray-500">
-        <span className="font-semibold text-gray-400">Neden iyi?</span> {result}
+const PromptExample: React.FC<{ label: string; children: React.ReactNode; result?: string; copyText?: string }> = ({ label, children, result, copyText }) => {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+  const handleCopy = () => {
+    if (!copyText || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(copyText).then(() => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1800);
+    }).catch(() => {});
+  };
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111720]">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+          <span className="truncate text-xs font-semibold text-gray-300">{label}</span>
+        </div>
+        {copyText && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
+              copied
+                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                : 'border-white/10 bg-white/[0.04] text-gray-300 hover:bg-white/10 hover:text-white'
+            }`}
+            aria-label={`Copy ${label}`}
+          >
+            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copied ? 'Kopyalandı' : 'Kopyala'}
+          </button>
+        )}
       </div>
-    )}
-  </div>
-);
+      <div className="whitespace-pre-wrap px-4 py-4 font-mono text-xs leading-6 text-gray-300 sm:text-[13px]">{children}</div>
+      {result && (
+        <div className="border-t border-white/[0.07] bg-black/10 px-4 py-3 text-xs leading-5 text-gray-500">
+          <span className="font-semibold text-gray-400">Neden iyi?</span> {result}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const Checklist: React.FC<{ items: React.ReactNode[] }> = ({ items }) => (
   <ul className="space-y-2.5">
@@ -324,6 +362,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
 
               <section id="help-models" className="scroll-mt-6 border-b border-white/[0.08] py-14">
                 <SectionHeading eyebrow="05 · Modeller" title="Göreve göre model seç" description="Tek bir model her işte en doğru seçenek değildir. Aşağıdaki kartlar uygulamadaki desteklenen akış ve ayarları özetler." />
+                <div className="mb-6"><Note title="Hangi sağlayıcı kullanılır?">Görsel modelleri ile Seedance 2.0, Seedance 2.5, MiniMax H3 Max, Gemini Omni ve <strong className="text-white">Happy Wan</strong> varsayılan olarak fal.ai kullanır (Happy Wan yalnızca fal.ai üzerinden çalışır). MAGI-2 yalnız EvoLink’te çalışır. İki Seedance sürümü ve H3 Max için EvoLink, Seedance için OpenRouter, GPT Image için doğrudan OpenAI seçilebilir. Bir modeli <strong className="text-white">Off</strong> yaparsan yeni işlerde kullanılamaz. Sağlayıcıyı değiştirmek veya modeli kapatmak, kabul edilmiş işleri iptal etmez.</Note></div>
                 <div className="mb-10 overflow-hidden rounded-2xl border border-violet-500/20 bg-violet-500/[0.05]">
                   <div className="border-b border-white/[0.08] px-5 py-4 sm:px-6">
                     <div className="flex items-center gap-3">
@@ -342,6 +381,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                       ['Aynı videoyu uzat', 'Seedance 2.5 Relaxed · Extend', 'Kaynak klibin sonrasını veya öncesini aynı görsel devamlılıkla üretmek için.'],
                       ['Görseli hareketlendir', 'MiniMax H3 Max · Image to Video Max', 'İlk görseli otomatik başlangıç karesi olarak kullanmak; istersen ikinci görselle bitiş karesini de belirlemek için.'],
                       ['Görsel + video + ses referansı', 'Seedance · Generate / Edit', 'Birden fazla medya referansını birlikte kullanmak için. H3 Max → Reference to Video Max de görsel, video ve ses referanslarını birlikte destekler.'],
+                      ['Tek seferde uzun sahne (45s’ye kadar) · çok planlı hikâye', 'Happy Wan · Generate / Edit / Extend', 'Alibaba Wan 4.0: tek geçişte 45 saniyeye kadar çok planlı video, 30+ dilde yerel ses/diyalog ve en fazla 70 referans (50 görsel, 10 video, 10 ses).'],
                     ].map(([goal, choice, reason]) => (
                       <div key={goal} className="grid gap-2 bg-[#111720]/70 px-5 py-4 sm:grid-cols-[1fr_220px_1.4fr] sm:items-start sm:gap-5 sm:px-6">
                         <div>
@@ -384,6 +424,53 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                     <div className="grid gap-3 sm:grid-cols-3"><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Süre</span><span className="text-xs text-gray-300">1–15s · Lip Sync/Recast kaynak süresi</span></div><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Kalite</span><span className="text-xs text-gray-300">480p · 768p · 1080p · desteklenen aksiyonlarda 2K</span></div><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Girdi</span><span className="text-xs text-gray-300">Seçili aksiyona göre görsel/video/ses</span></div></div>
                     <p className="mt-4 text-xs text-gray-500">Aksiyon, kalite ve süre seçenekleri birlikte güncellenir. Text/Image hedef sesle en az 2s ister. Extend süresi yeni eklenecek bölümdür. Lip Sync süresi sesi, Recast süresi kaynak videoyu takip eder.</p>
                   </ModelCard>
+                  <ModelCard name="Happy Wan (Alibaba Wan 4.0)" badge="Generate + Edit + Extend" badgeTone="border-amber-400/20 bg-amber-500/10 text-amber-300" bestFor="Tek geçişte 45 saniyeye kadar çok planlı video, yerel ses/diyalog ve 70’e kadar referans">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Süre</span><span className="text-xs text-gray-300">Auto veya 2–45s · Edit kaynak süresini izler · Extend eklenecek süre</span></div>
+                      <div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Kalite &amp; Oran</span><span className="text-xs text-gray-300">480p · 720p · 1080p · Adaptive, 21:9, 16:9, 4:3, 1:1, 3:4, 9:16</span></div>
+                      <div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Referanslar</span><span className="text-xs text-gray-300">50 görsel · 10 video (≤100 MB) · 10 ses (MP3/WAV ≤15 MB)</span></div>
+                    </div>
+                    <p className="mt-4 text-xs text-gray-500">Happy Wan (Alibaba Wan 4.0) fal.ai üzerinden çalışır ve tek seferde 45 saniyeye kadar tutarlı, çok planlı sahneleri yerel ses, müzik, efekt ve 30+ dilde diyalogla üretir. <strong className="text-gray-300">Generate</strong> eklediğin medyalara göre rotayı otomatik seçer: görsellerde First/Last Frame rolü varsa <strong className="text-gray-300">Image to video</strong> (yalnız ilk, yalnız son veya ikisi birlikte), başka görsel/video/ses varsa <strong className="text-gray-300">Reference to video</strong>, yoksa <strong className="text-gray-300">Text to video</strong>. <strong className="text-gray-300">Edit</strong> ve <strong className="text-gray-300">Extend</strong> için ilk video kaynak kliptir (<CodeTag>Video 1</CodeTag>); ek görsel, video (en fazla 9 ek video) ve ses dosyaları referans olarak eşlik eder. Tüm video kliplerin toplamı 45 s, ses kliplerinin toplamı 45 s sınırındadır (Edit/Extend’de kaynak klip de 45 s’ye dahildir). Ses üretimi kapatılabilir; <strong className="text-gray-300">Safety checker</strong> varsayılan olarak açıktır (kapatmak fal hesap yetkisi gerektirir).</p>
+                    <p className="mt-2 text-xs text-gray-500">Fiyatlandırma çıktı çözünürlüğüne göre saniye başınadır: <strong className="text-gray-300">480p $0.05/s</strong>, <strong className="text-gray-300">720p $0.10/s</strong>, <strong className="text-gray-300">1080p $0.20/s</strong>. Text ve Image to video yalnız üretilen saniyeyi; <strong className="text-gray-300">Reference to video</strong> üretilen süre + girdi referans video sürelerini; <strong className="text-gray-300">Edit</strong> düzenlenmiş çıktı (= kaynak süre) + kaynak + ek referans videoları; <strong className="text-gray-300">Extend</strong> yeni bölüm + kaynak + ek referans videoları ücretlendirir. Görseller ve ses klipleri ücretsizdir. Auto sürede kesin tutar fal faturasından kaydedilir.</p>
+                  </ModelCard>
+                </div>
+                <div className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/[0.04] p-5 sm:p-6">
+                  <div className="flex items-start gap-3">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-500/15 text-amber-300"><WandSparkles className="h-4 w-4" /></div>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-white">Happy Wan prompt rehberi</h4>
+                      <p className="mt-1 text-xs leading-5 text-gray-400">Uzun ve çok planlı sahnelerde tutarlılık için promptu net bloklarla kur; Generate’dan önce <strong className="text-white">Enhance</strong> kullandığında bu yapı otomatik uygulanır.</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#111720] p-3.5 text-xs leading-5 text-gray-400">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">1 · Akış sırası</span>
+                      <p className="mt-1.5 text-gray-300">Kısa özet (premise) → <strong className="text-white">Characters</strong> → <strong className="text-white">Look</strong> → <strong className="text-white">Camera</strong> → zaman damgalı planlar (<CodeTag>0-6s:</CodeTag>, <CodeTag>6-12s:</CodeTag>) → <strong className="text-white">Sound</strong> → kısıtlar.</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-[#111720] p-3.5 text-xs leading-5 text-gray-400">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">2 · Referans etiketleri</span>
+                      <p className="mt-1.5 text-gray-300">Dosyalar tür bazında liste sırasıyla anılır: <CodeTag>Image 1</CodeTag>, <CodeTag>Video 1</CodeTag>, <CodeTag>Audio 1</CodeTag>. Editördeki <CodeTag>@REF_IMAGE_1</CodeTag> / <CodeTag>@VIDEO_1</CodeTag> / <CodeTag>@AUDIO_1</CodeTag> etiketleri gönderimde otomatik çevrilir.</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-[#111720] p-3.5 text-xs leading-5 text-gray-400">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">3 · Extend &amp; Edit</span>
+                      <p className="mt-1.5 text-gray-300">Extend promptunu <CodeTag>Extend Video 1:</CodeTag> ile başlat ve yalnız yeni eklenecek bölümü tarif et. Edit’te neyin değişeceğini ve <CodeTag>Video 1</CodeTag>’de nelerin sabit kalacağını açıkça belirt.</p>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-[#111720] p-3.5 text-xs leading-5 text-gray-400">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">4 · Diyalog biçimi</span>
+                      <p className="mt-1.5 text-gray-300">Konuşmaları <CodeTag>NAME (delivery): &quot;line&quot;</CodeTag> biçiminde yaz (ör. <CodeTag>ELENA (quiet, steady): &quot;The buyer signed.&quot;</CodeTag>). İstenmeyen yazı/logo yoksa sonda açıkça yasakla.</p>
+                    </div>
+                  </div>
+                  <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                    {HAPPY_WAN_PROMPT_EXAMPLES.map(example => (
+                      <PromptExample
+                        key={`${example.mode}-${example.title}`}
+                        label={`Happy Wan · ${HAPPY_WAN_MODE_LABELS[example.mode]} · ${example.title}`}
+                        copyText={example.prompt}
+                      >
+                        {example.prompt}
+                      </PromptExample>
+                    ))}
+                  </div>
                 </div>
                 <div className="mt-6"><Note title="H3 seçimi her zaman Max’tir">H3 Max aksiyonunu menüden açıkça seç. Dosya eklemek seçili aksiyonu değiştirmez; desteklenmeyen girdiler için generation bar’da açıklama gösterilir.</Note></div>
               </section>

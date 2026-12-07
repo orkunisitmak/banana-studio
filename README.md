@@ -66,9 +66,9 @@ The video reader and creative brief use different provider routes. The [key guid
 
 ## Make video from text, images and references
 
-Choose **Seedance 2.0**, **Seedance 2.5**, **MiniMax H3 Max**, **Gemini Omni 1.2 Flash** or **MAGI-2**. The model and provider determine available modes, duration, aspect ratio and reference types. For example, mark two still images as the first and last frames to direct a Seedance 2.5 shot.
+Choose **Seedance 2.0**, **Seedance 2.5**, **MiniMax H3 Max**, **Gemini Omni 1.2 Flash**, **MAGI-2** or **Happy Wan**. The model and provider determine available modes, duration, aspect ratio and reference types. For example, mark two still images as the first and last frames to direct a Seedance 2.5 shot.
 
-H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference generation. Omni can edit, extend or upscale a source video. MAGI-2 on EvoLink can use audio alone in reference mode. [Compare video routes →](docs/en/models.md#video-differences)
+H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference generation. Omni can edit, extend or upscale a source video. MAGI-2 on EvoLink can use audio alone in reference mode. Happy Wan (Alibaba Wan 4.0) on fal.ai generates up to 45 seconds with native audio, supports up to 70 references, and edits or extends a source video. [Compare video routes →](docs/en/models.md#video-differences)
 
 <p align="center"><a href="https://github.com/orkunisitmak/banana-studio/raw/refs/heads/main/docs/assets/video-demo.mp4"><img src="docs/assets/video-preview.gif" width="640" alt="Animated preview of a real generated video: two costumed characters emerge from plush toys inside an arcade claw machine" /></a></p>
 

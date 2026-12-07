@@ -55,6 +55,8 @@ import { MAGI2_LIMITS, MAGI2_MODEL } from '../lib/video/magi2';
 import { MAGI2_CLIP_MIME, getMagi2Images, getMagi2Limits } from '../lib/video/magi2Config';
 import { MAGI2_ACTIONS, Magi2Settings, selectMagi2 } from './Magi2Settings';
 import { estimateOmniCost, getOmniDurationOptions, getOmniFrames, getOmniMode, normalizeOmniDuration, OMNI_ASPECT_RATIOS, OMNI_LIMITS, OMNI_MODEL, OMNI_OPERATIONS, OMNI_QUALITIES, OMNI_UPSCALE_QUALITIES } from '../lib/video/omniFlash';
+import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, HAPPY_WAN_ASPECT_RATIOS, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, HAPPY_WAN_OPERATIONS, normalizeHappyWanDuration, type HappyWanAspectRatio } from '../lib/video/happyWan';
+import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
 import { clearImageEditSelection, getImageOperation, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
 import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES, SEEDANCE_DURATION_OPTIONS, seedanceDraftDuration, seedanceMode } from '../lib/video/seedance';
 import { FAL_SEEDANCE_20_MODEL, FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, estimateFalSeedance20Usd, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
@@ -442,7 +444,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const [sizeAdjustment, setSizeAdjustment] = useState<{ size: string; text: string } | null>(null);
   useEffect(() => {
     setGenerationError(null);
-  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode]);
+  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.happyWanOptions]);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
@@ -734,16 +736,20 @@ export const Controls: React.FC<ControlsProps> = ({
   }));
   const seedanceLimits = falCaps ?? (isSeedanceModel(config.videoModel) ? SEEDANCE_LIMITS[config.videoModel] : undefined);
   const isOmniVideoConfig = config.mode === 'video' && config.videoModel === OMNI_MODEL;
+  const isHappyWan = config.mode === 'video' && config.videoModel === HAPPY_WAN_MODEL;
+  const happyWanLimits = isHappyWan ? getHappyWanLimits(config.videoOperation) : undefined;
+  const happyWanMode = isHappyWan ? getHappyWanMode(config) : undefined;
   const omniGenerates = isOmniVideoConfig && (config.videoOperation || 'generate') === 'generate';
   // Omni Generate takes up to 3 reference videos; Edit, Extend and Upscale take one source. No audio files.
   const openRouterVideo = config.mode === 'video' && isSeedanceModel(config.videoModel) && providerRoute.provider === 'openrouter';
   const maxReferenceVideos = openRouterVideo ? 0 : isH3VideoConfig ? (h3State.available ? h3State.capabilities.videos.max : 0)
     : magi2Limits ? magi2Limits.videos
+    : happyWanLimits ? happyWanLimits.videos
     : evoLimits ? evoLimits.videos
     : isOmniVideoConfig ? omniGenerates ? OMNI_LIMITS.referenceVideos : 1
     : falMode === 'image_to_video' ? 0
     : (config.videoOperation === 'edit' || config.videoOperation === 'extend') && !isFalSeedance ? 1 : seedanceLimits?.videos ?? 3;
-  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : evoLimits ? evoLimits.audios : isH3VideoConfig ? (h3State.available ? h3State.capabilities.audios.max : 0) : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
+  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : isH3VideoConfig ? (h3State.available ? h3State.capabilities.audios.max : 0) : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
   const isSeedream = config.mode === 'image' && config.imageModel === SEEDREAM_MODEL;
   const seedream = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
   const isLayerize = isSeedream && seedream.mode === 'layerize';
@@ -780,13 +786,30 @@ export const Controls: React.FC<ControlsProps> = ({
     try { videoProvider = resolveProvider(videoModel, settings.preferences[videoModel], providerRoute.available); } catch { /* Keep enabled models selectable even before their key is added. */ }
     const config = { ...latestConfigRef.current, videoProvider };
     if (videoProvider === 'openrouter' && isSeedanceModel(videoModel)) {
-      onChange({ ...config, videoModel, videoOperation: 'generate', videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
+      onChange({ ...config, videoModel, videoOperation: 'generate', happyWanOptions: undefined, videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
         videoQuality: config.videoQuality === '480p' || (videoModel === 'seedance-2.0' && config.videoQuality === '1080p') ? config.videoQuality : '720p',
         videoDuration: Math.max(4, Math.min(Math.round(config.videoDuration || 5), videoModel === 'seedance-2.5' ? 30 : 15)) as VideoDuration });
       return;
     }
     if (videoModel === MAGI2_MODEL) {
       onChange(selectMagi2(config));
+      return;
+    }
+    if (videoModel === HAPPY_WAN_MODEL) {
+      const next = selectHappyWan(config);
+      const keptImageData = new Set(next.referenceImages.map(image => image.data));
+      const keptVideoUrls = new Set((next.referenceVideos || []).map(video => video.url));
+      const keptAudioUrls = new Set((next.referenceAudios || []).map(audio => audio.url));
+      for (const image of config.referenceImages || []) {
+        if (image.data?.startsWith('blob:') && !keptImageData.has(image.data)) URL.revokeObjectURL(image.data);
+      }
+      for (const video of config.referenceVideos || []) {
+        if (video.url?.startsWith('blob:') && !keptVideoUrls.has(video.url)) URL.revokeObjectURL(video.url);
+      }
+      for (const audio of config.referenceAudios || []) {
+        if (audio.url?.startsWith('blob:') && !keptAudioUrls.has(audio.url)) URL.revokeObjectURL(audio.url);
+      }
+      onChange(next);
       return;
     }
     if (videoModel === EVO_H3_MODEL && videoProvider === 'evolink') {
@@ -803,6 +826,7 @@ export const Controls: React.FC<ControlsProps> = ({
         ...config,
         videoModel,
         ...(isEvoH3 ? { h3MaxMode: undefined, h3MaxOptions: undefined } : {}),
+        happyWanOptions: undefined,
         videoOperation,
         referenceVideos: currentReferenceVideos.map(video => ({ ...video, isContinuation: false })),
         videoDuration: normalizeOmniDuration(getOmniMode({ ...config, videoOperation }), !!getOmniFrames(config.referenceImages).end, Number(config.videoDuration)) as VideoDuration,
@@ -824,7 +848,7 @@ export const Controls: React.FC<ControlsProps> = ({
         : currentReferenceVideos;
       const mode = seedanceMode(config.referenceImages, videos, currentReferenceAudios, videoOperation);
       const seconds = config.videoDuration;
-      onChange({ ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined,
+      onChange({ ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined, happyWanOptions: undefined,
         falSeedanceOptions: standard20 ? { bitrateMode: falOptions.bitrateMode, codec: falOptions.codec, returnLastFrame: falOptions.returnLastFrame } : config.falSeedanceOptions,
         videoQuality: !standard20 && falOptions.draft ? '480p' : FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality) ? config.videoQuality : '720p',
         videoDuration: mode === 'video_edit' || seconds === -1 || !Number.isFinite(seconds) ? -1 : Math.max(4, Math.min(falSeedanceLimits(videoModel).outputSeconds, Math.round(seconds))),
@@ -851,6 +875,7 @@ export const Controls: React.FC<ControlsProps> = ({
       ...config,
       videoModel,
       ...(isEvoH3 ? { h3MaxMode: undefined, h3MaxOptions: undefined } : {}),
+      happyWanOptions: undefined,
       videoOperation: nextOperation,
       videoDuration: isSeedanceModel(videoModel) ? seedanceDraftDuration(videoModel, nextOperation, config.videoDuration) : h3Duration,
       videoQuality: isH3
@@ -889,6 +914,24 @@ export const Controls: React.FC<ControlsProps> = ({
           : 'adaptive',
         videoDuration: normalizeOmniDuration(getOmniMode({ ...config, videoOperation }), !!getOmniFrames(config.referenceImages).end, Number(config.videoDuration)) as VideoDuration,
         videoQuality: qualities.includes(config.videoQuality) ? config.videoQuality : qualities.includes('720p') ? '720p' : qualities[0],
+      });
+      return;
+    }
+    if (config.videoModel === HAPPY_WAN_MODEL) {
+      const nextImages = videoOperation === 'generate'
+        ? config.referenceImages
+        : config.referenceImages.map(image => image.isFirstFrame || image.isLastFrame ? { ...image, isFirstFrame: false, isLastFrame: false } : image);
+      const nextMode = getHappyWanMode({ ...config, videoOperation, referenceImages: nextImages });
+      setGenerationError(null);
+      onChange({
+        ...config,
+        videoOperation,
+        referenceImages: nextImages,
+        referenceVideos: currentReferenceVideos.map(video => video.isContinuation ? { ...video, isContinuation: false } : video),
+        videoAspectRatio: videoOperation === 'generate'
+          ? HAPPY_WAN_ASPECT_RATIOS.includes(config.videoAspectRatio as HappyWanAspectRatio) ? config.videoAspectRatio : 'adaptive'
+          : 'adaptive',
+        videoDuration: normalizeHappyWanDuration(nextMode, Number(config.videoDuration)) as VideoDuration,
       });
       return;
     }
@@ -1007,9 +1050,13 @@ export const Controls: React.FC<ControlsProps> = ({
 
   const processVideoFiles = async (files: File[], switchToVideo = false) => {
     if (files.length === 0 || videoUploadDraft !== insertUploadDraftRef.current.token) return;
-    setAttachmentError(null);
+    if (!isHappyWan || !switchToVideo) setAttachmentError(null);
     if (isMagi2 && files.some(file => !MAGI2_CLIP_MIME.video.test(getMimeType(file, file.name)) || file.size > MAGI2_LIMITS.videoMaxMB * 1024 ** 2)) {
       addAttachmentError(`Choose MP4 or MOV videos up to ${MAGI2_LIMITS.videoMaxMB} MB each.`);
+      return;
+    }
+    if (isHappyWan && files.some(file => !HAPPY_WAN_CLIP_MIME.video.test(getMimeType(file, file.name)) || !file.size || file.size > HAPPY_WAN_LIMITS.videoMaxMB * 1024 ** 2)) {
+      addAttachmentError(`Choose non-empty MP4 or MOV videos up to ${HAPPY_WAN_LIMITS.videoMaxMB} MB each.`);
       return;
     }
     if (seedanceLimits && files.some(file => file.size > seedanceLimits.videoMB * 1024 * 1024)) {
@@ -1136,6 +1183,10 @@ export const Controls: React.FC<ControlsProps> = ({
       addAttachmentError(`Choose non-empty MP3 or WAV clips up to ${MAGI2_LIMITS.audioMaxMB} MB each.`);
       return;
     }
+    if (isHappyWan && toAdd.some(file => !HAPPY_WAN_CLIP_MIME.audio.test(getMimeType(file, file.name)) || !file.size || file.size > HAPPY_WAN_LIMITS.audioMaxMB * 1024 ** 2)) {
+      addAttachmentError(`Choose non-empty MP3 or WAV clips up to ${HAPPY_WAN_LIMITS.audioMaxMB} MB each.`);
+      return;
+    }
     if (falCaps && toAdd.some(file => !isFalSeedanceMime('audios', getMimeType(file, file.name)) || file.size > falCaps.audioMB * 1024 ** 2)) {
       addAttachmentError(`Choose MP3 or WAV audio files up to ${falCaps.audioMB} MB.`);
       return;
@@ -1216,6 +1267,7 @@ export const Controls: React.FC<ControlsProps> = ({
           textOptions,
           isEvoH3 ? { mode: evoH3Mode } : isH3VideoConfig ? { mode: h3State.mode, options: config.h3MaxOptions } : undefined,
           isMagi2 ? { mode: magi2Mode, audioEnabled: config.audioEnabled, aspectRatio: config.videoAspectRatio } : undefined,
+          isHappyWan ? { audioEnabled: config.audioEnabled, aspectRatio: config.videoAspectRatio, quality: config.videoQuality } : undefined,
         );
       } else {
         enhanced = await enhancePrompt(config.prompt, config.referenceImages, config, textOptions);
@@ -1879,10 +1931,21 @@ export const Controls: React.FC<ControlsProps> = ({
     // 1. Handle Desktop Files
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         const allFiles = Array.from(e.dataTransfer.files) as File[];
-        const imageFiles = allFiles.filter(f => f.type.startsWith('image/'));
+        const imageFiles = allFiles.filter(f => (isMagi2 || isHappyWan ? getMimeType(f, f.name) : f.type).startsWith('image/'));
         const videoFiles = allFiles.filter(f => f.type.startsWith('video/') || (!f.type && /\.(mp4|mov|webm)$/i.test(f.name)));
         const audioFiles = allFiles.filter(f => f.type.startsWith('audio/')
           || (!f.type.startsWith('video/') && /\.(mp3|wav|m4a|aac|ogg|oga|flac|aif|aiff)$/i.test(f.name)));
+        if (isHappyWan) {
+            setAttachmentError(null);
+            const unsupported = allFiles.find(file => !imageFiles.includes(file) && !videoFiles.includes(file) && !audioFiles.includes(file));
+            if (unsupported) { setAttachmentError(`Unsupported Happy Wan attachment: ${unsupported.name}`); return; }
+            if (imageFiles.length + config.referenceImages.length > maxReferenceImages ||
+                videoFiles.length + currentReferenceVideos.length + uploadingReferenceVideos > maxReferenceVideos ||
+                audioFiles.length + currentReferenceAudios.length > maxReferenceAudios) {
+                setAttachmentError(`This selection exceeds Happy Wan's limits (${maxReferenceImages} images, ${maxReferenceVideos} videos, ${maxReferenceAudios} audio clips). Remove attachments before adding more.`);
+                return;
+            }
+        }
 
         if (imageFiles.length > 0) {
             await processImageFiles(imageFiles);
@@ -2333,6 +2396,7 @@ export const Controls: React.FC<ControlsProps> = ({
   };
   const omniMode = getOmniMode(config);
   const videoOperationOptions = selectedVideoModel === OMNI_MODEL ? OMNI_OPERATIONS
+    : selectedVideoModel === HAPPY_WAN_MODEL ? HAPPY_WAN_OPERATIONS
     : isFalSeedance20 ? falSeedance20Actions : isFalSeedance ? falSeedanceActions
     : (selectedVideoModel === 'seedance-2.0'
     ? [
@@ -2384,6 +2448,11 @@ export const Controls: React.FC<ControlsProps> = ({
     const duration = normalizeOmniDuration(omniMode, !!getOmniFrames(config.referenceImages).end, Number(config.videoDuration));
     if (duration !== Number(config.videoDuration)) onChange(current => ({ ...current, videoDuration: duration as VideoDuration }));
   }, [isDraftLoading, isOmniVideoConfig, omniMode, config.referenceImages, config.videoDuration, onChange]);
+  useEffect(() => {
+    if (!isHappyWan || !happyWanMode || isDraftLoading) return;
+    const duration = normalizeHappyWanDuration(happyWanMode, Number(config.videoDuration));
+    if (duration !== Number(config.videoDuration)) onChange(current => ({ ...current, videoDuration: duration as VideoDuration }));
+  }, [isDraftLoading, isHappyWan, happyWanMode, config.videoDuration, onChange]);
 
   useEffect(() => {
     // Restored drafts, as well as picker changes, must reflect the settings the endpoint actually honors.
@@ -2405,7 +2474,7 @@ export const Controls: React.FC<ControlsProps> = ({
       if (!isVideoMode && imageModelOptions.length) updateImageModel(imageModelOptions[0].value);
     } else if (isVideoMode && providerRoute.provider && !providerRoute.error && config.videoProvider !== providerRoute.provider) {
       // Binding a legacy or restored draft to its first route must not clear its mode, frames, or options.
-      if (!config.videoProvider && (config.videoModel === MAGI2_MODEL || config.videoModel === OMNI_MODEL || !videoDraftError({ ...config, videoProvider: providerRoute.provider })))
+      if (!config.videoProvider && (config.videoModel === MAGI2_MODEL || config.videoModel === OMNI_MODEL || config.videoModel === HAPPY_WAN_MODEL || !videoDraftError({ ...config, videoProvider: providerRoute.provider })))
         onChange(current => ({ ...current, videoProvider: providerRoute.provider }));
       else updateVideoModel(selectedVideoModel);
     }
@@ -2464,6 +2533,16 @@ export const Controls: React.FC<ControlsProps> = ({
       ? hasSeedanceFrameRoles
         ? 'First / last frames use a start image and an optional end image. Use matching crops; different ratios crop the last frame to the first.'
         : 'References guide the content. For a start-to-end transition, choose First / last frames with one or two images.'
+    : isHappyWan && happyWanMode
+      ? `${HAPPY_WAN_MODE_LABELS[happyWanMode]} · ${happyWanMode === 'image_to_video'
+          ? 'Uses the marked first and/or last frame images.'
+          : happyWanMode === 'reference_to_video'
+            ? 'Refer to attachments as Image 1, Video 1, Audio 1 (up to 50 images, 10 videos, 10 audio).'
+            : happyWanMode === 'edit'
+              ? 'Video 1 is the source clip to edit (output length follows Video 1). Extra images, videos and audio act as references.'
+              : happyWanMode === 'extend'
+                ? 'Video 1 is the source clip to extend; duration sets the new segment only. Extra images, videos and audio act as references.'
+                : 'Describe the scene, shots, camera and sound (up to 45s in one pass), or attach media.'}`
       : undefined;
   const customSizeHint = !isSeedream && !isVideoMode && imageOperation === 'edit' && !imageEditError && !config.referenceImages.some(ref => ref.editRegion)
     ? 'Whole-image edit. Use Edit area to preserve everything outside a selection.'
@@ -2505,7 +2584,7 @@ export const Controls: React.FC<ControlsProps> = ({
     ? config.referenceVideos[0].duration!
     : 0;
   const videoCost = isVideoMode
-    ? isOmniVideoConfig ? estimateOmniCost(config) : isH3VideoConfig ? estimateH3MaxCost(config) : (selectedVideoModel !== MAGI2_MODEL && !isSeedanceModel(selectedVideoModel)) || providerRoute.provider !== 'evolink' || isEvoH3 ? null : estimateVideoCost(
+    ? isOmniVideoConfig ? estimateOmniCost(config) : isHappyWan ? estimateHappyWanCost(config) : isH3VideoConfig ? estimateH3MaxCost(config) : (selectedVideoModel !== MAGI2_MODEL && !isSeedanceModel(selectedVideoModel)) || providerRoute.provider !== 'evolink' || isEvoH3 ? null : estimateVideoCost(
         selectedVideoModel,
         config.videoQuality,
         selectedVideoOperation === 'edit' ? -1 : config.videoDuration,
@@ -2679,15 +2758,15 @@ export const Controls: React.FC<ControlsProps> = ({
                 </button>
 
                 {isVideoMode && maxReferenceVideos > 0 && (<>
-                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm' : 'video/*,.mp4,.mov'} multiple onChange={handleVideoFileUpload} />
-                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" className="w-12 h-12 rounded-lg border border-dashed border-purple-700 bg-purple-900/10 hover:bg-purple-900/30 hover:border-purple-500 text-purple-400 hover:text-purple-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add video (max ${maxReferenceVideos}, ${isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
+                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm' : 'video/*,.mp4,.mov'} multiple onChange={handleVideoFileUpload} />
+                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" className="w-12 h-12 rounded-lg border border-dashed border-purple-700 bg-purple-900/10 hover:bg-purple-900/30 hover:border-purple-500 text-purple-400 hover:text-purple-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add video (max ${maxReferenceVideos}, ${isHappyWan ? HAPPY_WAN_LIMITS.videoMaxMB : isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
                     <Film className="w-4 h-4" />
                     <span className="text-[8px] font-bold uppercase">Vid</span>
                   </button>
                 </>)}
                 {isVideoMode && maxReferenceAudios > 0 && (<>
-                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance ? 'audio/mpeg,audio/wav,.mp3,.wav' : 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aif,.aiff'} multiple onChange={handleAudioFileUpload} />
-                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" className="w-12 h-12 rounded-lg border border-dashed border-green-700 bg-green-900/10 hover:bg-green-900/30 hover:border-green-500 text-green-400 hover:text-green-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add audio (max ${maxReferenceAudios})`}>
+                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'audio/mpeg,audio/wav,.mp3,.wav' : 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aif,.aiff'} multiple onChange={handleAudioFileUpload} />
+                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" className="w-12 h-12 rounded-lg border border-dashed border-green-700 bg-green-900/10 hover:bg-green-900/30 hover:border-green-500 text-green-400 hover:text-green-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add audio (max ${maxReferenceAudios}${isHappyWan ? `, ${HAPPY_WAN_LIMITS.audioMaxMB} MB each` : ''})`}>
                     <Music className="w-4 h-4" />
                     <span className="text-[8px] font-bold uppercase">Aud</span>
                   </button>
@@ -2769,7 +2848,7 @@ export const Controls: React.FC<ControlsProps> = ({
                         className={`relative w-12 h-12 rounded-lg bg-gray-800 overflow-hidden group shrink-0 shadow-lg border-2 transition-colors cursor-pointer ${
                           vid.isContinuation ? 'border-lime-500' : 'border-purple-500'
                         } ${activeRefPopover?.kind === 'video' && activeRefPopover.id === vid.id ? 'ring-2 ring-violet-500' : ''}`}
-                        title={isH3VideoConfig ? `${h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`} — click for actions` : vid.isContinuation ? 'Continue from this video — click for actions' : 'Reference video — click for actions'}
+                        title={isH3VideoConfig ? `${h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`} — click for actions` : isHappyWan ? `${(happyWanMode === 'edit' || happyWanMode === 'extend') && index === 0 ? 'Source video (Video 1)' : `Video ${index + 1}`} — click for actions` : vid.isContinuation ? 'Continue from this video — click for actions' : 'Reference video — click for actions'}
                     >
                         <video src={vid.url} muted preload="metadata" className="w-full h-full object-cover pointer-events-none"
                           onLoadedData={(e) => { (e.target as HTMLVideoElement).currentTime = 0.1; }}
@@ -2777,7 +2856,7 @@ export const Controls: React.FC<ControlsProps> = ({
                         {isH3VideoConfig ? <div className="absolute top-0 left-0 rounded-br bg-purple-500 px-1 py-0.5 text-[7px] font-bold text-white">{h3State.mode !== 'reference_to_video' && index === 0 ? 'SOURCE' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`}</div> : vid.isContinuation ? (
                           <div className="absolute top-0 left-0 bg-lime-500 text-black px-0.5 py-0.5 rounded-br pointer-events-none"><SkipForward className="w-2 h-2" /></div>
                         ) : (
-                          <div className="absolute top-0 left-0 bg-purple-500 text-white px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">Vid</div>
+                          <div className="absolute top-0 left-0 bg-purple-500 text-white px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">{isMagi2 ? `Video ${index + 1}` : (falMode === 'video_edit' || falMode === 'video_extend' || (isHappyWan && (happyWanMode === 'edit' || happyWanMode === 'extend'))) && index === 0 ? 'Source' : isHappyWan ? `Video ${index + 1}` : 'Vid'}</div>
                         )}
                     </div>
                 ))}
@@ -2792,7 +2871,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     >
                         <Music className="w-5 h-5 text-green-400" />
                         <div className="absolute top-0 left-0 bg-green-500 text-black px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">
-                          {isH3VideoConfig ? h3State.targetSoundtrack ? 'TARGET' : `Audio ${index + 1}` : 'Aud'}
+                          {isMagi2 || isHappyWan ? `Audio ${index + 1}` : isH3VideoConfig ? h3State.targetSoundtrack ? 'TARGET' : `Audio ${index + 1}` : 'Aud'}
                         </div>
                     </div>
                 ))}
@@ -2873,7 +2952,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 const vid = (config.referenceVideos || []).find(v => v.id === activeRefPopover.id);
                 if (!vid) return null;
                 const items: RefActionItem[] = [
-                  ...(!isH3VideoConfig && !orderedMedia && !isOmniVideoConfig && !isFalSeedance ? [{
+                  ...(!isH3VideoConfig && !orderedMedia && !isOmniVideoConfig && !isFalSeedance && !isHappyWan ? [{
                     id: 'continue',
                     icon: SkipForward,
                     label: 'Continue',
@@ -2886,7 +2965,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       onChange({ ...config, videoOperation: 'generate', referenceVideos: newVids });
                       closeRefPopover();
                     },
-                  }] : ['insert_video', 'extend_video', 'recast', 'relight'].includes(h3State.mode) ? [{
+                  }] : falMode === 'video_edit' || falMode === 'video_extend' || (isHappyWan && (happyWanMode === 'edit' || happyWanMode === 'extend')) || (isH3VideoConfig && ['insert_video', 'extend_video', 'recast', 'relight'].includes(h3State.mode)) ? [{
                     id: 'source', icon: Film, label: 'Use as source video', tone: 'cyan' as const,
                     active: config.referenceVideos[0]?.id === vid.id,
                     onClick: () => { onChange({ ...config, referenceVideos: [vid, ...config.referenceVideos.filter(video => video.id !== vid.id)] }); closeRefPopover(); },
@@ -3483,7 +3562,7 @@ export const Controls: React.FC<ControlsProps> = ({
                   <>
                     <Dropdown label="Model" value={selectedVideoModel} options={videoModelOptions} onSelect={(val: VideoModelId) => updateVideoModel(val)} icon={Video} compact />
                     {isH3VideoConfig && <Dropdown label="H3 Max action" value={h3State.available ? h3State.mode : 'Choose action'} options={H3_MAX_MODE_OPTIONS} onSelect={updateH3Mode} icon={Film} compact />}
-                    {(selectedVideoModel === 'seedance-2.0' || supportsSeedanceFrames || selectedVideoModel === OMNI_MODEL) && (
+                    {(selectedVideoModel === 'seedance-2.0' || supportsSeedanceFrames || selectedVideoModel === OMNI_MODEL || selectedVideoModel === HAPPY_WAN_MODEL) && (
                       <Dropdown label="Action" value={selectedVideoIntent} options={videoOperationOptions} onSelect={(val: VideoPromptIntent) => updateVideoOperation(val)} icon={Film} compact />
                     )}
                     {supportsSeedanceFrames && selectedVideoOperation === 'generate' && config.referenceImages.length > 0 && (
@@ -3492,7 +3571,7 @@ export const Controls: React.FC<ControlsProps> = ({
                         { label: 'First / last frames', value: 'frames', disabled: !canAssignSeedanceFrames },
                       ]} onSelect={updateSeedanceInput} icon={ImageIcon} compact />
                     )}
-                    {isMagi2 ? <Magi2Settings config={config} onChange={onChange} /> : isEvoH3 ? <EvoH3MaxSettings config={config} onChange={onChange} /> : <>
+                    {isMagi2 ? <Magi2Settings config={config} onChange={onChange} /> : isEvoH3 ? <EvoH3MaxSettings config={config} onChange={onChange} /> : isHappyWan ? <HappyWanSettings config={config} onChange={onChange} /> : <>
                     {(!isH3VideoConfig || videoAspectRatioOptions.length > 0) && <Dropdown label="Ratio" value={usesSourceFrameAspectRatio ? 'adaptive' : config.videoAspectRatio} options={videoAspectRatioOptions} onSelect={(val: VideoAspectRatio) => updateConfig('videoAspectRatio', val)} icon={Ratio} compact />}
                     <Dropdown label="Quality" value={config.videoQuality} options={videoQualityOptions} onSelect={(val: VideoQuality) => updateConfig('videoQuality', val)} icon={Scan} compact />
                     {isH3VideoConfig ? <>
@@ -3573,7 +3652,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError
                         ? modelInputError
-                        : !isVideoMode ? imageCostPreview.description : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
+                        : !isVideoMode ? imageCostPreview.description : isHappyWan ? 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
                     className={promptGenerateClass(canGenerate)}
                 >
                     {/* Progress Bar Background */}
@@ -3602,7 +3681,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             {/* Cost of the NEXT queued generation if the user clicks again */}
                             {canGenerate && (
                               <span className="whitespace-nowrap text-[10px] font-medium text-black/70">
-                                {isVideoMode ? videoCostLabel ? `+${videoCostLabel}` : 'Provider usage-based' : `+${imageCostLabel}`}
+                                {isVideoMode ? videoCostLabel ? `+${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : `+${imageCostLabel}`}
                               </span>
                             )}
                           </>
@@ -3616,7 +3695,7 @@ export const Controls: React.FC<ControlsProps> = ({
                               </span>
                               {!hasStaleEnhancedPrompt && (
                                 <span className="whitespace-nowrap text-[10px] font-medium opacity-80">
-                                  {isVideoMode ? videoCostLabel ? `~${videoCostLabel}` : 'Provider usage-based' : imageCostLabel}
+                                  {isVideoMode ? videoCostLabel ? `~${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : imageCostLabel}
                                 </span>
                               )}
                           </>

@@ -172,3 +172,76 @@ test('Magi keeps numbered image slots and recovers the matching person even from
   assert.equal(state.loading, false);
   assert.deepEqual(state.toasts, ['info:Settings Loaded']);
 });
+
+test('Happy Wan non-text History "Use Settings" fetches the full row and restores reference images, videos, audio and options', async () => {
+  const row = {
+    ...listRow,
+    mediaType: 'video',
+    videoModel: 'happy-wan',
+    generationProvider: 'fal',
+    videoOperation: 'generate',
+    videoQuality: '1080p',
+    videoAspectRatio: '16:9',
+    videoDuration: 8,
+    audioEnabled: false,
+    happyWanOptions: { enableSafetyChecker: false },
+    falEndpoint: 'alibaba/happy-wan/reference-to-video',
+    imageGenerationReferenceIds: undefined,
+    referenceImages: [],
+    referenceVideos: [],
+    referenceAudios: [],
+  };
+  const fetched = [];
+  const { state, select } = session(async id => {
+    fetched.push(id);
+    return {
+      ...row,
+      referenceImages: [refPhoto('hw-img-1')],
+      referenceVideos: [{ id: 'hw-vid-1', url: 'https://example.test/v1.mp4', mimeType: 'video/mp4', duration: 5 }],
+      referenceAudios: [{ id: 'hw-aud-1', url: 'https://example.test/a1.wav', mimeType: 'audio/wav', duration: 4 }],
+    };
+  });
+  await select(row);
+  assert.deepEqual(fetched, [row.id]);
+  assert.equal(state.config.videoModel, 'happy-wan');
+  assert.equal(state.config.referenceImages.length, 1);
+  assert.equal(state.config.referenceVideos.length, 1);
+  assert.equal(state.config.referenceAudios.length, 1);
+  assert.deepEqual(state.config.happyWanOptions, { enableSafetyChecker: false });
+  assert.equal(state.config.audioEnabled, false);
+  assert.deepEqual(state.toasts, ['info:Settings Loaded']);
+});
+
+test('Happy Wan in-memory row with all references already present does not trigger an extra detail fetch', async () => {
+  const row = {
+    ...listRow,
+    mediaType: 'video',
+    videoModel: 'happy-wan',
+    generationProvider: 'fal',
+    videoOperation: 'generate',
+    videoQuality: '1080p',
+    videoAspectRatio: '16:9',
+    videoDuration: 8,
+    audioEnabled: false,
+    happyWanOptions: { enableSafetyChecker: false },
+    falEndpoint: 'alibaba/happy-wan/reference-to-video',
+    imageGenerationReferenceIds: undefined,
+    referenceImages: [refPhoto('hw-img-1')],
+    referenceVideos: [{ id: 'hw-vid-1', url: 'https://example.test/v1.mp4', mimeType: 'video/mp4', duration: 5 }],
+    referenceAudios: [{ id: 'hw-aud-1', url: 'https://example.test/a1.wav', mimeType: 'audio/wav', duration: 4 }],
+  };
+  const fetched = [];
+  const { state, select } = session(async id => {
+    fetched.push(id);
+    throw new Error('should not fetch');
+  });
+  await select(row);
+  assert.deepEqual(fetched, []);
+  assert.equal(state.config.videoModel, 'happy-wan');
+  assert.equal(state.config.referenceImages.length, 1);
+  assert.equal(state.config.referenceVideos.length, 1);
+  assert.equal(state.config.referenceAudios.length, 1);
+  assert.deepEqual(state.config.happyWanOptions, { enableSafetyChecker: false });
+  assert.equal(state.config.audioEnabled, false);
+  assert.deepEqual(state.toasts, ['info:Settings Loaded']);
+});

@@ -81,3 +81,22 @@ test('H3: a COMPLETED status without an error still returns the video', async ()
   assert.equal(body.status, 'SUCCEEDED');
   assert.deepEqual(body.output, ['https://fal.media/h3.mp4']);
 });
+
+test('Happy Wan: a COMPLETED status with an error is a terminal failure with its billed cost', async () => {
+  const { status, body, urls } = await poll(h3, { requestId: 'req_hw', endpoint: 'alibaba/happy-wan' }, failedCompletion);
+  assert.equal(status, 200);
+  assert.equal(body.status, 'FAILED');
+  assert.equal(body.error, 'Request timed out');
+  assert.equal(body.actualCostUsd, 0.42);
+  assert.deepEqual(urls, ['https://queue.fal.run/alibaba/happy-wan/requests/req_hw/status']);
+});
+
+test('Happy Wan: a COMPLETED status without an error returns the video URL and duration', async () => {
+  const { body } = await poll(h3, { requestId: 'req_hw', endpoint: 'alibaba/happy-wan' }, [
+    { status: 200, body: { status: 'COMPLETED' } },
+    { status: 200, body: { video: { url: 'https://fal.media/happy-wan.mp4', duration: 7 }, duration: 7 } },
+  ]);
+  assert.equal(body.status, 'SUCCEEDED');
+  assert.deepEqual(body.output, ['https://fal.media/happy-wan.mp4']);
+  assert.equal(body.duration, 7);
+});

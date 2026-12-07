@@ -25,7 +25,7 @@ export function selectMagi2(config: GenerationConfig): GenerationConfig {
     ? [images[1], images[0]] : images;
   return {
     ...config, videoModel: MAGI2_MODEL, videoOperation: 'generate', magi2Mode: mode,
-    h3MaxMode: undefined, h3MaxOptions: undefined, falSeedanceOptions: undefined,
+    h3MaxMode: undefined, h3MaxOptions: undefined, falSeedanceOptions: undefined, happyWanOptions: undefined,
     videoQuality: '1080p', videoDuration: 5, videoAspectRatio: getMagi2AspectRatios(mode)[0], audioEnabled: true,
     referenceImages: ordered.map(image => image.isFirstFrame || image.isLastFrame ? { ...image, isFirstFrame: false, isLastFrame: false } : image),
     referenceVideos: (config.referenceVideos || []).map(video => video.isContinuation ? { ...video, isContinuation: false } : video),

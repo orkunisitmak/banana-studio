@@ -142,7 +142,7 @@ try {
   await setKeys(provider);await setRoute(model,provider);
   const request={videoModel:model,mode,prompt:'Synthetic video scene.',...settings};
   if(provider==='fal'){
-   request.generationId='lost-ack-'+model;
+   request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-');
    const saved=await post('/local/query',{table:'generations',operation:'insert',value:{id:request.generationId,type:'video',status:'pending',metadata:{videoModel:model,generationProvider:provider}}});
    assert.equal(saved.body.error,null,JSON.stringify(saved.body));
   }

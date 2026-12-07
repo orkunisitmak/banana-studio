@@ -4,6 +4,7 @@ import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptH
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
 import { getImageOperation } from '../images/imageOperation.js';
+import { resolveHappyWanTier } from '../video/happyWan.ts';
 
 const savedPhotoId = /^saved-person:([^:]+):(.+)$/;
 const hasPixels = (ref: { data?: unknown } | null | undefined) => typeof ref?.data === 'string' && Boolean(ref.data.trim());
@@ -56,6 +57,19 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
   const duration = media.videoDuration ?? media.videoOutputDuration;
   const magi = mode === 'video' && videoModel === 'magi-2';
   const happyWan = mode === 'video' && videoModel === HAPPY_WAN_MODEL;
+  const happyWanTier = happyWan ? resolveHappyWanTier(media.happyWanOptions, media.falEndpoint) : undefined;
+  const happyWanOptions = happyWan
+    ? media.happyWanOptions
+      ? {
+          ...media.happyWanOptions,
+          ...(media.happyWanOptions.tier != null || happyWanTier === 'prime'
+            ? { tier: happyWanTier }
+            : {}),
+        }
+      : happyWanTier === 'prime'
+        ? { tier: 'prime' as const }
+        : undefined
+    : undefined;
   const available = media.referenceImages || [];
   const manifest = (mode === 'video' ? media.videoReferenceImageIds : media.imageGenerationReferenceIds) || [];
   // Video prompts may refer directly to image numbers. Never slide the second
@@ -92,7 +106,7 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
     videoModel,
     videoProvider: mode === 'video' ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
-    ...(happyWan && media.happyWanOptions ? { happyWanOptions: { ...media.happyWanOptions } } : {}),
+    ...(happyWanOptions ? { happyWanOptions } : {}),
     falSeedanceOptions: isSeedanceModel(videoModel) ? media.falSeedanceOptions : undefined,
     h3MaxMode: videoModel === 'minimax-h3' ? media.h3MaxMode ?? (evoH3 ? 'text_to_video' : undefined) : undefined,
     h3MaxOptions: videoModel === 'minimax-h3' && !evoH3 ? media.h3MaxOptions : undefined,

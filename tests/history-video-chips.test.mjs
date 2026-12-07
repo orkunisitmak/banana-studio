@@ -35,4 +35,28 @@ test('History chips show Happy Wan label, provider, action and Source ratio on E
   assert.match(html, />fal\.ai</);
   assert.match(html, />Extend</);
   assert.match(html, />Source</);
+
+  const primeHtml = renderToStaticMarkup(React.createElement(mod.exports.HistoryPanel, {
+    images: [{
+      ...base, mediaType: 'video', videoModel: 'happy-wan', generationProvider: 'fal',
+      videoOperation: 'edit', videoQuality: '1080p', videoAspectRatio: 'adaptive',
+      falEndpoint: 'alibaba/happy-wan/prime/edit-video',
+    }],
+    onSelect() {}, isOpen: true, onClose() {},
+  }));
+  assert.match(primeHtml, />Happy Wan Prime</);
+  assert.match(primeHtml, />Video edit</);
+  assert.match(primeHtml, />Source</);
+
+  const primeMalformedHtml = renderToStaticMarkup(React.createElement(mod.exports.HistoryPanel, {
+    images: [{
+      ...base, mediaType: 'video', videoModel: 'happy-wan', generationProvider: 'fal',
+      videoOperation: 'generate', videoQuality: '1080p', videoAspectRatio: 'adaptive',
+      happyWanOptions: { enableSafetyChecker: true, tier: 'Prime' },
+      falEndpoint: 'alibaba/happy-wan/prime/image-to-video',
+    }],
+    onSelect() {}, isOpen: true, onClose() {},
+  }));
+  assert.match(primeMalformedHtml, />Happy Wan Prime</);
+  assert.match(primeMalformedHtml, />Image to video</);
 });

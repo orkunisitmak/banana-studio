@@ -4,7 +4,7 @@ import { requireProviderTask } from './_lib/providerTasks.js';
 
 import { SEEDREAM_ENDPOINTS, isSeedreamEndpoint } from '../src/lib/images/seedream55.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
-import { HAPPY_WAN_ENDPOINTS } from '../src/lib/video/happyWan.js';
+import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { readFalImageStatus } from './_lib/falImageStatus.js';
 
 export const config = { maxDuration: 300 };
@@ -23,7 +23,7 @@ const ALLOWED_ENDPOINTS = new Set([
   'fal-ai/nano-banana-2/edit',
   // Gemini Omni 1.2 Flash and Happy Wan video routes (normally polled via /api/fal-h3-video).
   ...Object.values(OMNI_ENDPOINTS),
-  ...Object.values(HAPPY_WAN_ENDPOINTS),
+  ...HAPPY_WAN_ALL_ENDPOINTS,
 ]);
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

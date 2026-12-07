@@ -26,7 +26,7 @@ import { videoDraftError } from './lib/video/videoDraftValidation';
 import { isFalSeedanceModel, falSeedanceLimits } from './lib/video/falSeedance25';
 import { getMagi2Limits } from './lib/video/magi2Config';
 import { OMNI_MODEL, OMNI_LIMITS } from './lib/video/omniFlash';
-import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, HAPPY_WAN_MODEL } from './lib/video/happyWan';
+import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, getHappyWanTier, HAPPY_WAN_MODEL } from './lib/video/happyWan';
 import { EVO_H3_CAPABILITIES } from './lib/video/evoH3Max';
 import { getEvoH3DraftMode } from './lib/video/evoH3MaxConfig';
 import { isSeedreamEndpoint, SEEDREAM_MODEL } from './lib/images/seedream55';
@@ -942,7 +942,7 @@ const AuthorizedWorkspace: React.FC<{
       const h3MaxMode = isEvoH3 ? getEvoH3DraftMode(config) : isH3 ? getH3MaxMode(config) : undefined;
       const h3MaxOptions = isH3 && !isEvoH3 ? config.h3MaxOptions : undefined;
       const falSeedanceOptions = isFalSeedance ? config.falSeedanceOptions : undefined;
-      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions } : undefined;
+      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, tier: getHappyWanTier(config.happyWanOptions) } : undefined;
       const requestedVideoDuration = !isH3 && (config.videoOperation === 'edit' || config.videoOperation === 'upscale') ? -1 : config.videoDuration;
       const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
       const requestedVideoAspectRatio = isEvoH3 ? h3MaxMode === 'image_to_video' ? 'adaptive' : config.videoAspectRatio : h3MaxMode

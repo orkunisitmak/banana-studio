@@ -93,7 +93,7 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 | MiniMax H3 Max | Text, frames and references through fal.ai or EvoLink. Extend, Lip Sync and Recast use fal.ai. |
 | Gemini Omni 1.2 Flash | Generate from text, frames or references; edit, extend or upscale a source video on fal.ai. |
 | MAGI-2 | Use EvoLink for text, first/last frames or reference generation; reference mode also accepts audio alone. |
-| Happy Wan | Generate up to 45 seconds with native audio from text, first/last frames or up to 70 references, or edit and extend a source video on fal.ai. |
+| Happy Wan | Generate up to 45 seconds with native audio from text, first/last frames or up to 70 references, or edit and extend a source video on fal.ai (**Standard** and **Prime** tiers). |
 
 **MAGI-2 prompt examples**
 

@@ -1,19 +1,22 @@
 import React from 'react';
-import { Clock, Ratio, Scan, Volume2 } from 'lucide-react';
+import { Clock, Ratio, Scan, Volume2, Zap } from 'lucide-react';
 import {
   DEFAULT_HAPPY_WAN_OPTIONS,
   getHappyWanDurationOptions,
   getHappyWanLimits,
   getHappyWanMode,
+  getHappyWanTier,
   HAPPY_WAN_ASPECT_RATIOS,
   HAPPY_WAN_DURATION,
   HAPPY_WAN_MODEL,
   HAPPY_WAN_OPERATIONS,
   HAPPY_WAN_QUALITIES,
+  HAPPY_WAN_TIERS,
   isHappyWanQuality,
   normalizeHappyWanDuration,
   type HappyWanAspectRatio,
   type HappyWanOptions,
+  type HappyWanTier,
 } from '../lib/video/happyWan';
 import type { GenerationConfig, VideoAspectRatio, VideoDuration, VideoOperation, VideoQuality } from '../types';
 import { Dropdown } from './ControlDropdown';
@@ -54,7 +57,7 @@ export function selectHappyWan(config: GenerationConfig): GenerationConfig {
     videoDuration: normalizeHappyWanDuration(mode, Number(config.videoDuration)) as VideoDuration,
     videoAspectRatio: videoOperation === 'generate' ? ratio : 'adaptive',
     audioEnabled: config.audioEnabled !== false,
-    happyWanOptions: { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions },
+    happyWanOptions: { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, tier: getHappyWanTier(config.happyWanOptions) },
   };
 }
 
@@ -66,12 +69,24 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
     label: value === HAPPY_WAN_DURATION.auto ? 'Auto' : isExtend ? `+${value}s` : `${value}s`,
     value: String(value),
   }));
-  const options: HappyWanOptions = { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions };
+  const options: HappyWanOptions = {
+    ...DEFAULT_HAPPY_WAN_OPTIONS,
+    ...config.happyWanOptions,
+    tier: getHappyWanTier(config.happyWanOptions),
+  };
   const updateOptions = (patch: Partial<HappyWanOptions>) => onChange({
     ...config,
     happyWanOptions: { ...options, ...patch },
   });
   return <>
+    <Dropdown
+      label="Tier"
+      value={options.tier}
+      options={HAPPY_WAN_TIERS}
+      onSelect={(tier: HappyWanTier) => updateOptions({ tier })}
+      icon={Zap}
+      compact
+    />
     {!isEdit && !isExtend && (
       <Dropdown
         label="Ratio"

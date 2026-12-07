@@ -55,7 +55,7 @@ import { MAGI2_LIMITS, MAGI2_MODEL } from '../lib/video/magi2';
 import { MAGI2_CLIP_MIME, getMagi2Images, getMagi2Limits } from '../lib/video/magi2Config';
 import { MAGI2_ACTIONS, Magi2Settings, selectMagi2 } from './Magi2Settings';
 import { estimateOmniCost, getOmniDurationOptions, getOmniFrames, getOmniMode, normalizeOmniDuration, OMNI_ASPECT_RATIOS, OMNI_LIMITS, OMNI_MODEL, OMNI_OPERATIONS, OMNI_QUALITIES, OMNI_UPSCALE_QUALITIES } from '../lib/video/omniFlash';
-import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, HAPPY_WAN_ASPECT_RATIOS, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, HAPPY_WAN_OPERATIONS, normalizeHappyWanDuration, type HappyWanAspectRatio } from '../lib/video/happyWan';
+import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, getHappyWanTier, HAPPY_WAN_ASPECT_RATIOS, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, HAPPY_WAN_OPERATIONS, normalizeHappyWanDuration, type HappyWanAspectRatio } from '../lib/video/happyWan';
 import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
 import { clearImageEditSelection, getImageOperation, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
 import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES, SEEDANCE_DURATION_OPTIONS, seedanceDraftDuration, seedanceMode } from '../lib/video/seedance';
@@ -739,6 +739,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const isHappyWan = config.mode === 'video' && config.videoModel === HAPPY_WAN_MODEL;
   const happyWanLimits = isHappyWan ? getHappyWanLimits(config.videoOperation) : undefined;
   const happyWanMode = isHappyWan ? getHappyWanMode(config) : undefined;
+  const happyWanTier = isHappyWan ? getHappyWanTier(config.happyWanOptions) : undefined;
   const omniGenerates = isOmniVideoConfig && (config.videoOperation || 'generate') === 'generate';
   // Omni Generate takes up to 3 reference videos; Edit, Extend and Upscale take one source. No audio files.
   const openRouterVideo = config.mode === 'video' && isSeedanceModel(config.videoModel) && providerRoute.provider === 'openrouter';
@@ -2534,7 +2535,7 @@ export const Controls: React.FC<ControlsProps> = ({
         ? 'First / last frames use a start image and an optional end image. Use matching crops; different ratios crop the last frame to the first.'
         : 'References guide the content. For a start-to-end transition, choose First / last frames with one or two images.'
     : isHappyWan && happyWanMode
-      ? `${HAPPY_WAN_MODE_LABELS[happyWanMode]} · ${happyWanMode === 'image_to_video'
+      ? `${happyWanTier === 'prime' ? 'Prime · ' : ''}${HAPPY_WAN_MODE_LABELS[happyWanMode]} · ${happyWanMode === 'image_to_video'
           ? 'Uses the marked first and/or last frame images.'
           : happyWanMode === 'reference_to_video'
             ? 'Refer to attachments as Image 1, Video 1, Audio 1 (up to 50 images, 10 videos, 10 audio).'
@@ -3652,7 +3653,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError
                         ? modelInputError
-                        : !isVideoMode ? imageCostPreview.description : isHappyWan ? 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
+                        : !isVideoMode ? imageCostPreview.description : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
                     className={promptGenerateClass(canGenerate)}
                 >
                     {/* Progress Bar Background */}

@@ -29,9 +29,10 @@ const costPage = (results, next_page = null) => ({ object: 'page', has_more: nex
 const cost = (line_item, value, currency = 'usd') => ({ object: 'organization.costs.result', amount: { value, currency }, line_item, project_id: null });
 const row = (extra = {}) => ({ endpoint_id: 'fal-ai/nano-banana-pro', cost: 1, currency: 'USD', quantity: 5, unit: 'image', ...extra });
 const reset = () => {
-  Object.assign(state, { admin: true, calls: [], falPages: [page([])], falStatus: 200, openaiPages: [costPage([])], openaiStatus: 200,
+  Object.assign(state, { admin: true, calls: [], falPages: [], falStatus: 200, openaiPages: [costPage([])], openaiStatus: 200,
     evolinkStatus: 200, evolink: { success: true, data: { user: { used_credits: 68, remaining_credits: 136 }, token: { used_credits: 34 } } } });
   delete state.networkFailure;
+  delete state.falHandler;
   delete process.env.FAL_ADMIN_KEY;
   delete process.env.FAL_KEY;
   delete process.env.PROVIDER_USAGE_START_DATE;
@@ -39,7 +40,8 @@ const reset = () => {
   delete process.env.OPENAI_PROJECT_ID;
   process.env.EVOLINK_API_KEY = 'evolink-test-secret';
   globalThis.fetch = async (url, options) => {
-    state.calls.push({ url: new URL(url), options });
+    const parsed = new URL(url);
+    state.calls.push({ url: parsed, options });
     if (state.networkFailure) throw new Error('Network failure echoing test-secret-do-not-expose');
     if (url.startsWith('https://api.evolink.ai/')) return { ok: state.evolinkStatus === 200, status: state.evolinkStatus, json: async () => state.evolink };
     if (url.startsWith('https://api.openai.com/')) {
@@ -47,14 +49,30 @@ const reset = () => {
       const status = next?.status || state.openaiStatus;
       return { ok: status === 200, status, json: async () => next?.payload ?? next };
     }
-    assert.equal(new URL(url).origin, 'https://api.fal.ai');
-    const next = state.falPages.shift();
+    assert.equal(parsed.origin, 'https://api.fal.ai');
+    if (state.falHandler) return state.falHandler(parsed, options);
+    const next = state.falPages.length ? state.falPages.shift() : page([]);
     const status = next?.status || state.falStatus;
     return { ok: status === 200, status, json: async () => next?.payload ?? next };
   };
 };
 const run = async (method = 'GET') => { const res = response(); await handler({ method }, res); return res; };
 const falCalls = () => state.calls.filter(call => call.url.origin === 'https://api.fal.ai');
+const falFilterEndpoints = () => {
+  const firstPagePerBatch = falCalls().filter(call => !call.url.searchParams.get('cursor'));
+  for (const call of falCalls()) {
+    const ids = call.url.searchParams.get('endpoint_id').split(',');
+    assert.ok(ids.length > 0 && ids.length <= 50, `fal usage accepts at most 50 endpoint IDs (got ${ids.length})`);
+  }
+  return firstPagePerBatch.flatMap(call => call.url.searchParams.get('endpoint_id').split(','));
+};
+const serveFalRows = (allRows) => {
+  state.falHandler = (parsed) => {
+    const batch = new Set(parsed.searchParams.get('endpoint_id').split(','));
+    const matched = allRows.filter(item => batch.has(item.endpoint_id) || !item.endpoint_id.includes('/') || item.endpoint_id === 'not/an/app-endpoint' || item.endpoint_id === 'outside/app/filter');
+    return { ok: state.falStatus === 200, status: state.falStatus, json: async () => page(matched) };
+  };
+};
 const openaiCalls = () => state.calls.filter(call => call.url.origin === 'https://api.openai.com');
 
 test('provider usage remains admin-only, is not cached, and missing billing keys produce unknown totals', async () => {
@@ -95,13 +113,15 @@ test('fal accepts a legacy key with billing access, follows every page, and sums
   assert.equal(body.fal.quantity, 7); assert.equal(body.fal.quantityUnit, 'image');
   assert.equal(body.fal.scope, 'workspace_endpoints'); assert.equal(body.fal.start, '2026-01-01');
   assert.deepEqual(body.fal.byEndpoint[0], { endpoint: 'fal-ai/nano-banana-pro', costUsd: 1, quantity: 5, unit: 'image' });
-  const calls = falCalls(); assert.equal(calls.length, 2);
+  const calls = falCalls();
+  assert.ok(calls.length >= 2);
   assert.equal(calls[1].url.searchParams.get('cursor'), 'page-two');
-  assert.equal(calls[0].url.searchParams.get('end'), calls[1].url.searchParams.get('end'));
-  assert.equal(calls[0].url.searchParams.get('end'), body.fal.end);
-  assert.equal(calls[0].url.searchParams.get('expand'), 'summary');
-  assert.equal(calls[0].url.searchParams.get('bound_to_timeframe'), 'false');
-  assert.ok(calls[0].url.searchParams.get('endpoint_id').includes('minimax/h3-max/image-to-video'));
+  for (const call of calls) {
+    assert.equal(call.url.searchParams.get('end'), body.fal.end);
+    assert.equal(call.url.searchParams.get('expand'), 'summary');
+    assert.equal(call.url.searchParams.get('bound_to_timeframe'), 'false');
+  }
+  assert.ok(falFilterEndpoints().includes('minimax/h3-max/image-to-video'));
 });
 
 test('fal video billing includes standard Seedance 2.0, US Seedance 2.5 and compatibility preprocessing', async () => {
@@ -115,19 +135,18 @@ test('fal video billing includes standard Seedance 2.0, US Seedance 2.5 and comp
     'bytedance/seedance-2.5/us/reference-to-video',
     'fal-ai/workflow-utilities/scale-video',
   ];
-  state.falPages = [page(endpoints.map(endpoint_id => row({ endpoint_id, cost: 0.25, unit: 'second' })))];
+  serveFalRows(endpoints.map(endpoint_id => row({ endpoint_id, cost: 0.25, unit: 'second' })));
   const { body } = await run();
-  const filter = falCalls()[0].url.searchParams.get('endpoint_id').split(',');
+  const filter = falFilterEndpoints();
   for (const id of endpoints) assert.ok(filter.includes(id));
-  assert.ok(filter.length <= 50, 'fal usage accepts at most 50 endpoint IDs');
   assert.equal(body.fal.videoActualCostUsd, 1.75);
   assert.equal(body.fal.imageActualCostUsd, 0);
 });
 
 test('billing quantities retain their units, including multiple units for one endpoint', async () => {
   reset(); process.env.FAL_ADMIN_KEY = 'admin-test-secret';
-  state.falPages = [page([row(), row({ cost: 2, quantity: 12.5, unit: 'megapixel' }),
-    row({ endpoint_id: 'minimax/h3-max/text-to-video', cost: 3, quantity: 30, unit: 'second' })])];
+  serveFalRows([row(), row({ cost: 2, quantity: 12.5, unit: 'megapixel' }),
+    row({ endpoint_id: 'minimax/h3-max/text-to-video', cost: 3, quantity: 30, unit: 'second' })]);
   const { body } = await run();
   assert.equal(body.fal.actualCostUsd, 6); assert.equal(body.fal.imageActualCostUsd, 3); assert.equal(body.fal.videoActualCostUsd, 3);
   assert.equal(body.fal.quantity, null); assert.equal(body.fal.quantityUnit, null);
@@ -263,11 +282,11 @@ test('OpenAI auth failures are distinct and never expose keys or upstream payloa
 test('all eight H3 Max routes are included in admin billing filters and video totals', async () => {
   reset(); process.env.FAL_ADMIN_KEY = 'admin-test-secret';
   const endpoints = ['text-to-video', 'image-to-video', 'reference-to-video', 'extend-video', 'insert-video', 'lip-sync/image-to-video', 'recast', 'relight'].map(path => `minimax/h3-max/${path}`);
-  state.falPages = [page(endpoints.map(endpoint_id => row({ endpoint_id, cost_total: 0.5, quantity: 5, unit: 'second' })))];
+  serveFalRows(endpoints.map(endpoint_id => row({ endpoint_id, cost_total: 0.5, quantity: 5, unit: 'second' })));
   const { body } = await run();
   assert.equal(body.falStatus, 'ok'); assert.equal(body.fal.actualCostUsd, 4); assert.equal(body.fal.videoActualCostUsd, 4); assert.equal(body.fal.imageActualCostUsd, 0);
   assert.deepEqual(body.fal.byEndpoint.map(item => item.endpoint).sort(), [...endpoints].sort());
-  const filter = falCalls()[0].url.searchParams.get('endpoint_id').split(',');
+  const filter = falFilterEndpoints();
   for (const endpoint of endpoints) assert.ok(filter.includes(endpoint), endpoint);
   for (const excluded of ['camera-controls', '3d-to-video', 'director']) assert.ok(!filter.includes(`minimax/h3-max/${excluded}`));
 });
@@ -275,11 +294,11 @@ test('all eight H3 Max routes are included in admin billing filters and video to
 test('provider billing includes Nano Banana 2.1 alongside historical Nano Banana 2', async () => {
   reset();process.env.FAL_KEY='legacy-admin-test-secret';
   const endpoints=['google/nano-banana-2.1','google/nano-banana-2.1/edit','fal-ai/nano-banana-2','fal-ai/nano-banana-2/edit'];
-  state.falPages=[page(endpoints.map(endpoint_id=>row({endpoint_id,cost_total:.1,quantity:1000,unit:'tokens'})))];
+  serveFalRows(endpoints.map(endpoint_id=>row({endpoint_id,cost_total:.1,quantity:1000,unit:'tokens'})));
   const {body}=await run();
   assert.equal(body.falStatus,'ok');assert.ok(Math.abs(body.fal.actualCostUsd-.4)<1e-9);
   assert.deepEqual(body.fal.byEndpoint.map(item=>item.endpoint).sort(),[...endpoints].sort());
-  const filter=falCalls()[0].url.searchParams.get('endpoint_id').split(',');
+  const filter=falFilterEndpoints();
   for(const endpoint of endpoints)assert.ok(filter.includes(endpoint));
 });
 
@@ -295,20 +314,20 @@ test('public historical and current image, video and shared text endpoints each 
   const videos = [
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit', 'extend', 'upscale'].map(mode => `google/gemini-omni-flash/v1.2/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(mode => `alibaba/happy-wan/${mode}`),
+    ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(mode => `alibaba/happy-wan/prime/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video'].map(mode => `bytedance/seedance-2.5/${mode}`),
   ];
   const text = 'openrouter/router/openai/v1/chat/completions';
-  state.falPages = [page([
+  serveFalRows([
     ...images.map(endpoint_id => row({ endpoint_id, cost_total: 0.5 })),
     ...videos.map(endpoint_id => row({ endpoint_id, cost_total: 0.25, unit: 'second' })),
     row({ endpoint_id: text, cost_total: 1.5, unit: 'token' }),
     row({ endpoint_id: 'not/an/app-endpoint', cost_total: 1000 }),
-  ])];
+  ]);
   state.openaiPages = [costPage([cost('gpt-image-2.6-sunburst, output', 7)])];
   const { body } = await run();
-  const filter = falCalls()[0].url.searchParams.get('endpoint_id').split(',');
-  assert.equal(new Set(filter).size, filter.length, 'mode aliases must not duplicate endpoint IDs');
-  assert.ok(filter.length <= 50);
+  const filter = falFilterEndpoints();
+  assert.equal(new Set(filter).size, filter.length, 'mode aliases and batches must not duplicate endpoint IDs');
   for (const endpoint of [...images, ...videos, text]) assert.ok(filter.includes(endpoint), endpoint);
   assert.equal(body.fal.imageActualCostUsd, 0.5 * images.length);
   assert.equal(body.fal.videoActualCostUsd, 0.25 * videos.length);
@@ -354,17 +373,36 @@ test('app logs use only a routed media cost and skip requests logged by the prov
   assert.equal(logs.length, 5);
 });
 
-test('all five Happy Wan routes are included in admin billing filters and video totals', async () => {
+test('all ten Happy Wan routes (standard and Prime) are batched at <=50 endpoints without double-counting and fail cleanly on batch error', async () => {
   reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
-  const endpoints = ['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(path => `alibaba/happy-wan/${path}`);
-  state.falPages = [page(endpoints.map(endpoint_id => row({ endpoint_id, cost_total: 0.4, quantity: 4, unit: 'second' })))];
+  const routes = ['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'];
+  const standardEndpoints = routes.map(path => `alibaba/happy-wan/${path}`);
+  const primeEndpoints = routes.map(path => `alibaba/happy-wan/prime/${path}`);
+  const allHappyWan = [...standardEndpoints, ...primeEndpoints];
+  // Simulate an upstream server that echoes all rows regardless of batch filter to verify no double-counting.
+  state.falHandler = () => ({
+    ok: true,
+    status: 200,
+    json: async () => page(allHappyWan.map(endpoint_id => row({ endpoint_id, cost_total: 0.4, quantity: 4, unit: 'second' }))),
+  });
   const { body } = await run();
   assert.equal(body.falStatus, 'ok');
-  assert.ok(Math.abs(body.fal.actualCostUsd - 2) < 1e-9);
-  assert.ok(Math.abs(body.fal.videoActualCostUsd - 2) < 1e-9);
+  assert.ok(Math.abs(body.fal.actualCostUsd - 4) < 1e-9);
+  assert.ok(Math.abs(body.fal.videoActualCostUsd - 4) < 1e-9);
   assert.equal(body.fal.imageActualCostUsd, 0);
-  assert.deepEqual(body.fal.byEndpoint.map(item => item.endpoint).sort(), [...endpoints].sort());
-  const filter = falCalls()[0].url.searchParams.get('endpoint_id').split(',');
-  for (const endpoint of endpoints) assert.ok(filter.includes(endpoint), endpoint);
-  assert.ok(filter.length <= 50, 'fal usage accepts at most 50 endpoint IDs');
+  assert.deepEqual(body.fal.byEndpoint.map(item => item.endpoint).sort(), [...allHappyWan].sort());
+  const calls = falCalls();
+  assert.ok(calls.length >= 2, 'more than 50 billing endpoints must split into multiple <=50-ID batches');
+  const filter = falFilterEndpoints();
+  assert.equal(new Set(filter).size, filter.length, 'batches must cover every billing endpoint exactly once');
+  for (const endpoint of allHappyWan) assert.ok(filter.includes(endpoint), endpoint);
+
+  // A failure in the second batch surfaces the same unavailable status as a failed page (never a partial total).
+  reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
+  state.falPages = [page([row({ endpoint_id: 'fal-ai/nano-banana-pro', cost_total: 1 })]), { status: 500 }];
+  const failed = await run();
+  assert.equal(failed.body.fal, null);
+  assert.equal(failed.body.falStatus, 'unavailable');
+  assert.match(failed.body.warnings.join(' '), /unavailable/);
+  assert.equal(falCalls().length, 2);
 });

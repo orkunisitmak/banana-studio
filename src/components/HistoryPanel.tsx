@@ -3,7 +3,7 @@ import { Clock, RotateCcw, X, Image as ImageIcon, Layers, AlertCircle } from 'lu
 import { GeneratedImage, VIDEO_MODEL_OPTIONS, getImageModelLabel } from '../types';
 import { PROVIDER_LABELS } from '../lib/providers';
 import { getImageOutputRatio, getImageResolutionLabel } from '../lib/images/openaiImage';
-import { getHappyWanMode, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, type HappyWanMode } from '../lib/video/happyWan';
+import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 
 interface HistoryPanelProps {
   images: GeneratedImage[];
@@ -111,12 +111,16 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                       {img.mediaType === 'video' ? (img.videoOperation === 'edit' || img.videoOperation === 'extend' ? 'Source' : img.videoAspectRatio || img.aspectRatio) : getImageOutputRatio(img.imageOutputSize || img.imageRequestedSize) || img.aspectRatio}
                     </span>
                     {(img.videoModel || img.imageModel) && <span className="text-[10px] text-gray-400">{img.mediaType === 'video'
-                      ? img.videoModel === 'seedance-2.5' && img.generationProvider === 'evolink' ? 'Seedance 2.5 Relaxed' : VIDEO_MODEL_OPTIONS.find(model => model.value === img.videoModel)?.label || img.videoModel
+                      ? img.videoModel === 'seedance-2.5' && img.generationProvider === 'evolink'
+                        ? 'Seedance 2.5 Relaxed'
+                        : img.videoModel === HAPPY_WAN_MODEL
+                          ? getHappyWanLabel(resolveHappyWanTier(img.happyWanOptions, img.falEndpoint))
+                          : VIDEO_MODEL_OPTIONS.find(model => model.value === img.videoModel)?.label || img.videoModel
                       : getImageModelLabel(img.imageModel)}</span>}
                     {img.mediaType === 'video' && img.videoModel === HAPPY_WAN_MODEL && (
                       <span className="text-[10px] font-mono bg-gray-900 text-gray-400 px-1.5 py-0.5 rounded border border-gray-700">
                         {HAPPY_WAN_MODE_LABELS[
-                          (Object.entries(HAPPY_WAN_ENDPOINTS).find(([, ep]) => ep === img.falEndpoint)?.[0] as HappyWanMode | undefined)
+                          parseHappyWanEndpoint(img.falEndpoint)?.mode
                           ?? getHappyWanMode({
                             videoOperation: img.videoOperation || 'generate',
                             referenceImages: img.referenceImages || [],

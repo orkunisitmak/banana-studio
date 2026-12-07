@@ -16,7 +16,7 @@ import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
 import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, TEXT_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
-import { getHappyWanMode, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, type HappyWanMode } from '../lib/video/happyWan';
+import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
 import { GallerySearchDialog } from './GallerySearchDialog';
 import { ImageEditComparison } from './ImageEditComparison';
@@ -3478,7 +3478,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-[10px] font-bold text-gray-500 uppercase">Model</span>
                     </div>
                     <span className="text-sm font-semibold text-white">
-                      {selectedMedia.videoModel === 'seedance-2.5' && selectedMedia.generationProvider === 'evolink' ? 'Seedance 2.5 Relaxed' : VIDEO_MODEL_OPTIONS.find(option => option.value === selectedMedia.videoModel)?.label || selectedMedia.videoModel || '—'}
+                      {selectedMedia.videoModel === 'seedance-2.5' && selectedMedia.generationProvider === 'evolink'
+                        ? 'Seedance 2.5 Relaxed'
+                        : selectedMedia.videoModel === HAPPY_WAN_MODEL
+                          ? getHappyWanLabel(resolveHappyWanTier(selectedMedia.happyWanOptions, selectedMedia.falEndpoint))
+                          : VIDEO_MODEL_OPTIONS.find(option => option.value === selectedMedia.videoModel)?.label || selectedMedia.videoModel || '—'}
                     </span>
                   </div>
                   <div className="bg-gray-800/30 rounded-lg p-3 border border-gray-700/30">
@@ -3493,7 +3497,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           ? selectedMedia.magi2Mode === 'image_to_video' ? 'First / last frames' : selectedMedia.magi2Mode === 'reference_to_video' ? 'Reference to Video' : 'Text to Video'
                         : selectedMedia.videoModel === HAPPY_WAN_MODEL
                           ? HAPPY_WAN_MODE_LABELS[
-                              (Object.entries(HAPPY_WAN_ENDPOINTS).find(([, ep]) => ep === selectedMedia.falEndpoint)?.[0] as HappyWanMode | undefined)
+                              parseHappyWanEndpoint(selectedMedia.falEndpoint)?.mode
                               ?? getHappyWanMode({
                                 videoOperation: selectedMedia.videoOperation || 'generate',
                                 referenceImages: selectedMedia.referenceImages || [],

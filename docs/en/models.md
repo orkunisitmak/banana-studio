@@ -31,6 +31,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
 | Video | MAGI-2 | EvoLink |
+| Video | Happy Wan | fal.ai |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
@@ -55,6 +56,84 @@ Attaching a reference guides a new image; it does not automatically enable **Edi
 | **MiniMax H3 Max** | EvoLink supports text, first/last frames and reference generation at 480p/768p, 5–15 seconds. Choose fal.ai for Extend, Lip Sync or Recast. |
 | **Gemini Omni 1.2 Flash** | fal.ai only. Generate from text, frames or references; Edit, Extend and Upscale act on a source video. Upscale changes resolution without a prompt. |
 | **MAGI-2** | EvoLink only. Generate at 1080p, 4–30 seconds. Image mode takes a first frame and optionally a last frame. Reference mode accepts up to ten images, five videos and five audio clips; audio alone is allowed. |
+| **Happy Wan** | fal.ai only. Alibaba Wan 4.0: up to 45 seconds with native audio (30+ languages and dialects), multi-shot continuity, up to 70 references (50 images, 10 videos, 10 audio clips), plus Edit and Extend on a source video. |
+
+### Happy Wan
+
+Happy Wan (Alibaba Wan 4.0) runs on fal.ai (`FAL_KEY`). All five endpoints share the queue app `alibaba/happy-wan`.
+
+| Action | Route (`alibaba/happy-wan/...`) | Required inputs | Optional inputs |
+| --- | --- | --- | --- |
+| Generate (text) | [`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api) | `prompt` | `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (frames) | [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api) | `prompt`, at least one of `start_image_url` / `end_image_url` | `start_image_url`, `end_image_url`, `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (references) | [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api) | `prompt`, at least one reference array | `reference_image_urls` (≤50), `reference_video_urls` (≤10), `reference_audio_urls` (≤10), `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Edit | [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, from `Video 2`), `reference_audio_urls` (≤10), `resolution`, `audio`, `enable_safety_checker` |
+| Extend | [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, from `Video 2`), `reference_audio_urls` (≤10), `resolution`, `duration` (new segment), `audio`, `enable_safety_checker` |
+
+| Parameter | Range / type | Default | Routes | Notes |
+| --- | --- | --- | --- | --- |
+| `prompt` | String, 1–20,000 Unicode characters | — | All five | Required. Editor tags rewrite to fal addressing before submit. |
+| `resolution` | `"480p" \| "720p" \| "1080p"` | `"1080p"` | All five | Output resolution tier; sets the per-second billing rate. |
+| `aspect_ratio` | `"adaptive" \| "21:9" \| "16:9" \| "4:3" \| "1:1" \| "3:4" \| "9:16"` | `"adaptive"` | Text, Image, Reference | `adaptive` follows input media when present. Omitted and rejected on Edit and Extend. |
+| `duration` | Integer `2`–`45` or JSON `null` (Auto) | `5` | Text, Image, Reference, Extend | Composer stores `-1` for Auto and sends JSON `null`. On Extend this is the length of the **new segment** only. Omitted and rejected on Edit (output follows `video_url`). |
+| `audio` | `boolean` | `true` | All five | Include a generated audio track on the output video. |
+| `enable_safety_checker` | `boolean` | `true` | All five | fal input/output moderation. Disabling requires fal account authorization; unauthorized requests are always checked, and the upstream check cannot be disabled. |
+| `start_image_url` | HTTPS URL | — | Image only | First frame of the output video; may be used alone or with `end_image_url`. |
+| `end_image_url` | HTTPS URL | — | Image only | Last frame of the output video; may be used alone or with `start_image_url`. |
+| `video_url` | HTTPS URL | — | Edit, Extend | Source clip (`Video 1`). Counts toward the 45 s video total and is billed. |
+| `reference_image_urls` | Up to 50 HTTPS URLs | — | Reference, Edit, Extend | 1-based list order (`Image 1`, `Image 2`, …). |
+| `reference_video_urls` | Up to 10 HTTPS URLs (Reference) or up to 9 (Edit/Extend) | — | Reference, Edit, Extend | Numbered from `Video 1` in Reference, or from `Video 2` in Edit and Extend. |
+| `reference_audio_urls` | Up to 10 HTTPS URLs | — | Reference, Edit, Extend | 1-based list order (`Audio 1`, `Audio 2`, …). |
+
+**Reference limits**
+
+- Up to 70 references per request: 50 images, 10 videos and 10 audio clips.
+- **Videos:** MP4 or MOV, 2–45 s each, 24–60 fps, ≤100 MB per file, totaling ≤45 s across the request. In Edit and Extend, the source `video_url` counts toward the 45 s total, leaving up to 9 extra reference videos (`Video 2`–`Video 10`).
+- **Audio:** WAV or MP3, 2–45 s each, ≤15 MB per file, totaling ≤45 s across the request.
+
+**How the composer maps**
+
+- **Action menu:** Happy Wan uses **Generate**, **Edit** and **Extend**. In **Generate**, the route comes solely from attachments: marking any image as First Frame or Last Frame picks `image-to-video` (at most one start and one end frame; no videos or audio); otherwise any attached image, video or audio picks `reference-to-video`; otherwise `text-to-video`.
+- **Source video in Edit and Extend:** The first attached video in list order is sent as `video_url` (`Video 1`); any further videos are extra references (`Video 2`, …). Images and audio remain allowed as references.
+- **Auto duration:** Choosing Auto sends JSON `null` so the model chooses the length from the prompt and media. Edit has no duration control (follows the source length). Extend outputs only the newly generated segment, not a stitched copy of the source.
+- **Prompt tags:** Editor tags outside quoted dialogue rewrite before submit: `@REF_IMAGE_n` / `@REFERENCE[id]` → `Image N`, `@VIDEO_n` → `Video N`, `@AUDIO_n` → `Audio N`, and person tags → `the person shown in Image a and Image b` in Reference, Edit and Extend; frame tags become `the first frame` / `the last frame` in Image to video.
+
+**Pricing**
+
+fal bills per second at the output resolution: **$0.05/s** at 480p, **$0.10/s** at 720p and **$0.20/s** at 1080p. Text and Image routes bill output seconds only (frames, images and audio references incur no extra fee). Reference, Edit and Extend also bill input video seconds:
+
+- **Text / Image (5 s):** $0.25 at 480p, $0.50 at 720p, $1.00 at 1080p.
+- **Reference (5 s output + 5 s reference video at 720p):** $1.00.
+- **Edit (10 s source at 1080p — 10 s output + 10 s source):** $4.00.
+- **Extend (10 s source + 5 s new segment at 1080p):** $3.00.
+
+When a needed length is unknown (Auto duration or an unmeasured video clip), the preview leaves the cost blank instead of guessing.
+
+#### Happy Wan prompting guide
+
+With Happy Wan selected, **Enhance** uses a mode-aware guide grounded in fal's launch examples and Alibaba's Wan-series prompt guide. Concrete physical, visual and acoustic details work better than vague adjectives.
+
+- **Recommended structure (multi-shot or longer than ~6 s):** one-sentence premise (format, genre, length — omit length on Auto) → **Characters** (`NAME` in capitals with repeatable appearance, wardrobe and props) → **Look** (medium/stock, light direction, palette, surface texture) → **Camera** (lens feel, movement, focus) → **Timecoded beats** (`0-6s:`, `6-12s:`, … covering the exact length, or `Shot 1:`, `Shot 2:` on Auto; keep ≤6 s clips as one continuous shot) → **Sound** (ambience, foley, instrumentation or `no music`; omit when `audio` is off) → **Closing constraints** (cut policy, identity lock, and `No subtitles, no captions, no on-screen text, no logos, no watermarks.` unless on-screen text is wanted).
+- **Per-mode rules:**
+  - **Text to video:** Establish every character, wardrobe detail, setting, light cue and sound in words.
+  - **Image to video:** Treat the first and/or last frame as exact visual ground truth; describe motion, camera path and transition without contradicting the still.
+  - **Reference to video:** Cite attached files in list order (`Image 1`, `Video 1`, `Audio 1`), state each role once, write `Voice timbre references Audio N` once for voice cloning, and never cite an unattached index.
+  - **Video edit:** State directly what to add, remove, replace, restyle or relight on `Video 1` (with optional `4-6s` ranges) and explicitly lock what stays unchanged. Extra videos start at `Video 2`; omit duration and aspect ratio.
+  - **Extend video:** Start with `Extend Video 1:` and describe only the newly generated continuation from the final frame, restating character, wardrobe, lighting, camera and ambient-sound anchors.
+- **Dialogue format:** Write `NAME (delivery): "exact line"` verbatim in the intended language (30+ languages and dialects supported). State `No dialogue.` when no speech is wanted.
+
+**Examples**
+
+- **Text to video (5 s):**
+  > A 5-second tabletop commercial shot of a ceramic pour-over dripper in a sunlit Kyoto cafe. Look: 35mm macro lens, soft morning window light from camera left, fine steam, warm walnut and matte stoneware, natural film grain. Camera: slow controlled push-in from medium close-up to tight detail as a gooseneck kettle pours a thin ribbon of hot water in a spiral over fresh coffee grounds, dark bloom rising and amber coffee dripping into a glass carafe. Sound: steady water pour, soft hiss of blooming grounds, quiet wooden room tone, no music. No dialogue. One single continuous take, absolutely no cuts. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Reference to video (12 s):**
+  > A 12-second editorial fashion scene. Image 1 is the model’s face and hair; Image 2 is the tailored olive trench coat she wears; Image 3 is the brutalist concrete courtyard location; Audio 1 is her voice timbre. Look: large-format digital cinema, crisp overcast daylight, cool concrete against warm olive fabric, subtle film grain. Camera: smooth tracking shot moving alongside her, then circling to a close-up. 0-6s: Full-body tracking shot as the woman from Image 1 crosses the wet concrete plaza of Image 3 wearing the unbuttoned coat from Image 2, hem lifting in a breeze. 6-12s: Medium close-up as she stops beside a pillar, glances over her shoulder, and speaks in the voice timbre of Audio 1. MODEL (calm, understated): "Autumn starts when the rain hits stone." Sound: heels on damp concrete, soft wind across the courtyard, quiet acoustic bass note, no extra crowd noise. Use hard cuts only between shots, no morphing or dissolves. Keep every character and garment identical to Image 1 and Image 2. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Video edit:**
+  > Edit Video 1: replace the runner’s grey hoodie with the red quilted vest from Image 1 and shift the bright afternoon street to light evening snowfall with wet dark pavement and warm streetlamp reflections. Keep the runner’s face, stride rhythm, camera tracking speed, passing pedestrians, and surrounding buildings from Video 1 completely unchanged. Sound: keep the original footstep cadence and breathing while softening the street ambience into muffled winter air, no music. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+- **Extend video (10 s):**
+  > Extend Video 1: continue seamlessly for 10 seconds from the final frame as the detective in the charcoal overcoat pushes open the heavy oak door and steps inside the darkened archive room. Camera: keep the exact handheld over-the-shoulder momentum from Video 1, gliding past his shoulder into the room as his flashlight beam sweeps tall wooden shelves and stops on an open ledger on the desk. 0-5s: He crosses the threshold, door creaking half-shut behind him, dust motes flaring in the torch beam. 5-10s: Camera pushes past him toward the desk as he leans in and turns one yellowed page with a gloved thumb. Sound: heavy door latch, muffled rain outside fading behind the wall, floorboards creaking under boots, crisp paper rustle, no music. No dialogue. One single continuous take, absolutely no cuts. Keep the detective’s face, coat, lighting, and film grain identical to Video 1. No subtitles, no captions, no on-screen text, no logos, no watermarks.
+
+**Sources:** [Happy Wan on fal](https://fal.ai/happy-wan) · fal API schemas ([`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api), [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api), [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api), [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api), [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api)) · [Alibaba Cloud Model Studio: Wan 3.0 Video Generation Prompt Guide](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide) (the Wan 3.0 prompt guide from the same Alibaba Wan model line) · [fal: How to Use Wan 3](https://fal.ai/learn/tools/how-to-use-wan-3).
 
 Some reference-video preparation uses a separate fal.ai request and needs `FAL_KEY` even when generation uses another provider. Providers set their own prices, permissions and limits. Unsupported options do not trigger a different paid model or provider.
 

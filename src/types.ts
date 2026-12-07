@@ -4,6 +4,9 @@ import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib
 import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
 export { MAGI2_MODEL, type Magi2Mode };
 export { MAGI2_ENDPOINTS } from './lib/video/magi2.ts';
+import { HAPPY_WAN_MODEL, type HappyWanOptions } from './lib/video/happyWan.ts';
+export { HAPPY_WAN_MODEL, type HappyWanOptions };
+export { HAPPY_WAN_ENDPOINTS } from './lib/video/happyWan.ts';
 export { EVO_H3_MODEL } from './lib/video/evoH3Max.ts';
 export { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_20_MODEL, isFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.ts';
 import { resolveH3MaxMode, type H3MaxMode, type H3MaxOptions, type H3MaxSelection } from './lib/video/h3Max.ts';
@@ -33,7 +36,7 @@ export type LocalImageSyncStatus = 'local-only' | 'synced';
 export type GenerationMode = 'image' | 'video';
 export type MediaType = 'image' | 'video';
 export type SeedanceVideoModelId = 'seedance-2.0' | 'seedance-2.5';
-export type VideoModelId = SeedanceVideoModelId | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL;
+export type VideoModelId = SeedanceVideoModelId | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL;
 export interface FalSeedanceOptions {
   draft?: boolean;
   bitrateMode?: 'standard' | 'high';
@@ -94,6 +97,7 @@ export const VIDEO_MODEL_OPTIONS: { label: string; value: VideoModelId }[] = [
   { label: 'MiniMax H3 Max', value: 'minimax-h3' },
   { label: 'Gemini Omni 1.2 Flash', value: 'gemini-omni-1.2-flash' },
   { label: 'MAGI-2', value: MAGI2_MODEL },
+  { label: 'Happy Wan', value: HAPPY_WAN_MODEL },
 ];
 
 export const VIDEO_QUALITY_OPTIONS: { label: string; value: VideoQuality }[] = [
@@ -516,6 +520,7 @@ export interface GenerationConfig {
   videoModel: VideoModelId;
   falSeedanceOptions?: FalSeedanceOptions;
   magi2Mode?: Magi2Mode;
+  happyWanOptions?: Partial<HappyWanOptions>;
   h3MaxMode?: H3MaxSelection;
   h3MaxOptions?: Partial<H3MaxOptions>;
   videoOperation: VideoOperation;
@@ -540,6 +545,7 @@ export const getVideoEnhancementReferenceKey = (
     magi2Mode: config.magi2Mode ?? 'text_only', generateAudio: config.audioEnabled !== false,
     aspectRatio: config.videoAspectRatio ?? getMagi2AspectRatios(config.magi2Mode ?? 'text_only')[0],
   } : {}),
+  ...(config.videoModel === HAPPY_WAN_MODEL ? { audioEnabled: config.audioEnabled !== false, aspectRatio: config.videoAspectRatio } : {}),
   ...(config.videoModel === 'minimax-h3' && config.videoProvider === 'evolink' ? { provider: 'evolink' } : {}),
   images: (config.referenceImages || []).map(image => [
     image.id, !!image.isSubjectImage, !!image.isSecondPerson, image.personId, image.personName, !!image.isFirstFrame, !!image.isLastFrame,
@@ -640,6 +646,7 @@ export interface GeneratedMedia {
   falSeedanceOptions?: FalSeedanceOptions;
   falSeedanceResult?: { seed?: number; draftId?: string; lastFrameUrl?: string };
   magi2Mode?: Magi2Mode;
+  happyWanOptions?: Partial<HappyWanOptions>;
   videoOperation?: VideoOperation;
   videoAspectRatio?: VideoAspectRatio;
   videoQuality?: VideoQuality;

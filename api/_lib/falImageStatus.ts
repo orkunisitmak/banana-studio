@@ -138,8 +138,12 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
     }
     const images = Array.isArray(resultData?.images)
       ? resultData.images.map(img => img?.url).filter((url): url is string => typeof url === 'string') : [];
-    if (!images.length) return report(502, { error: 'fal.ai returned no images in the completed result' });
-    return report(200, { status: 'SUCCEEDED', output: images, progress: 1 });
+    // Omni and Happy Wan video results return { video: { url } }.
+    const videoUrl = (resultData?.video as { url?: unknown } | undefined)?.url;
+    const video = typeof videoUrl === 'string' && /^https?:\/\//i.test(videoUrl) ? [videoUrl] : [];
+    const output = images.length ? images : video;
+    if (!output.length) return report(502, { error: 'fal.ai returned no media in the completed result' });
+    return report(200, { status: 'SUCCEEDED', output, progress: 1 });
   }
 
   if (falStatus === 'ERROR' || falStatus === 'CANCELLED') {

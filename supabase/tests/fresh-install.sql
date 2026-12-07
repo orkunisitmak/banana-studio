@@ -42,6 +42,12 @@ DO $$ DECLARE prefs jsonb; BEGIN
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'magi-2','fal'); RAISE EXCEPTION 'Foreign provider saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ PERFORM public.save_provider_preference(auth.uid(),'happy-wan','fal');
+ PERFORM public.save_provider_preference(auth.uid(),'happy-wan','auto');
+ PERFORM public.save_provider_preference(auth.uid(),'happy-wan','off');
+ BEGIN
+  PERFORM public.save_provider_preference(auth.uid(),'happy-wan','evolink'); RAISE EXCEPTION 'Foreign provider saved for Happy Wan';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','openai'); RAISE EXCEPTION 'Retired model route saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
@@ -65,6 +71,15 @@ DO $$ BEGIN
  BEGIN
   PERFORM public.save_workspace_provider_policy(auth.uid(),'magi-2','fal'); RAISE EXCEPTION 'Workspace pinned an unsupported provider';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan','fal');
+ PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan','off');
+ BEGIN
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan','evolink'); RAISE EXCEPTION 'Workspace pinned unsupported provider for Happy Wan';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan','auto'); RAISE EXCEPTION 'Auto accepted as Happy Wan workspace policy';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan',NULL);
  BEGIN
   PERFORM public.save_workspace_provider_policy(auth.uid(),'minimax-h3','auto'); RAISE EXCEPTION 'Auto accepted as a pinned workspace policy';
  EXCEPTION WHEN check_violation THEN NULL; END;
@@ -76,7 +91,7 @@ SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002'
 DO $$ DECLARE snapshot jsonb; BEGIN
  PERFORM public.save_provider_preference(auth.uid(),'magi-2','evolink');
  snapshot := public.get_provider_preferences(auth.uid(),true);
- IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off"}'::jsonb
+ IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off","happy-wan":"off"}'::jsonb
     OR snapshot->'personal'->>'minimax-h3' IS DISTINCT FROM 'evolink'
     OR snapshot->'policy'->>'seedance-2.5' IS DISTINCT FROM 'fal'
     OR public.get_provider_preferences() IS DISTINCT FROM snapshot->'preferences' THEN RAISE EXCEPTION 'Effective workspace policy is inconsistent'; END IF;
@@ -89,7 +104,7 @@ SELECT public.save_workspace_provider_policy(auth.uid(),'minimax-h3',NULL);
 SELECT public.save_workspace_provider_policy(auth.uid(),'magi-2',NULL);
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
 DO $$ BEGIN
- IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
+ IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
 END $$;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',false);
 SELECT set_config('request.jwt.claims','{"email":"outsider@example.invalid"}',false);

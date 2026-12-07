@@ -21,3 +21,18 @@ test('History chips show a video\'s own quality and ratio, not the placeholder d
 test('History chips for an image still show its resolution and ratio', () => {
   assert.deepEqual(chips({ ...base, mediaType: 'image', aspectRatio: '3:4', resolution: '2K' }), ['2K', '3:4']);
 });
+
+test('History chips show Happy Wan label, provider, action and Source ratio on Edit/Extend', () => {
+  const html = renderToStaticMarkup(React.createElement(mod.exports.HistoryPanel, {
+    images: [{
+      ...base, mediaType: 'video', videoModel: 'happy-wan', generationProvider: 'fal',
+      videoOperation: 'extend', videoQuality: '1080p', videoAspectRatio: 'adaptive',
+      falEndpoint: 'alibaba/happy-wan/extend-video',
+    }],
+    onSelect() {}, isOpen: true, onClose() {},
+  }));
+  assert.match(html, />Happy Wan</);
+  assert.match(html, />fal\.ai</);
+  assert.match(html, />Extend</);
+  assert.match(html, />Source</);
+});

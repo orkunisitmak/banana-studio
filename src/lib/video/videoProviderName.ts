@@ -12,8 +12,9 @@ export const videoProviderName = (taskId?: string, legacyH3 = false, savedProvid
 type BrokenVideoMedia = { mediaType?: string; taskId?: string; videoModel?: string; generationProvider?: StoredAIProvider };
 
 /** Null when the row gives us no evidence of a provider. */
-const brokenVideoProviderName = (media: BrokenVideoMedia): string | null => {
-  if (media.taskId || media.generationProvider || media.videoModel === 'minimax-h3') return videoProviderName(media.taskId, media.videoModel === 'minimax-h3', media.generationProvider);
+export const brokenVideoProviderName = (media: BrokenVideoMedia): string | null => {
+  const legacyFal = media.videoModel === 'minimax-h3' || media.videoModel === 'gemini-omni-1.2-flash' || media.videoModel === 'happy-wan';
+  if (media.taskId || media.generationProvider || legacyFal) return videoProviderName(media.taskId, legacyFal, media.generationProvider);
   return null;
 };
 

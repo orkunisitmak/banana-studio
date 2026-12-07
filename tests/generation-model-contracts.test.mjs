@@ -38,7 +38,7 @@ test('fal 2.0 uses nominal token estimates, never EvoLink rates or a guessed aut
 
 test('public pickers have one logical ID per model, not an entry for each provider', () => {
   assert.deepEqual(IMAGE_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
-  assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'magi-2', 'minimax-h3', 'seedance-2.0', 'seedance-2.5']);
+  assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.0', 'seedance-2.5']);
 });
 
 test('EvoLink H3 maps its own endpoint, limits and supported fields', () => {
@@ -75,4 +75,9 @@ test('recreate keeps provider-specific controls without changing the logical mod
   assert.equal(h3.videoProvider, 'evolink'); assert.equal(h3.videoModel, 'minimax-h3'); assert.equal(h3.h3MaxOptions, undefined); assert.equal(h3.videoQuality, '768p');
   const magi = createRecreateConfig({ ...row, videoModel: 'magi-2', generationProvider: 'evolink', magi2Mode: 'image_to_video' }, DEFAULT_IMAGE_MODEL);
   assert.equal(magi.videoAspectRatio, 'adaptive'); assert.equal(magi.videoQuality, '1080p'); assert.equal(magi.magi2Mode, 'image_to_video');
+  const happyWan = createRecreateConfig({ ...row, videoModel: 'happy-wan', generationProvider: 'fal', videoDuration: -1, audioEnabled: false, happyWanOptions: { enableSafetyChecker: false } }, DEFAULT_IMAGE_MODEL);
+  assert.equal(happyWan.videoProvider, 'fal'); assert.equal(happyWan.videoAspectRatio, 'adaptive'); assert.equal(happyWan.videoQuality, '1080p');
+  assert.equal(happyWan.videoDuration, -1); assert.equal(happyWan.audioEnabled, false); assert.deepEqual(happyWan.happyWanOptions, { enableSafetyChecker: false });
+  const happyWanEdit = createRecreateConfig({ ...row, videoModel: 'happy-wan', generationProvider: 'fal', videoOperation: 'edit', videoDuration: 10 }, DEFAULT_IMAGE_MODEL);
+  assert.equal(happyWanEdit.videoOperation, 'edit'); assert.equal(happyWanEdit.videoDuration, -1);
 });

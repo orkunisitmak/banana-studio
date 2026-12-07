@@ -34,6 +34,7 @@ const ROUTES = [
   { name: 'fal video scale', entry: 'api/fal-video-scale.ts', kind: 'image', model:'seedance-2.5', pin:'evolink', body: { videoUrl: 'https://example.com/a.mp4', width: 640, height: 360 } },
   { name: 'MiniMax H3 video', entry: 'api/fal-h3-video.ts', kind: 'image', model:'minimax-h3', pin:'fal', body: { prompt: 'a cat', mode: 'text_to_video' } },
   { name: 'Omni video', entry:'api/fal-h3-video.ts', kind:'image', pin:'fal', body:{videoModel:'gemini-omni-1.2-flash',mode:'text_to_video',prompt:'a cat',duration:5,aspectRatio:'16:9',resolution:'720p'} },
+  { name: 'Happy Wan video', entry:'api/fal-h3-video.ts', kind:'image', pin:'fal', body:{videoModel:'happy-wan',mode:'text_to_video',prompt:'a cat',duration:5,aspectRatio:'16:9',resolution:'1080p',audio:true,enableSafetyChecker:true} },
   { name: 'H3 on EvoLink', entry:'api/evolink-generate.ts', kind:'image', pin:'evolink', body:{videoModel:'minimax-h3',mode:'text_only',prompt:'a cat'} },
   { name: 'MAGI-2', entry:'api/evolink-generate.ts', kind:'image', pin:'evolink', body:{videoModel:'magi-2',mode:'text_only',prompt:'a cat'} },
   { name: 'EvoLink video', entry: 'api/evolink-generate.ts', kind: 'image', pin:'evolink', body: { mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', videoModel: 'seedance-2.5' } },

@@ -1,5 +1,5 @@
 import type { GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson } from '../../types.js';
-import { DEFAULT_VIDEO_MODEL, getActiveImageModel, getPromptEnhancementTarget } from '../../types.js';
+import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getPromptEnhancementTarget } from '../../types.js';
 import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptHistory.js';
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
@@ -55,6 +55,7 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
   const evoH3 = videoModel === 'minimax-h3' && media.generationProvider === 'evolink';
   const duration = media.videoDuration ?? media.videoOutputDuration;
   const magi = mode === 'video' && videoModel === 'magi-2';
+  const happyWan = mode === 'video' && videoModel === HAPPY_WAN_MODEL;
   const available = media.referenceImages || [];
   const manifest = (mode === 'video' ? media.videoReferenceImageIds : media.imageGenerationReferenceIds) || [];
   // Video prompts may refer directly to image numbers. Never slide the second
@@ -91,14 +92,16 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
     videoModel,
     videoProvider: mode === 'video' ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
+    ...(happyWan && media.happyWanOptions ? { happyWanOptions: { ...media.happyWanOptions } } : {}),
     falSeedanceOptions: isSeedanceModel(videoModel) ? media.falSeedanceOptions : undefined,
     h3MaxMode: videoModel === 'minimax-h3' ? media.h3MaxMode ?? (evoH3 ? 'text_to_video' : undefined) : undefined,
     h3MaxOptions: videoModel === 'minimax-h3' && !evoH3 ? media.h3MaxOptions : undefined,
     videoOperation: operation,
-    videoAspectRatio: media.videoAspectRatio || (magi && media.magi2Mode === 'image_to_video' || evoH3 && media.h3MaxMode === 'reference_to_video' ? 'adaptive' : '16:9'),
-    videoQuality: media.videoQuality || (magi ? '1080p' : evoH3 ? '768p' : '720p'),
+    videoAspectRatio: media.videoAspectRatio || (happyWan ? 'adaptive' : magi && media.magi2Mode === 'image_to_video' || evoH3 && media.h3MaxMode === 'reference_to_video' ? 'adaptive' : '16:9'),
+    videoQuality: media.videoQuality || (magi || happyWan ? '1080p' : evoH3 ? '768p' : '720p'),
     videoDuration: mode === 'video' && isSeedanceModel(videoModel)
       ? (media.generationProvider === 'fal' && duration === -1 ? -1 : seedanceDraftDuration(videoModel, operation, duration ?? 5))
+      : happyWan ? (operation === 'edit' ? -1 : media.videoDuration ?? 5)
       : media.videoDuration || (videoModel === 'gemini-omni-1.2-flash' ? 8 : 5),
     audioEnabled: media.audioEnabled !== false,
     videoPromptExpansionMode: media.videoPromptExpansionMode || 'balanced',

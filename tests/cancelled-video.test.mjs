@@ -121,7 +121,7 @@ const createRow = async deleteDuringCreate => {
   const deleted = new Set(), removed = []; let active = 1, heartbeats = 0;
   const env = {
     videoId: 'vid1', config: { prompt: 'p' }, DEFAULT_VIDEO_MODEL: 'm', requestedVideoAspectRatio: '16:9', requestedVideoDuration: 5, effectiveVideoPromptExpansionMode: 'off',
-    h3MaxMode: undefined, h3MaxOptions: undefined, magi2Mode: undefined, falSeedanceOptions: undefined, currentFolderId: null, genStart: 0, placeholder: { id: 'vid1' },
+    h3MaxMode: undefined, h3MaxOptions: undefined, magi2Mode: undefined, falSeedanceOptions: undefined, happyWanOptions: undefined, currentFolderId: null, genStart: 0, placeholder: { id: 'vid1' },
     // handleDelete runs while the row is still being created.
     createPendingVideo: async () => { if (deleteDuringCreate) deleted.add('vid1'); return true; },
     deletedMediaIdsRef: { current: deleted }, deleteImage: async media => { removed.push(media.id); },

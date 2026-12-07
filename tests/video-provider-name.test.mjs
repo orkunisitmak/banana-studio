@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const out = await build({ entryPoints: ['src/lib/video/videoProviderName.ts'], absWorkingDir: fileURLToPath(new URL('..', import.meta.url)), bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { videoProviderName, brokenVideoProviderLabel, brokenVideoExpiryText } = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+const { videoProviderName, brokenVideoProviderName, brokenVideoProviderLabel, brokenVideoExpiryText } = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
 
 test('names the provider that holds the video', () => {
   assert.equal(videoProviderName('bs_fal_abc'), 'fal.ai');
@@ -31,6 +31,7 @@ test('the broken video card line names the provider in text', () => {
 
 test('an H3 video without a task id still names fal.ai, and other media get no line', () => {
   assert.equal(brokenVideoProviderLabel({ mediaType: 'video', videoModel: 'minimax-h3' }), 'Held by fal.ai');
+  assert.equal(brokenVideoProviderLabel({ mediaType: 'video', videoModel: 'happy-wan' }), 'Held by fal.ai');
   assert.equal(brokenVideoProviderLabel({ mediaType: 'video' }), null);
   assert.equal(brokenVideoProviderLabel({ mediaType: 'image', taskId: 'bs_fal_abc' }), null);
 });
@@ -51,4 +52,14 @@ test('the detail panel names the same provider as the card', () => {
 
 test('the detail panel makes up no provider when the row names none', () => {
   assert.equal(brokenVideoExpiryText({ mediaType: 'video' }), 'The source URL is no longer accessible. Media URLs expire after a period of time and the file was not cached locally.');
+});
+
+test('brokenVideoProviderName agrees with brokenVideoProviderLabel for fal-only models without generationProvider', () => {
+  for (const videoModel of ['happy-wan', 'gemini-omni-1.2-flash', 'minimax-h3']) {
+    const media = { mediaType: 'video', taskId: 'legacy-raw-task', videoModel };
+    assert.equal(brokenVideoProviderName(media), 'fal.ai');
+    assert.equal(brokenVideoProviderLabel(media), 'Held by fal.ai');
+  }
+  assert.equal(brokenVideoProviderName({ mediaType: 'video', taskId: 'task-unified-123' }), 'EvoLink');
+  assert.equal(brokenVideoProviderName({ mediaType: 'video' }), null);
 });

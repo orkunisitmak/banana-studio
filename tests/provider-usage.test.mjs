@@ -294,6 +294,7 @@ test('public historical and current image, video and shared text endpoints each 
   ];
   const videos = [
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit', 'extend', 'upscale'].map(mode => `google/gemini-omni-flash/v1.2/${mode}`),
+    ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(mode => `alibaba/happy-wan/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video'].map(mode => `bytedance/seedance-2.5/${mode}`),
   ];
   const text = 'openrouter/router/openai/v1/chat/completions';
@@ -351,4 +352,19 @@ test('app logs use only a routed media cost and skip requests logged by the prov
     await logUsage('video_generate', 'minimax-h3-text-only', 'example', 1, { usageMetadata, estimatedCost: 5 });
   }
   assert.equal(logs.length, 5);
+});
+
+test('all five Happy Wan routes are included in admin billing filters and video totals', async () => {
+  reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
+  const endpoints = ['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(path => `alibaba/happy-wan/${path}`);
+  state.falPages = [page(endpoints.map(endpoint_id => row({ endpoint_id, cost_total: 0.4, quantity: 4, unit: 'second' })))];
+  const { body } = await run();
+  assert.equal(body.falStatus, 'ok');
+  assert.ok(Math.abs(body.fal.actualCostUsd - 2) < 1e-9);
+  assert.ok(Math.abs(body.fal.videoActualCostUsd - 2) < 1e-9);
+  assert.equal(body.fal.imageActualCostUsd, 0);
+  assert.deepEqual(body.fal.byEndpoint.map(item => item.endpoint).sort(), [...endpoints].sort());
+  const filter = falCalls()[0].url.searchParams.get('endpoint_id').split(',');
+  for (const endpoint of endpoints) assert.ok(filter.includes(endpoint), endpoint);
+  assert.ok(filter.length <= 50, 'fal usage accepts at most 50 endpoint IDs');
 });

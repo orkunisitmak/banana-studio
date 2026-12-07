@@ -10,6 +10,7 @@ import { estimateH3MaxCost } from '../src/lib/video/h3MaxPricing.js';
 import type { GenerationConfig } from '../src/types.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { buildOmniInput, OMNI_ENDPOINTS, OMNI_MODEL, OMNI_QUEUE_APP } from '../src/lib/video/omniFlash.js';
+import { buildHappyWanInput, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP } from '../src/lib/video/happyWan.js';
 import type { H3MaxMode } from '../src/lib/video/h3Max.js';
 
 const FAL_QUEUE_BASE = 'https://queue.fal.run';
@@ -24,6 +25,7 @@ const RETRYABLE_LOOKUP_STATUSES = new Set([401, 402, 403, 404, 408, 409, 425, 42
 const ALLOWED_QUEUE_ENDPOINTS = new Set<string>([
   H3_MAX_QUEUE_APP, ...Object.values(H3_MAX_ENDPOINTS),
   OMNI_QUEUE_APP, ...Object.values(OMNI_ENDPOINTS),
+  HAPPY_WAN_QUEUE_APP, ...Object.values(HAPPY_WAN_ENDPOINTS),
   // Polling-only compatibility for generations submitted before Max-only routing.
   LEGACY_H3_QUEUE_APP, LEGACY_H3_REFERENCE_ENDPOINT,
 ]);
@@ -128,15 +130,16 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       let body: any;
       try {
         body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-        if (body?.videoModel !== undefined && body.videoModel !== 'minimax-h3' && body.videoModel !== OMNI_MODEL) throw new Error('Unsupported fal video model.');
+        if (body?.videoModel !== undefined && body.videoModel !== 'minimax-h3' && body.videoModel !== OMNI_MODEL && body.videoModel !== HAPPY_WAN_MODEL) throw new Error('Unsupported fal video model.');
         if (body.generationId !== undefined && (typeof body.generationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(body.generationId))) throw new Error('A valid generation ID is required');
-      } catch (error: any) {
-        return res.status(400).json({ error: error?.message || 'Invalid MiniMax H3 Max request' });
+      } catch (error) {
+        return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid fal.ai video request' });
       }
       const isOmni = body.videoModel === OMNI_MODEL;
-      const model = isOmni ? OMNI_MODEL : 'minimax-h3';
-      const parent = isOmni ? OMNI_QUEUE_APP : H3_MAX_QUEUE_APP;
-
+      const isHappyWan = body.videoModel === HAPPY_WAN_MODEL;
+      const isH3 = !isOmni && !isHappyWan;
+      const model = isOmni ? OMNI_MODEL : isHappyWan ? HAPPY_WAN_MODEL : 'minimax-h3';
+      const parent = isOmni ? OMNI_QUEUE_APP : isHappyWan ? HAPPY_WAN_QUEUE_APP : H3_MAX_QUEUE_APP;
       const registry = await prepareTaskRegistry(res);
       if (!registry) return;
       let galleryClaim: { id: string; metadata: Record<string, unknown> } | undefined;
@@ -147,7 +150,8 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
         if (readError) return res.status(503).json({ error: 'Saved generation access could not be verified. No provider request was sent.' });
         if (!saved || saved.user_id !== user.id || saved.type !== 'video') return res.status(404).json({ error: 'Saved video generation not found' });
         const metadata = saved.metadata && typeof saved.metadata === 'object' && !Array.isArray(saved.metadata) ? saved.metadata : {};
-        if (metadata.videoModel && metadata.videoModel !== model || metadata.generationProvider && metadata.generationProvider !== 'fal') return res.status(409).json({ error: 'This saved task belongs to a different model or provider.' });
+        if (metadata.videoModel && metadata.videoModel !== model) return res.status(409).json({ code: 'GENERATION_MODEL_MISMATCH', error: 'This saved task belongs to a different model or provider.' });
+        if (metadata.generationProvider && metadata.generationProvider !== 'fal') return res.status(409).json({ error: 'This saved task belongs to a different model or provider.' });
         if (saved.task_id) {
           if (!await requireProviderTask(req, res, 'fal', saved.task_id)) return;
           const savedEndpoint = typeof metadata.falEndpoint === 'string' && ALLOWED_QUEUE_ENDPOINTS.has(metadata.falEndpoint) ? metadata.falEndpoint : parent;
@@ -163,12 +167,12 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       if (!apiKey) return res.status(500).json({ error: 'FAL_KEY not configured on server' });
       try {
         if (prepareMedia) body = await prepareMedia(body);
-        prepared = isOmni ? buildOmniInput(body) : buildH3MaxInput(body);
+        prepared = isOmni ? buildOmniInput(body) : isHappyWan ? buildHappyWanInput(body) : buildH3MaxInput(body);
       } catch (error) {
         return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid fal video request' });
       }
       const { endpoint, input, mode } = prepared;
-      const estimatedCostUsd = isOmni ? undefined : estimateH3MaxCost({
+      const estimatedCostUsd = !isH3 ? undefined : estimateH3MaxCost({
         h3MaxMode: mode as H3MaxMode, h3MaxOptions: body.options,
         videoAspectRatio: input.aspect_ratio,
         videoQuality: String(input.resolution || body.resolution || '768P'),
@@ -184,7 +188,8 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       if (!guard) return;
       if (pending) {
         const { metadata } = pending;
-        const claimedMetadata = { ...metadata, h3SubmissionStartedAt: Date.now(), generationProvider: 'fal', videoModel: model, providerModel: endpoint, ...(isOmni ? { omniMode: mode } : { h3MaxMode: mode }), falEndpoint: endpoint };
+        const modeMetadata = isOmni ? { omniMode: mode } : isHappyWan ? { happyWanMode: mode } : { h3MaxMode: mode };
+        const claimedMetadata = { ...metadata, h3SubmissionStartedAt: Date.now(), generationProvider: 'fal', videoModel: model, providerModel: endpoint, ...modeMetadata, falEndpoint: endpoint };
         let claim = registry.from('generations').update({ status:'processing', metadata:claimedMetadata })
           .eq('id',body.generationId).eq('user_id',user.id).eq('type','video').eq('status','pending');
         claim = pending.taskId == null ? claim.is('task_id',null) : claim.eq('task_id',pending.taskId);
@@ -230,7 +235,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
           .eq('id', galleryClaim.id).eq('user_id', user.id).eq('type','video').eq('status','processing')
           .eq('metadata',JSON.stringify(galleryClaim.metadata)).select('id').maybeSingle();
         if (saveError || !saved) {
-          if (!isOmni) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
+          if (isH3) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
             prompt: typeof body.prompt === 'string' ? body.prompt : '', generationId: galleryClaim.id, estimatedCostUsd });
           return res.status(503).json({
             error: `fal.ai accepted this video, but its saved task could not be updated (Task: ${data.request_id}). Do not submit again; check task history or contact an administrator.`,
@@ -240,7 +245,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       }
       // Accepted provider requests are logged on the server, independently of
       // the browser receiving this acknowledgement or remaining open.
-      if (!isOmni) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
+      if (isH3) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
         prompt: typeof body.prompt === 'string' ? body.prompt : '', generationId: galleryClaim?.id, estimatedCostUsd });
       return res.status(200).json({
         taskId: data.request_id,
@@ -253,12 +258,12 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(requestId)) return res.status(400).json({ error: 'Valid requestId is required' });
     const requestedEndpoint = typeof req.query.endpoint === 'string' ? req.query.endpoint : H3_MAX_QUEUE_APP;
     if (!ALLOWED_QUEUE_ENDPOINTS.has(requestedEndpoint)) {
-      return res.status(400).json({ error: 'Invalid MiniMax H3 queue endpoint' });
+      return res.status(400).json({ error: 'Invalid fal.ai video queue endpoint' });
     }
     if (!await requireProviderTask(req, res, 'fal', requestId)) return;
     const terminalFailure = async (providerState: string, message: string) => {
       const actualCostUsd = await getActualRequestCost(requestId, apiKey);
-      await persistFalFailure(prepareTaskRegistry, user.id, requestId, providerState, message, actualCostUsd, !requestedEndpoint.startsWith(OMNI_QUEUE_APP));
+      await persistFalFailure(prepareTaskRegistry, user.id, requestId, providerState, message, actualCostUsd, !requestedEndpoint.startsWith(OMNI_QUEUE_APP) && !requestedEndpoint.startsWith(HAPPY_WAN_QUEUE_APP));
       return res.status(200).json({ status: providerState === 'CANCELLED' ? 'CANCELLED' : 'FAILED',
         error: message, progress: 0, actualCostUsd,
       });

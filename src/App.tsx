@@ -26,6 +26,7 @@ import { videoDraftError } from './lib/video/videoDraftValidation';
 import { isFalSeedanceModel, falSeedanceLimits } from './lib/video/falSeedance25';
 import { getMagi2Limits } from './lib/video/magi2Config';
 import { OMNI_MODEL, OMNI_LIMITS } from './lib/video/omniFlash';
+import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, HAPPY_WAN_MODEL } from './lib/video/happyWan';
 import { EVO_H3_CAPABILITIES } from './lib/video/evoH3Max';
 import { getEvoH3DraftMode } from './lib/video/evoH3MaxConfig';
 import { isSeedreamEndpoint, SEEDREAM_MODEL } from './lib/images/seedream55';
@@ -90,7 +91,7 @@ const normalizeStoredMedia = (media: GeneratedMedia): GeneratedMedia => {
     referenceAudios: media.referenceAudios || [],
     mediaType: media.mediaType || 'image',
     videoOperation: media.mediaType === 'video' ? (media.videoOperation || 'generate') : undefined,
-    videoPromptExpansionMode: media.mediaType === 'video' ? (media.videoPromptExpansionMode || 'balanced') : undefined,
+    videoPromptExpansionMode: media.mediaType === 'video' && media.videoModel !== HAPPY_WAN_MODEL ? (media.videoPromptExpansionMode || 'balanced') : undefined,
   };
 };
 
@@ -936,12 +937,14 @@ const AuthorizedWorkspace: React.FC<{
       const isH3 = config.videoModel === 'minimax-h3';
       const isEvoH3 = isH3 && config.videoProvider === 'evolink';
       const isFalSeedance = config.videoProvider === 'fal' && isFalSeedanceModel(config.videoModel);
+      const isHappyWan = config.videoModel === HAPPY_WAN_MODEL;
       const magi2Mode = config.videoModel === 'magi-2' ? config.magi2Mode || 'text_only' : undefined;
       const h3MaxMode = isEvoH3 ? getEvoH3DraftMode(config) : isH3 ? getH3MaxMode(config) : undefined;
       const h3MaxOptions = isH3 && !isEvoH3 ? config.h3MaxOptions : undefined;
       const falSeedanceOptions = isFalSeedance ? config.falSeedanceOptions : undefined;
+      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions } : undefined;
       const requestedVideoDuration = !isH3 && (config.videoOperation === 'edit' || config.videoOperation === 'upscale') ? -1 : config.videoDuration;
-      const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode ? undefined : config.videoPromptExpansionMode;
+      const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
       const requestedVideoAspectRatio = isEvoH3 ? h3MaxMode === 'image_to_video' ? 'adaptive' : config.videoAspectRatio : h3MaxMode
         ? H3_MAX_CAPABILITIES[h3MaxMode].aspectRatios.length ? config.videoAspectRatio : 'adaptive'
         : config.videoOperation === 'edit' || config.videoOperation === 'extend' || config.videoOperation === 'upscale' ? 'adaptive' : config.videoAspectRatio;
@@ -970,9 +973,9 @@ const AuthorizedWorkspace: React.FC<{
         videoAspectRatio: requestedVideoAspectRatio,
         videoQuality: config.videoQuality,
         videoDuration: requestedVideoDuration,
-        audioEnabled: config.audioEnabled,
+        audioEnabled: isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
         videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, generationProvider: config.videoProvider,
+        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
         generationStartedAt: genStart,
         videoProgress: 0,
         videoStage: 'sending',
@@ -989,9 +992,9 @@ const AuthorizedWorkspace: React.FC<{
         videoAspectRatio: requestedVideoAspectRatio,
         videoQuality: config.videoQuality,
         videoDuration: requestedVideoDuration,
-        audioEnabled: config.audioEnabled,
+        audioEnabled: placeholder.audioEnabled,
         videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, generationProvider: config.videoProvider,
+        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
         folderId: currentFolderId,
         referenceImages: config.referenceImages,
         referenceVideos: config.referenceVideos,
@@ -1024,6 +1027,7 @@ const AuthorizedWorkspace: React.FC<{
         'Generating video...',
         config.videoModel === 'minimax-h3'
           ? 'H3 Max usually renders a 5-second clip in a few seconds; queue time can vary.'
+          : isHappyWan ? 'Happy Wan is rendering on fal; queue time can vary.'
           : 'Video generation may take 1-3 minutes.'
       );
 
@@ -1048,7 +1052,7 @@ const AuthorizedWorkspace: React.FC<{
             falQueueEndpoint: queueEndpoint,
             videoOperation: config.videoOperation || 'generate',
             videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-            h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions,
+            h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions,
           },
         });
         // Also store task_id. Until the row holds it, a reload cannot resume
@@ -1806,6 +1810,7 @@ const AuthorizedWorkspace: React.FC<{
         flushSync(() => setConfig(prev => {
           const MAX_VIDEOS = prev.videoModel === 'magi-2' ? getMagi2Limits(prev.magi2Mode).videos
             : prev.videoModel === OMNI_MODEL ? prev.videoOperation === 'generate' ? OMNI_LIMITS.referenceVideos : 1
+            : prev.videoModel === HAPPY_WAN_MODEL ? getHappyWanLimits(prev.videoOperation).videos
             : prev.videoModel === 'minimax-h3' && prev.videoProvider === 'evolink' ? prev.h3MaxMode === 'reference_to_video' ? Math.max(0, Math.min(EVO_H3_CAPABILITIES.maxVideos, EVO_H3_CAPABILITIES.maxReferences - prev.referenceImages.length - (prev.referenceAudios?.length || 0))) : 0
             : prev.videoProvider === 'fal' && isFalSeedanceModel(prev.videoModel) ? falSeedanceLimits(prev.videoModel).videos
             : prev.videoProvider === 'openrouter' ? 0 : prev.videoModel === 'minimax-h3'

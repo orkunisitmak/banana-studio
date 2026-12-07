@@ -22,6 +22,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'seedance-2.5': ['fal', 'evolink', 'openrouter'],
   'minimax-h3': ['fal', 'evolink'],
   'gemini-omni-1.2-flash': ['fal'],
+  'happy-wan': ['fal'],
   'magi-2': ['evolink'],
 };
 export const isProviderChoice = (model: string, choice: unknown): choice is ProviderChoice => (

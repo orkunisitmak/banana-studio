@@ -20,6 +20,10 @@ test('MAGI and Omni block incompatible inputs before creating a pending card', (
   assert.match(videoDraftError({ ...magi, videoQuality: '720p' }), /1080p/);
   assert.ok(videoDraftError({ ...magi, magi2Mode: 'image_to_video' }));
   assert.match(videoDraftError({ ...video, videoModel: 'gemini-omni-1.2-flash', videoProvider: 'fal', referenceAudios: [{ id: 'sound' }] }), /audio/i);
+  const happyWan = { ...video, videoProvider: 'fal', videoModel: 'happy-wan', videoQuality: '1080p', videoAspectRatio: 'adaptive', videoDuration: -1 };
+  assert.ok(!videoDraftError(happyWan));
+  assert.match(videoDraftError({ ...happyWan, videoOperation: 'edit' }), /source video/i);
+  assert.match(videoDraftError({ ...happyWan, videoQuality: '4K' }), /480p.*720p.*1080p/i);
 });
 
 test('Seedream retains a grouped request while invalid sources cannot enter image preparation', () => {

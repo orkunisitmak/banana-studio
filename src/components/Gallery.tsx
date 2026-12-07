@@ -4,7 +4,7 @@ import { SeedreamResultDetails } from './SeedreamResultDetails';
 import { isFalSeedanceModel } from '../lib/video/falSeedance25';
 import { submitOnEnter } from './submitOnEnter';
 import { PROVIDER_LABELS } from '../lib/providers';
-import { videoProviderName, brokenVideoProviderLabel, brokenVideoExpiryText } from '../lib/video/videoProviderName';
+import { brokenVideoProviderName, brokenVideoProviderLabel, brokenVideoExpiryText } from '../lib/video/videoProviderName';
 import { H3_MAX_CAPABILITIES } from '../lib/video/h3Max';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { buildFrameFilename, captureFrameFromUrl, captureVideoFrame, FrameCaptureError, getFrameCaptureErrorMessage, type CapturedFrame, type CapturedFrameSaveRequest } from '../lib/video/frameCapture';
@@ -16,6 +16,7 @@ import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
 import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, TEXT_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
+import { getHappyWanMode, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, type HappyWanMode } from '../lib/video/happyWan';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
 import { GallerySearchDialog } from './GallerySearchDialog';
 import { ImageEditComparison } from './ImageEditComparison';
@@ -3163,7 +3164,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         <button
                           onClick={(e) => { e.stopPropagation(); handleRecoverBrokenVideo(media); }}
                           className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-600/90 hover:bg-violet-500 rounded-lg text-white text-xs font-medium transition-colors shadow-lg"
-                          title={`Retry recovery from ${videoProviderName(media.taskId, media.videoModel === 'minimax-h3', media.generationProvider)}`}
+                          title={`Retry recovery from ${brokenVideoProviderName(media) ?? 'EvoLink'}`}
                         >
                           <RefreshCw className="w-3.5 h-3.5" /> Retry
                         </button>
@@ -3490,6 +3491,16 @@ export const Gallery: React.FC<GalleryProps> = ({
                         ? selectedMedia.h3MaxMode === 'reference_to_video' ? 'Reference to Video' : selectedMedia.h3MaxMode === 'image_to_video' ? 'Image to Video' : 'Text to Video'
                         : selectedMedia.videoModel === 'magi-2'
                           ? selectedMedia.magi2Mode === 'image_to_video' ? 'First / last frames' : selectedMedia.magi2Mode === 'reference_to_video' ? 'Reference to Video' : 'Text to Video'
+                        : selectedMedia.videoModel === HAPPY_WAN_MODEL
+                          ? HAPPY_WAN_MODE_LABELS[
+                              (Object.entries(HAPPY_WAN_ENDPOINTS).find(([, ep]) => ep === selectedMedia.falEndpoint)?.[0] as HappyWanMode | undefined)
+                              ?? getHappyWanMode({
+                                videoOperation: selectedMedia.videoOperation || 'generate',
+                                referenceImages: selectedMedia.referenceImages || [],
+                                referenceVideos: selectedMedia.referenceVideos || [],
+                                referenceAudios: selectedMedia.referenceAudios || [],
+                              })
+                            ]
                         : selectedMedia.generationProvider === 'fal' && isFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.videoOperation !== 'edit' && selectedMedia.videoOperation !== 'extend'
                           ? selectedMedia.falEndpoint?.endsWith('/image-to-video') ? 'First / last frames'
                             : selectedMedia.videoOperation === 'reference_edit' || selectedMedia.falEndpoint?.endsWith('/reference-to-video') ? 'Reference to video'
@@ -3508,7 +3519,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                                       : 'Generate'}
                     </span>
                   </div>
-                  {selectedMedia.videoModel === 'magi-2' && (
+                  {(selectedMedia.videoModel === 'magi-2' || selectedMedia.videoModel === HAPPY_WAN_MODEL) && (
                     <div className="bg-gray-800/30 rounded-lg p-3 border border-gray-700/30">
                       <div className="mb-1 text-[10px] font-bold text-gray-500 uppercase">Generated audio</div>
                       <span className="text-sm font-semibold text-white">{selectedMedia.audioEnabled === false ? 'Off' : 'On'}</span>

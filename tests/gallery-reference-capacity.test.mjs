@@ -10,8 +10,14 @@ const compiled = await build({ stdin: { contents: `
   import * as referenceHelpers from './src/lib/images/imageReferences';
   import { H3_MAX_CAPABILITIES } from './src/lib/video/h3Max';
   import { getH3MaxMode } from './src/lib/video/h3MaxConfig';
-  export const add = async config => {
+  import { getHappyWanLimits, HAPPY_WAN_MODEL } from './src/lib/video/happyWan';
+  import { getMagi2Limits } from './src/lib/video/magi2Config';
+  import { OMNI_LIMITS, OMNI_MODEL } from './src/lib/video/omniFlash';
+  import { EVO_H3_CAPABILITIES } from './src/lib/video/evoH3Max';
+  import { isFalSeedanceModel, falSeedanceLimits } from './src/lib/video/falSeedance25';
+  export const add = async (config, media = { id: 'gallery-result', mediaType: 'image', url: 'https://example.invalid/result.png' }) => {
     const { getReferenceImageLimit } = referenceHelpers;
+    const galleryVideoDuration = async () => 5;
     const warnings = [], errors = [];
     const setConfig = update => { config = update(config); };
     const flushSync = run => run();
@@ -20,7 +26,7 @@ const compiled = await build({ stdin: { contents: `
     const fetch = async () => new Response('synthetic PNG bytes', { headers: { 'content-type': 'image/png' } });
     class FileReader { readAsDataURL() { this.result = 'data:image/png;base64,new-photo'; this.onloadend(); } }
     ${app.slice(start, app.indexOf('  // --- Template Handlers ---', start))}
-    await handleUseAsReference({ id: 'gallery-result', mediaType: 'image', url: 'https://example.invalid/result.png' });
+    await handleUseAsReference(media);
     return { config, warnings, errors };
   };
 `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node' });
@@ -41,4 +47,24 @@ test('gallery additions preserve the two-image frame-only limit', async () => {
   assert.equal(result.config, current);
   assert.equal(result.warnings.length, 1);
   assert.match(result.warnings[0][1], /2 reference images/);
+});
+test('gallery Use as reference respects Happy Wan limits (50 images, 10 videos)', async () => {
+  const imgDraft = {
+    mode: 'video', videoModel: 'happy-wan', videoOperation: 'generate', imageModel: 'gpt-image-2.6-sunburst',
+    prompt: 'Happy Wan scene',
+    referenceImages: Array.from({ length: 49 }, (_, i) => ({ id: `img-${i}`, data: `data:image/png;base64,${i}`, mimeType: 'image/png' })),
+    referenceVideos: Array.from({ length: 9 }, (_, i) => ({ id: `vid-${i}`, url: `https://example.invalid/${i}.mp4`, mimeType: 'video/mp4', duration: 3 })),
+  };
+  const addedImg = await add(imgDraft);
+  assert.equal(addedImg.config.referenceImages.length, 50);
+  assert.deepEqual(addedImg.warnings, []);
+  const fullImg = await add(addedImg.config);
+  assert.equal(fullImg.config.referenceImages.length, 50);
+  assert.match(fullImg.warnings[0][1], /50 reference images/);
+  const addedVid = await add(addedImg.config, { id: 'vid-result', mediaType: 'video', url: 'https://example.invalid/new.mp4', prompt: 'clip' });
+  assert.equal(addedVid.config.referenceVideos.length, 10);
+  assert.deepEqual(addedVid.warnings, []);
+  const fullVid = await add(addedVid.config, { id: 'vid-extra', mediaType: 'video', url: 'https://example.invalid/extra.mp4', prompt: 'clip' });
+  assert.equal(fullVid.config.referenceVideos.length, 10);
+  assert.match(fullVid.warnings[0][1], /10 reference videos/);
 });

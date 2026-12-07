@@ -121,6 +121,12 @@ test('paid admission fails closed on Off, changed routes or unreadable account s
   process.env.FAL_KEY = 'synthetic'; process.env.FAL_ENABLED = 'true';
   const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
   assert.equal(await admitProvider({},res,'seedance-2.5'),'fal');
+  assert.equal(await admitProvider({},res,'happy-wan'),'fal');
+  assert.equal(await admitProvider({},res,'happy-wan','fal'),'fal');
+  assert.equal(await admitProvider({},res,'happy-wan','evolink'),null); assert.equal(res.code,409);
+  state.accounts['user-1']['happy-wan'] = 'off';
+  assert.equal(await admitProvider({},res,'happy-wan','fal'),null); assert.equal(res.code,403);
+  assert.equal(res.body.code,'PROVIDER_ADMISSION_REJECTED'); assert.equal(res.body.providerRequestSent,false);
   assert.equal(await admitProvider({},res,'seedance-2.5','evolink'),null); assert.equal(res.code,409);
   assert.equal(res.body.code,'PROVIDER_ADMISSION_REJECTED'); assert.equal(res.body.providerRequestSent,false);
   state.accounts['user-1']['gemini-4-hydrogen'] = 'off';

@@ -34,6 +34,7 @@ test('every key combination selects only a configured route for the same model',
     assert.throws(() => resolveProvider('gpt-image-2.5-sunburst', provider, {openai:true,fal:true,openrouter:true,codex:true}), /Unsupported/);
   }
   assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
+  assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
     assert.equal(routes[0],model === 'magi-2' ? 'evolink' : 'fal');
@@ -73,6 +74,10 @@ test('native route preferences survive restart and cannot select a foreign model
     assert.equal(save('seedance-2.5','off'),true);
     const detail = store.rpc('get_provider_preferences',{p_include_policy:true},false);
     assert.deepEqual(detail,{preferences:{'seedance-2.5':'off'},personal:{'seedance-2.5':'off'},policy:{},canManage:false});
+    assert.equal(save('happy-wan','fal'),true);
+    assert.equal(save('happy-wan','auto'),true);
+    assert.equal(save('happy-wan','off'),true);
+    assert.throws(()=>save('happy-wan','evolink'));
     assert.throws(()=>store.rpc('save_workspace_provider_policy',{p_expected_user_id:store.user.id,p_model:'minimax-h3',p_provider:'off'},false));
     assert.throws(()=>save('minimax-h3','openrouter'));
     assert.throws(()=>save('gpt-image-2.5-sunburst','openai'));
@@ -80,7 +85,7 @@ test('native route preferences survive restart and cannot select a foreign model
     assert.throws(()=>save('seedance-2.5','fal','wrong-account'));
     store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini','gpt-image-2.5-sunburst':'codex'});
     store.close();store=new LocalWorkspace(directory);
-    assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'seedance-2.5':'off','claude-opus-5.5':'anthropic','gemini-4-hydrogen':'gemini'});
+    assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'seedance-2.5':'off','happy-wan':'off','claude-opus-5.5':'anthropic','gemini-4-hydrogen':'gemini'});
   }finally{store.close();fs.rmSync(directory,{recursive:true,force:true});}
 });
 test('desktop text preferences normalize existing pins and preserve feature overrides on legacy saves',()=>{

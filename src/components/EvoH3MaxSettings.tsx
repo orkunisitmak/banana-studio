@@ -23,7 +23,7 @@ export function selectEvoH3Max(config: GenerationConfig): GenerationConfig {
   const referenceImages = h3MaxMode === 'image_to_video' && images.length === 2 && (images[0].isLastFrame || images[1].isFirstFrame)
     ? [images[1], images[0]] : images;
   return {
-    ...config, videoModel: EVO_H3_MODEL, videoOperation: 'generate', h3MaxMode, h3MaxOptions: undefined,
+    ...config, videoModel: EVO_H3_MODEL, videoOperation: 'generate', h3MaxMode, h3MaxOptions: undefined, happyWanOptions: undefined,
     videoQuality: '768p', videoDuration: 5, videoAspectRatio: h3MaxMode === 'text_to_video' ? '16:9' : 'adaptive',
     referenceImages: referenceImages.map(img => img.isFirstFrame || img.isLastFrame ? { ...img, isFirstFrame: false, isLastFrame: false } : img),
     referenceVideos: (config.referenceVideos || []).map(video => video.isContinuation ? { ...video, isContinuation: false } : video),

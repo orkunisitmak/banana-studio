@@ -89,7 +89,7 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 | Aile | Akış |
 | --- | --- |
-| Seedance 2.0 / 2.5 | Metin, kare ve referanslarla üret. Geçişi yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle. Seedance 2.5 Edit/Extend için fal.ai (US) veya EvoLink (Relaxed) gerekir. |
+| Seedance 2.5 | Metin, kare ve referanslarla üret. Geçişi yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle. Edit ve Extend için fal.ai (US) veya EvoLink (Relaxed) gerekir. |
 | MiniMax H3 Max | fal.ai veya EvoLink üzerinden metin, kare ve referanslarla üret. Extend, Lip Sync ve Recast için fal.ai kullan. |
 | Gemini Omni 1.2 Flash | fal.ai üzerinden metin, kare veya referanslarla üret; kaynak videoyu düzenle, uzat veya çözünürlüğünü yükselt. |
 | MAGI-2 | EvoLink üzerinden metin, ilk/son kare veya referanslarla üret. Referans modu tek başına ses de kabul eder. |

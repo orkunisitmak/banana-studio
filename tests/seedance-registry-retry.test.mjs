@@ -28,7 +28,7 @@ const out = await build({
 const handler = (await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'))).default;
 
 const response = () => { const res = { statusCode: 0, status(c) { res.statusCode = c; return res; }, json(b) { res.body = b; return res; }, end() { return res; }, setHeader() {} }; return res; };
-const body = { videoModel: 'seedance-2.0', provider: 'fal', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
+const body = { videoModel: 'seedance-2.5', provider: 'fal', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
 // ghost: the first insert saves the row and then throws (a timeout), so the retry meets a duplicate.
 // failures: how many registry inserts fail before one works; throws: fail by throwing instead of returning an error.
 const run = async ({ failures, throws = false, ghost = false, rows = [] }) => {
@@ -48,7 +48,7 @@ const run = async ({ failures, throws = false, ghost = false, rows = [] }) => {
 test('a registry insert that fails once is retried, the submit succeeds and the id polls', async () => {
   const { submit, poll, attempts } = await run({ failures: 1 });
   assert.equal(submit.statusCode, 200);
-  assert.equal(submit.body.taskId, 'bs_fal_seedance-2.0_abc');
+  assert.equal(submit.body.taskId, 'bs_fal_seedance-2.5_abc');
   assert.equal(attempts, 2);
   assert.notEqual(poll.statusCode, 404);
   assert.equal(poll.statusCode, 200);
@@ -63,7 +63,7 @@ test('a registry insert that throws once is retried the same way', async () => {
 test('a registry that never recovers answers with the registry message and no task id', async () => {
   const { submit, attempts } = await run({ failures: 99 });
   assert.equal(submit.statusCode, 502);
-  assert.match(submit.body.error, /Task: bs_fal_seedance-2\.0_abc.*Contact an administrator before retrying/);
+  assert.match(submit.body.error, /Task: bs_fal_seedance-2\.5_abc.*Contact an administrator before retrying/);
   assert.equal(submit.body.taskId, undefined);
   assert.equal(attempts, 3);
 });
@@ -76,7 +76,7 @@ test('an insert that saved the row before timing out counts as registered when t
 });
 
 test('a duplicate that belongs to another user is not counted as registered', async () => {
-  const taken = { provider: 'fal', task_id: 'bs_fal_seedance-2.0_abc', user_id: 'someone-else' };
+  const taken = { provider: 'fal', task_id: 'bs_fal_seedance-2.5_abc', user_id: 'someone-else' };
   const { submit, attempts } = await run({ failures: 0, rows: [taken] });
   assert.notEqual(submit.statusCode, 200);
   assert.equal(submit.body.taskId, undefined);
@@ -84,7 +84,7 @@ test('a duplicate that belongs to another user is not counted as registered', as
 });
 
 test('a row this user already had before the submit counts as registered and polls', async () => {
-  const mine = { provider: 'fal', task_id: 'bs_fal_seedance-2.0_abc', user_id: 'u1' };
+  const mine = { provider: 'fal', task_id: 'bs_fal_seedance-2.5_abc', user_id: 'u1' };
   const { submit, poll, attempts } = await run({ failures: 0, rows: [mine] });
   assert.equal(submit.statusCode, 200);
   assert.equal(attempts, 2);

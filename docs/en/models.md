@@ -26,7 +26,6 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
 | Image | Seedream 5.5 | fal.ai |
-| Video | Seedance 2.0 | fal.ai → EvoLink → OpenRouter |
 | Video | Seedance 2.5 | fal.ai → EvoLink → OpenRouter |
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
@@ -51,7 +50,6 @@ Attaching a reference guides a new image; it does not automatically enable **Edi
 
 | Model | What changes with the route or operation |
 | --- | --- |
-| **Seedance 2.0** | Text, first/last frames and image references work across routes. fal.ai and EvoLink also accept video/audio references. Fixed duration: 4–15 seconds. |
 | **Seedance 2.5** | fal.ai uses **US**; EvoLink uses **Relaxed**. Both support Edit and Extend as well as generation. fal's 480p draft is not a 4K final render. OpenRouter supports text, first/last frames and up to nine image references; use a fixed 4–30 seconds at 480p/720p. No video/audio references, Edit or Extend on OpenRouter. |
 | **MiniMax H3 Max** | EvoLink supports text, first/last frames and reference generation at 480p/768p, 5–15 seconds. Choose fal.ai for Extend, Lip Sync or Recast. |
 | **Gemini Omni 1.2 Flash** | fal.ai only. Generate from text, frames or references; Edit, Extend and Upscale act on a source video. Upscale changes resolution without a prompt. |

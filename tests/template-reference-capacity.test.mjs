@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = app.indexOf('  const handleSelectTemplate =');
 const compiled = await build({ stdin: { contents: `
-  import { getActiveImageModel } from './src/types';
+  import { getActiveImageModel, getActiveVideoModel } from './src/types';
   import { mergePersonReferenceInputs } from './src/lib/references/personReferences';
   import { getReferenceImageLimit } from './src/lib/images/imageReferences';
   export const apply = (config, template) => {
@@ -60,9 +60,13 @@ test('Seedance first/last-frame templates retain the two-image boundary', () => 
   rejected(template(3, { referenceImages: refs(3).map((ref, i) => ({ ...ref, isFirstFrame: i === 0 })) }), 2);
   accepted(template(30, { referenceImages: refs(30).map((ref, i) => ({ ...ref, isFirstFrame: i === 0 })), referenceAudios: [{ id: 'sound', url: 'https://example.invalid/sound.wav' }] }));
 });
-test('Seedance 2.0 templates use their nine-image limit', () => {
-  accepted(template(9, { videoModel: 'seedance-2.0' }));
-  rejected(template(10, { videoModel: 'seedance-2.0' }), 9);
+test('loading a retired Seedance 2.0 template uses Seedance 2.5 without changing the stored template', () => {
+  const value = template(10, { videoModel: 'seedance-2.0', videoOperation: 'reference_edit', referenceVideos: [{ id: 'v1', url: 'https://example.invalid/v.mp4', mimeType: 'video/mp4' }] });
+  const snapshot = structuredClone(value);
+  const applied = accepted(value);
+  assert.equal(applied.videoModel, 'seedance-2.5');
+  assert.equal(applied.videoOperation, 'edit');
+  assert.deepEqual(value, snapshot);
 });
 test('H3 templates use the selected action rather than the inactive image model', () => {
   accepted(template(2, { videoModel: 'minimax-h3', h3MaxMode: 'image_to_video' }));

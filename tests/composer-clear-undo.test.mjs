@@ -190,7 +190,7 @@ test('H3 action changes reject excess restored images without consuming Undo, th
 test('Clear Undo honors lower image-model and Seedance capacities after switching models', () => {
   for (const [initial, change] of [
     [{ ...base, mode: 'image', referenceImages: images(16), referenceVideos: [], referenceAudios: [] }, { imageModel: 'gemini-nano-banana-2.1' }],
-    [{ ...base, videoModel: 'seedance-2.5', referenceImages: images(10), referenceVideos: [], referenceAudios: [] }, { videoModel: 'seedance-2.0' }],
+    [{ ...base, videoModel: 'seedance-2.5', referenceImages: images(10), referenceVideos: [], referenceAudios: [] }, { videoModel: 'gemini-omni-1.2-flash' }],
   ]) {
     const f = scenario(initial);
     f.clear();

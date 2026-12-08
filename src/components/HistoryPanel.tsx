@@ -1,6 +1,6 @@
 import React from 'react';
 import { Clock, RotateCcw, X, Image as ImageIcon, Layers, AlertCircle } from 'lucide-react';
-import { GeneratedImage, VIDEO_MODEL_OPTIONS, getImageModelLabel } from '../types';
+import { GeneratedImage, getImageModelLabel, getVideoModelLabel } from '../types';
 import { PROVIDER_LABELS } from '../lib/providers';
 import { getImageOutputRatio, getImageResolutionLabel } from '../lib/images/openaiImage';
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
@@ -115,7 +115,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                         ? 'Seedance 2.5 Relaxed'
                         : img.videoModel === HAPPY_WAN_MODEL
                           ? getHappyWanLabel(resolveHappyWanTier(img.happyWanOptions, img.falEndpoint))
-                          : VIDEO_MODEL_OPTIONS.find(model => model.value === img.videoModel)?.label || img.videoModel
+                          : getVideoModelLabel(img.videoModel)
                       : getImageModelLabel(img.imageModel)}</span>}
                     {img.mediaType === 'video' && img.videoModel === HAPPY_WAN_MODEL && (
                       <span className="text-[10px] font-mono bg-gray-900 text-gray-400 px-1.5 py-0.5 rounded border border-gray-700">

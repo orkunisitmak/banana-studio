@@ -13,7 +13,7 @@ import { seedanceDurationError, seedanceReferenceError, seedanceReferenceDuratio
 const EVOLINK_BASE = 'https://api.evolink.ai';
 
 interface GenerateRequest {
-  videoModel?: 'seedance-2.0' | 'seedance-2.5';
+  videoModel?: 'seedance-2.5';
   mode: 'text_only' | 'image_to_video' | 'reference_to_video' | 'video_edit' | 'video_extend';
   prompt?: string;
   imageUrls?: string[];
@@ -50,16 +50,6 @@ const ensureVideoTargetTag = (prompt: string, mode: GenerateRequest['mode']): st
   return mode === 'video_edit'
     ? `Edit @video1 as the source video. ${trimmedPrompt}`
     : `Extend @video1 ${/\bbackwards?\b/i.test(trimmedPrompt) ? 'backward' : 'forward'} as the source video. ${trimmedPrompt}`;
-};
-
-const ensureSeedance20ReferenceEditAnchor = (prompt: string): string => {
-  const trimmedPrompt = prompt.trim();
-  if (/@VIDEO\b/i.test(trimmedPrompt)) return trimmedPrompt;
-
-  // Ref Edit intentionally remains on Seedance 2.0 reference-to-video. The
-  // @VIDEO anchor retains the source while allowing a configured ratio and
-  // duration. This is an edit of that footage, not a following shot.
-  return `Use @VIDEO as the primary source footage and visual source of truth. Preserve its action, sequence, people, identity, environment, and camera language while applying only the requested changes. ${trimmedPrompt}`;
 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -99,8 +89,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { mode, prompt, imageUrls, videoUrls, audioUrls, duration = mode === 'video_edit' ? -1 : 5, quality = '720p', aspectRatio = 'adaptive', generateAudio = true } = body as GenerateRequest;
     const videoModel = body.videoModel || 'seedance-2.5';
 
-    if (videoModel !== 'seedance-2.0' && videoModel !== 'seedance-2.5') {
-      return res.status(400).json({ error: 'Video model must be Seedance 2.0 or Seedance 2.5.' });
+    if (videoModel !== 'seedance-2.5') {
+      return res.status(400).json({ error: 'Video model must be Seedance 2.5.' });
     }
 
     if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -123,15 +113,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const isEdit = mode === 'video_edit';
     const isExtend = mode === 'video_extend';
-    const isReferenceEdit = (body as GenerateRequest).referenceEditMode === true;
-    if (isReferenceEdit && (videoModel !== 'seedance-2.0' || mode !== 'reference_to_video')) {
-      return res.status(400).json({ error: 'Ref Edit requires Seedance 2.0 reference-to-video.' });
-    }
-    if (isReferenceEdit && (!videoUrls || videoUrls.length === 0)) {
-      return res.status(400).json({ error: 'Seedance 2.0 Ref Edit requires a source video URL.' });
-    }
-    if ((isEdit || isExtend) && videoModel !== 'seedance-2.5') {
-      return res.status(400).json({ error: 'Video Edit and Video Extend require Seedance 2.5.' });
+    if ((body as GenerateRequest).referenceEditMode === true) {
+      return res.status(400).json({ error: 'Ref Edit is no longer supported. Use Video Edit with Seedance 2.5.' });
     }
     if ((isEdit || isExtend) && (!videoUrls || videoUrls.length === 0)) {
       return res.status(400).json({ error: `Video ${isEdit ? 'Edit' : 'Extend'} requires at least one source video URL.` });
@@ -154,22 +137,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Seedance 2.5's relaxed-content channel is selected by disabling the
       // standard filter. EvoLink charges 10% more for this route, and its
       // remaining provider policies still apply (including input review).
-      // Keep Seedance 2.0 on its existing standard-filter path.
-      content_filter: videoModel !== 'seedance-2.5',
-      ...(videoModel === 'seedance-2.5' ? { output_format: 'mp4' } : {}),
+      content_filter: false,
+      output_format: 'mp4',
     };
 
     // Seedance 2.5 first-frame generation derives its ratio from that image.
     // A ratio-adapted continuation already has the requested crop baked into
     // its extracted frame; sending the fixed ratio again is rejected.
-    const usesSourceAspectRatio = isEdit || isExtend || (videoModel === 'seedance-2.5' && mode === 'image_to_video');
+    const usesSourceAspectRatio = isEdit || isExtend || mode === 'image_to_video';
     requestBody.aspect_ratio = usesSourceAspectRatio ? 'adaptive' : aspectRatio || '16:9';
 
     if (prompt) {
-      const taggedPrompt = ensureVideoTargetTag(prompt, mode);
-      requestBody.prompt = isReferenceEdit
-        ? ensureSeedance20ReferenceEditAnchor(taggedPrompt)
-        : taggedPrompt;
+      requestBody.prompt = ensureVideoTargetTag(prompt, mode);
     }
 
     if (mode === 'text_only') {

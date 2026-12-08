@@ -34,7 +34,7 @@ globalThis.fetch = async (url, init) => { sent.push({ url, body: init?.body }); 
 
 const config = (prompt, personId) => ({
   mode: 'video', prompt, count: 1, imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
-  videoModel: 'seedance-2.0', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
+  videoModel: 'seedance-2.5', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
   videoPromptExpansionMode: 'disabled',
   referenceImages: [{ id: 'a', data: 'data:image/png;base64,AAAA', mimeType: 'image/png', personId }],
   referenceVideos: [], referenceAudios: [],

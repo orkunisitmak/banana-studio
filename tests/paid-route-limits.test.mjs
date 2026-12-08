@@ -27,7 +27,7 @@ const load = async entry => {
   return (await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'))).default;
 };
 
-const seedance = { videoModel: 'seedance-2.0', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
+const seedance = { videoModel: 'seedance-2.5', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
 const ROUTES = [
   { name: 'fal image', entry: 'api/fal-image-generate.ts', kind: 'image', model:'gemini-3-pro-image-preview', pin:'fal', body: { endpoint: 'fal-ai/nano-banana-pro', input: { prompt: 'a cat' } } },
   { name: 'Seedream', entry:'api/fal-image-generate.ts', kind:'image', model:'seedream-5.5', pin:'fal', body:{endpoint:'bytedance/seedream/v5.5/text-to-image',input:{prompt:'a cat'}} },

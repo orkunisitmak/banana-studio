@@ -8,7 +8,8 @@ import { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier } from './lib/
 export { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier };
 export { HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_PRIME_ENDPOINTS } from './lib/video/happyWan.ts';
 export { EVO_H3_MODEL } from './lib/video/evoH3Max.ts';
-export { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_20_MODEL, isFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.ts';
+import { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.ts';
+export { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel };
 import { resolveH3MaxMode, type H3MaxMode, type H3MaxOptions, type H3MaxSelection } from './lib/video/h3Max.ts';
 export type { H3MaxMode, H3MaxOptions, H3MaxSelection } from './lib/video/h3Max.js';
 export type AspectRatio = '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
@@ -35,8 +36,9 @@ export type LocalImageSyncStatus = 'local-only' | 'synced';
 
 export type GenerationMode = 'image' | 'video';
 export type MediaType = 'image' | 'video';
-export type SeedanceVideoModelId = 'seedance-2.0' | 'seedance-2.5';
-export type VideoModelId = SeedanceVideoModelId | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL;
+export type SeedanceVideoModelId = 'seedance-2.5';
+/** Retired model IDs remain readable in historical gallery rows. */
+export type VideoModelId = SeedanceVideoModelId | typeof RETIRED_SEEDANCE_20_MODEL | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL;
 export interface FalSeedanceOptions {
   draft?: boolean;
   bitrateMode?: 'standard' | 'high';
@@ -92,13 +94,23 @@ export const VIDEO_ASPECT_RATIO_OPTIONS: { label: string; value: VideoAspectRati
 ];
 
 export const VIDEO_MODEL_OPTIONS: { label: string; value: VideoModelId }[] = [
-  { label: 'Seedance 2.0', value: 'seedance-2.0' },
   { label: 'Seedance 2.5', value: 'seedance-2.5' },
   { label: 'MiniMax H3 Max', value: 'minimax-h3' },
   { label: 'Gemini Omni 1.2 Flash', value: 'gemini-omni-1.2-flash' },
   { label: 'MAGI-2', value: MAGI2_MODEL },
   { label: 'Happy Wan', value: HAPPY_WAN_MODEL },
 ];
+
+/** Resolve new drafts without relabeling or rewriting saved generations. */
+export const getActiveVideoModel = (value: unknown): VideoModelId => {
+  if (value === RETIRED_SEEDANCE_20_MODEL || value === 'seedance2') return DEFAULT_VIDEO_MODEL;
+  return VIDEO_MODEL_OPTIONS.some(option => option.value === value) ? value as VideoModelId : DEFAULT_VIDEO_MODEL;
+};
+export const getVideoModelLabel = (value?: string): string => {
+  if (value === RETIRED_SEEDANCE_20_MODEL) return 'Seedance 2.0';
+  const model = value || DEFAULT_VIDEO_MODEL;
+  return VIDEO_MODEL_OPTIONS.find(option => option.value === model)?.label || model;
+};
 
 export const VIDEO_QUALITY_OPTIONS: { label: string; value: VideoQuality }[] = [
   { label: '360p', value: '360p' },
@@ -253,14 +265,8 @@ export type VideoPricingRate = {
 
 // EvoLink Standard-route pricing per billed second. Seedance video-input jobs
 // bill max(total input video duration, output duration) + output duration.
-// Sources: https://evolink.ai/seedance-2-0 and https://evolink.ai/seedance-2-5
+// Source: https://evolink.ai/seedance-2-5
 export const EVOLINK_PRICING: Record<SeedanceVideoModelId, Partial<Record<VideoQuality, VideoPricingRate>>> = {
-  'seedance-2.0': {
-    '480p': { noVideoInput: 0.092, withVideoInput: 0.056, credits: { noVideoInput: 6.2775, withVideoInput: 3.834 } },
-    '720p': { noVideoInput: 0.199, withVideoInput: 0.121, credits: { noVideoInput: 13.5, withVideoInput: 8.2215 } },
-    '1080p': { noVideoInput: 0.496, withVideoInput: 0.302, credits: { noVideoInput: 33.75, withVideoInput: 20.52 } },
-    '4K': { noVideoInput: 1.013, withVideoInput: 0.626, credits: { noVideoInput: 68.85, withVideoInput: 42.525 } },
-  },
   'seedance-2.5': {
     '480p': { noVideoInput: 0.138, withVideoInput: 0.084, credits: { noVideoInput: 9.3419, withVideoInput: 5.7056 } },
     '720p': { noVideoInput: 0.296, withVideoInput: 0.180, credits: { noVideoInput: 20.09, withVideoInput: 12.2349 } },

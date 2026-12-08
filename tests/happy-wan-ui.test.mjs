@@ -82,7 +82,7 @@ const controlsBundle = await build({
           return {
             contents: `
               export function useProviderWorkspace(model) {
-                const preferences = globalThis.__hwPrefs || { 'happy-wan': 'fal', 'gemini-omni-1.2-flash': 'fal', 'seedance-2.5': 'fal', 'seedance-2.0': 'fal', 'minimax-h3': 'fal', 'magi-2': 'evolink', 'gemini-4-hydrogen': 'fal' };
+                const preferences = globalThis.__hwPrefs || { 'happy-wan': 'fal', 'gemini-omni-1.2-flash': 'fal', 'seedance-2.5': 'fal', 'minimax-h3': 'fal', 'magi-2': 'evolink', 'gemini-4-hydrogen': 'fal' };
                 const available = { fal: true, evolink: true };
                 const choice = preferences[model] ?? 'fal';
                 const provider = choice === 'off' ? undefined : choice;
@@ -354,8 +354,8 @@ test('selectHappyWan is pure, trims attachments, and Controls releases every tri
   URL.revokeObjectURL = url => revoked.push(url);
   try {
     const draft = base({
-      videoModel: 'seedance-2.0',
-      videoOperation: 'reference_edit',
+      videoModel: 'gemini-omni-1.2-flash',
+      videoOperation: 'upscale',
       videoQuality: '4K',
       videoAspectRatio: 'unknown',
       videoDuration: 99,

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-// Seedance 2.0 takes at most 9 images. A Continue video whose ratio differs from the target is replaced by an
-// extracted first-frame image, so 9 images plus that video would send 10. Run the real createVideoTask.
+// Seedance 2.5 takes at most 30 images. A Continue video whose ratio differs from the target is replaced by an
+// extracted first-frame image, so 30 images plus that video would send 31. Run the real createVideoTask.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const req = createRequire(root + '/package.json');
 const { build } = req('esbuild');
@@ -40,14 +40,14 @@ globalThis.fetch = async (url, init) => { sent.push({ url, body: init?.body }); 
 const image = i => ({ id: `img-${i}`, data: `https://cdn.example/ref-${i}.png`, mimeType: 'image/png' });
 const config = {
   mode: 'video', prompt: 'Continue the shot', count: 1, imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
-  videoModel: 'seedance-2.0', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
+  videoModel: 'seedance-2.5', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
   videoPromptExpansionMode: 'disabled',
-  referenceImages: Array.from({ length: 9 }, (_, i) => image(i)),
+  referenceImages: Array.from({ length: 30 }, (_, i) => image(i)),
   referenceVideos: [{ id: 'v1', url: 'https://cdn.example/prev.mp4', mimeType: 'video/mp4', duration: 5, isContinuation: true }],
   referenceAudios: [],
 };
 
-test('9 images plus a Continue video of another ratio stops before extracting the frame, with a clear reason', async () => {
+test('30 images plus a Continue video of another ratio stops before extracting the frame, with a clear reason', async () => {
   const uploads = sent.length;
   let error;
   try { await createVideoTask(config, { id: 'g1' }); } catch (e) { error = e; }
@@ -56,22 +56,22 @@ test('9 images plus a Continue video of another ratio stops before extracting th
   assert.equal(sent.length, uploads);
 });
 
-test('8 images plus a Continue video of another ratio still extracts the frame and reaches the server', async () => {
-  const eight = { ...config, referenceImages: config.referenceImages.slice(0, 8) };
+test('29 images plus a Continue video of another ratio still extracts the frame and reaches the server', async () => {
+  const twentyNine = { ...config, referenceImages: config.referenceImages.slice(0, 29) };
   let error;
-  try { await createVideoTask(eight, { id: 'g2' }); } catch (e) { error = e; }
+  try { await createVideoTask(twentyNine, { id: 'g2' }); } catch (e) { error = e; }
   assert.doesNotMatch(error?.message || '', /Too many references|Continue turns/);
   assert.equal(extractions.count, 1);
-  assert.equal(JSON.parse(sent.at(-1).body).imageUrls.length, 9);
+  assert.equal(JSON.parse(sent.at(-1).body).imageUrls.length, 30);
 });
 
-test('the same 9 images with a 16:9 Continue video need no extracted frame and reach the server', async () => {
+test('the same 30 images with a 16:9 Continue video need no extracted frame and reach the server', async () => {
   globalThis.__w = 1920; globalThis.__h = 1080; sent.length = 0;
   let error;
   try { await createVideoTask(config, { id: 'g3' }); } catch (e) { error = e; }
   assert.doesNotMatch(error?.message || '', /Too many references|Continue turns/);
   assert.equal(sent.length, 1);
-  assert.equal(JSON.parse(sent[0].body).imageUrls.length, 9);
+  assert.equal(JSON.parse(sent[0].body).imageUrls.length, 30);
 });
 
 test('three Continue videos of another ratio stop before the third frame is extracted', async () => {

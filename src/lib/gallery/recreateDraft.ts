@@ -1,5 +1,5 @@
-import type { GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson } from '../../types.js';
-import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getPromptEnhancementTarget } from '../../types.js';
+import type { GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson, VideoOperation } from '../../types.js';
+import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getActiveVideoModel, getPromptEnhancementTarget } from '../../types.js';
 import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptHistory.js';
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
@@ -51,8 +51,10 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
   const imageModel = getActiveImageModel(savedImageModel);
   const provider = media.generationProvider === 'codex' ? undefined : media.generationProvider;
   const mode = media.mediaType === 'video' ? 'video' : 'image';
-  const videoModel = media.videoModel || DEFAULT_VIDEO_MODEL;
-  const operation = media.videoOperation || 'generate';
+  const videoModel = getActiveVideoModel(media.videoModel);
+  const operation: VideoOperation = media.videoOperation === 'reference_edit'
+    ? ((media.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+    : (media.videoOperation || 'generate');
   const evoH3 = videoModel === 'minimax-h3' && media.generationProvider === 'evolink';
   const duration = media.videoDuration ?? media.videoOutputDuration;
   const magi = mode === 'video' && videoModel === 'magi-2';
@@ -104,7 +106,7 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
     referenceAudios: media.referenceAudios || [],
     mode,
     videoModel,
-    videoProvider: mode === 'video' ? provider : undefined,
+    videoProvider: mode === 'video' && videoModel === (media.videoModel || DEFAULT_VIDEO_MODEL) ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
     ...(happyWanOptions ? { happyWanOptions } : {}),
     falSeedanceOptions: isSeedanceModel(videoModel) ? media.falSeedanceOptions : undefined,

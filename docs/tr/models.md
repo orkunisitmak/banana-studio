@@ -26,7 +26,6 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
 | Görsel | Seedream 5.5 | fal.ai |
-| Video | Seedance 2.0 | fal.ai → EvoLink → OpenRouter |
 | Video | Seedance 2.5 | fal.ai → EvoLink → OpenRouter |
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
@@ -51,7 +50,6 @@ Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliği
 
 | Model | Sağlayıcıya veya işleme göre farklar |
 | --- | --- |
-| **Seedance 2.0** | Tüm rotalarda metin, ilk/son kare ve görsel referansları kullanılabilir. fal.ai ile EvoLink video ve ses referanslarını da kabul eder. Sabit süre: 4–15 saniye. |
 | **Seedance 2.5** | fal.ai **US**, EvoLink **Relaxed** rotasını kullanır. İkisinde de üretimin yanı sıra Edit ve Extend bulunur. fal'daki 480p taslak, nihai 4K çıktı değildir. OpenRouter metin, ilk/son kare ve en fazla dokuz görsel referans kabul eder; 480p/720p ve sabit 4–30 saniye seç. OpenRouter'da video/ses referansı, Edit veya Extend yoktur. |
 | **MiniMax H3 Max** | EvoLink metinden, ilk/son kareden veya referanstan üretimi 480p/768p ve 5–15 saniyede destekler. Extend, Lip Sync veya Recast için fal.ai seç. |
 | **Gemini Omni 1.2 Flash** | Yalnızca fal.ai. Metinden, karelerden veya referanslardan üretir. Edit, Extend ve Upscale kaynak video üzerinde çalışır; Upscale prompt almadan çözünürlüğü artırır. |

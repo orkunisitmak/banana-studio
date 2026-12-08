@@ -126,13 +126,16 @@ try {
  const footage='https://www.youtube.com/watch?v=abcdefghijk';
  const analysis=await post('/api/gemini-generate',{model:'gemini-4-hydrogen',contents:{parts:[{fileData:{fileUri:footage}},{text:'Describe a visible event.'}]},config:{thinkingConfig:{thinkingLevel:'HIGH'},mediaResolution:'MEDIA_RESOLUTION_LOW'}});
  assert.equal(analysis.status,200,JSON.stringify(analysis.body));assert.equal(analysis.body.text,'Synthetic footage observation.');
- for(const [model,provider] of [['seedance-2.0','fal'],['seedance-2.5','fal'],['seedance-2.5','openrouter']]){
+ for(const [model,provider] of [['seedance-2.5','fal'],['seedance-2.5','openrouter']]){
   await setKeys(provider);await setRoute(model,provider);
   const result=await post('/api/seedance-video',{videoModel:model,mode:'image_to_video',prompt:'A transition between first and last frames.',duration:8,quality:'720p',aspectRatio:provider==='openrouter'?'16:9':'adaptive',imageUrls:['https://example.invalid/first.png','https://example.invalid/last.png']});assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.provider,provider);
   await setRoute(model,'off'); // Switching off stops new work, not recovery.
   const status=await(await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId),{headers:{Cookie:cookie}})).json();assert.equal(status.status,'SUCCEEDED');
   const foreign=await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId.replace('synthetic-video','unowned-task')),{headers:{Cookie:cookie}});assert.equal(foreign.status,404);
  }
+ await setKeys('fal');
+ const retiredVideo=await post('/api/seedance-video',{videoModel:'seedance-2.0',provider:'fal',mode:'text_only',prompt:'Retired model request.',duration:5,quality:'720p',aspectRatio:'16:9'});
+ assert.equal(retiredVideo.status,400,JSON.stringify(retiredVideo.body));
  for(const [model,provider,endpoint,mode,settings,idSuffix] of [
   ['gemini-omni-1.2-flash','fal','fal-h3-video','text_to_video',{resolution:'720p',duration:5,aspectRatio:'16:9'}],
   ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true}],
@@ -178,7 +181,7 @@ try {
  assert.ok(textCalls.every(call=>call.input.provider.allow_fallbacks===false));
  const footageCalls=calls.filter(call=>call.kind==='footage');assert.equal(footageCalls.length,1);
  assert.equal(footageCalls[0].input.contents[0].parts[0].fileData.fileUri,footage);
- const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,8);
+ const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,7);
  assert.ok(videos.some(call=>call.target==='https://queue.fal.run/alibaba/happy-wan/prime/text-to-video'&&!Object.hasOwn(call.input,'tier')));
  assert.deepEqual(videos.filter(call=>new URL(call.target).hostname==='api.evolink.ai').map(call=>call.input.model),['minimax-h3-max-text-to-video','magi-2-text-to-video']);
  console.log('Local model defaults, explicit provider choices, exact brainstorm batches, native footage analysis, owned recovery and no paid fallback passed.');

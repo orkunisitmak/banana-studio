@@ -10,7 +10,7 @@ import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
 import { AdminPanel } from './components/AdminPanel';
 import { useToast } from './components/Toast';
-import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, isEnhancedPromptStale } from './types';
+import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
 import { resumeOpenAIImage, recoverOpenAIImage } from './services/openaiImageService';
@@ -339,13 +339,19 @@ const AuthorizedWorkspace: React.FC<{
 
         const normalizedTemplates = (savedTemplates || []).map(template => {
           const imageModel = resolveImageModel(template.config?.imageModel);
+          const videoModel = template.config?.videoModel ? getActiveVideoModel(template.config.videoModel) : template.config?.videoModel;
+          const videoOperation = template.config?.videoOperation === 'reference_edit'
+            ? ((template.config.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+            : (template.config?.videoOperation || 'generate');
           return {
             ...template,
             config: {
               ...template.config,
               imageModel,
               imageProvider: imageModel === template.config?.imageModel ? template.config?.imageProvider : undefined,
-              videoOperation: template.config?.videoOperation || 'generate',
+              videoModel,
+              videoProvider: videoModel === template.config?.videoModel ? template.config?.videoProvider : undefined,
+              videoOperation,
               videoPromptExpansionMode: template.config?.videoPromptExpansionMode || 'balanced',
             },
           };
@@ -1928,8 +1934,13 @@ const AuthorizedWorkspace: React.FC<{
   const handleSelectTemplate = (template: Template) => {
     try {
       const imageModel = resolveImageModel(template.config.imageModel ?? config.imageModel);
+      const videoModel = getActiveVideoModel(template.config.videoModel ?? config.videoModel);
+      const videoProvider = videoModel === (template.config.videoModel ?? config.videoModel) ? template.config.videoProvider : undefined;
+      const videoOperation = template.config.videoOperation === 'reference_edit'
+        ? ((template.config.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+        : template.config.videoOperation;
       const merged = mergePersonReferenceInputs(template.config.referenceImages || [], config.referenceImages || [], template.config.prompt, config.prompt, template.config.personGroups, config.personGroups);
-      const target = { ...template.config, imageModel, referenceImages: merged.references };
+      const target = { ...template.config, imageModel, videoModel, videoProvider, videoOperation, referenceImages: merged.references };
       const limit = getReferenceImageLimit(target);
       if (merged.references.length > limit) throw new Error(`Bu şablonla toplam ${merged.references.length} referans oluyor. Önce referans sayısını ${limit} veya altına indir.`);
       recreateLoadIdRef.current += 1;
@@ -1950,6 +1961,9 @@ const AuthorizedWorkspace: React.FC<{
         referenceImages: merged.references,
         personGroups: merged.personGroups,
         imageModel,
+        videoModel,
+        videoProvider,
+        videoOperation,
         count: config.count
       });
       setPromptLoadVersion(version => version + 1);

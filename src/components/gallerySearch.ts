@@ -1,4 +1,4 @@
-import { getImageModelLabel, VIDEO_MODEL_OPTIONS, type Folder, type GeneratedMedia } from '../types';
+import { getImageModelLabel, getVideoModelLabel, type Folder, type GeneratedMedia } from '../types';
 import { normalizeSearch } from '../lib/normalizeSearch';
 import { cleanPersonName, getPersonId } from '../lib/references/personReferences';
 import { getHappyWanLabel, HAPPY_WAN_MODEL, resolveHappyWanTier } from '../lib/video/happyWan';
@@ -70,7 +70,7 @@ export const buildGallerySearchIndex = (folders: Folder[], media: GeneratedMedia
     const modelLabel = type === 'video'
       ? model === HAPPY_WAN_MODEL
         ? getHappyWanLabel(resolveHappyWanTier(item.happyWanOptions, item.falEndpoint))
-        : VIDEO_MODEL_OPTIONS.find(option => option.value === model)?.label || model
+        : model ? getVideoModelLabel(model) : ''
       : model ? getImageModelLabel(model) : '';
     const location = locate(item.folderId);
     const names = getSearchPeople(item);
@@ -126,7 +126,7 @@ export const getSearchFacets = (index: GallerySearchEntry[]) => {
     entry.people.forEach(name => people.set(normalizeSearch(name), name));
     if (entry.model) {
       const facetLabel = entry.type === 'video'
-        ? VIDEO_MODEL_OPTIONS.find(option => option.value === entry.model)?.label || entry.modelLabel
+        ? getVideoModelLabel(entry.model) || entry.modelLabel
         : entry.modelLabel;
       models.set(entry.model, facetLabel);
     }

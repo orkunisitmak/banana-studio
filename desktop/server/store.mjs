@@ -83,7 +83,7 @@ export class LocalWorkspace {
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;
     const routes = this.setting('providerRoutes');
-    if (routes && (Object.hasOwn(routes,'gpt-image-2.5-sunburst') || Object.keys(routes).some(id => upgradeModelId(id) !== id))) this.setting('providerRoutes',upgradeProviderPreferences(routes));
+    if (routes && (Object.hasOwn(routes,'gpt-image-2.5-sunburst') || Object.hasOwn(routes,'seedance-2.0') || Object.keys(routes).some(id => upgradeModelId(id) !== id))) this.setting('providerRoutes',upgradeProviderPreferences(routes));
     this.user={id:identity.userId,email:'local@example.invalid',email_confirmed_at:'2026-01-01T00:00:00Z'};
     this.put('profiles',this.user.id,{...this.user,display_name:'My workspace',role:'admin'});
     this.put('authorized_emails','local',{id:'local',email:this.user.email,is_active:true});

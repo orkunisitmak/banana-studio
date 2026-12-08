@@ -6,24 +6,23 @@ export type SeedanceRequest = { videoModel: string; mode: string; prompt?: strin
 // The app and EvoLink call a prompt-only task `text_only`; fal names its route text-to-video.
 const routeMode = (mode: string) => mode === 'text_only' ? 'text_to_video' : mode;
 export function seedanceProviderError(provider: AIProvider, body: SeedanceRequest): string | undefined {
-  const newer = body.videoModel === 'seedance-2.5';
-  if (!['seedance-2.0','seedance-2.5'].includes(body.videoModel)) return 'Unsupported Seedance model.';
+  if (body.videoModel !== 'seedance-2.5') return 'Unsupported Seedance model.';
+  if (body.referenceEditMode) return 'Unsupported video operation.';
   if (!['text_to_video','image_to_video','reference_to_video','video_edit','video_extend'].includes(routeMode(body.mode))) return 'Unsupported video operation.';
-  if (body.mode.startsWith('video_') && !newer) return 'Video editing and extension require Seedance 2.5.';
   const counts = [body.imageUrls?.length || 0, body.videoUrls?.length || 0, body.audioUrls?.length || 0];
   if (routeMode(body.mode) === 'text_to_video' && counts.some(Boolean)) return 'Text-to-video does not accept references.';
-  if (counts.some((n, i) => n > (body.mode === 'image_to_video' ? [2,0,0] : newer ? [30,10,10] : [9,3,3])[i]) || counts.reduce((a,b) => a+b,0) > (newer ? 50 : 12)) return 'Too many references for this video mode.';
+  if (counts.some((n, i) => n > (body.mode === 'image_to_video' ? [2,0,0] : [30,10,10])[i]) || counts.reduce((a,b) => a+b,0) > 50) return 'Too many references for this video mode.';
   if (body.mode === 'image_to_video' && !counts[0]) return 'Choose a first frame.';
-  if (body.mode === 'reference_to_video' && !counts[0] && !counts[1] && (!newer || !counts[2])) return 'References mode needs an image or video.';
+  if (body.mode === 'reference_to_video' && !counts[0] && !counts[1] && !counts[2]) return 'References mode needs an image, video or audio clip.';
   if (body.mode.startsWith('video_') && !counts[1]) return 'This operation needs a source video.';
-  const auto = body.duration === -1 && (newer || provider === 'fal');
-  if (!Number.isInteger(body.duration) || (!auto && (body.duration < 4 || body.duration > (newer ? 30 : 15)))) return 'Choose a supported video duration.';
+  const auto = body.duration === -1;
+  if (!Number.isInteger(body.duration) || (!auto && (body.duration < 4 || body.duration > 30))) return 'Choose a supported video duration.';
   if (!['480p','720p','1080p','4K'].includes(body.quality) || provider === 'openrouter' && body.quality === '4K') return 'Unsupported video resolution.';
   if (!['adaptive','16:9','9:16','1:1','4:3','3:4','21:9'].includes(body.aspectRatio)) return 'Unsupported video aspect ratio.';
   if (provider === 'openrouter') {
-    if (body.mode.startsWith('video_') || counts[1] || counts[2] || body.referenceEditMode) return 'OpenRouter supports text, first/last frames and image references here. Choose fal.ai or EvoLink in AI settings for video/audio references, Edit or Extend.';
+    if (body.mode.startsWith('video_') || counts[1] || counts[2]) return 'OpenRouter supports text, first/last frames and image references here. Choose fal.ai or EvoLink in AI settings for video/audio references, Edit or Extend.';
     if (body.duration === -1) return 'OpenRouter requires a fixed duration. Choose 4–30 seconds or use fal.ai / EvoLink for Auto.';
-    if (newer && body.quality === '1080p') return 'Seedance 2.5 on OpenRouter supports 480p and 720p. Choose 720p or use fal.ai / EvoLink for 1080p.';
+    if (body.quality === '1080p') return 'Seedance 2.5 on OpenRouter supports 480p and 720p. Choose 720p or use fal.ai / EvoLink for 1080p.';
     if (body.aspectRatio === 'adaptive') return 'Choose an aspect ratio for OpenRouter.';
     if (counts[0] > 9) return 'Use up to 9 image references with this OpenRouter route.';
   }

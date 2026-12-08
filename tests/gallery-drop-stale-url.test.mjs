@@ -50,7 +50,7 @@ const exp = await bundle('src/components/Controls.tsx', [{ name: 'probe', setup(
     export const uploadVideoBlobToPublicUrl = async () => '';` }));
 } }]);
 const React = req('react'); const { renderToStaticMarkup } = req('react-dom/server');
-const config = { prompt: '', count: 1, aspectRatio: '1:1', resolution: '1K', imageModel: 'gemini-3-pro-image-preview', referenceImages: [], referenceVideos: [], referenceAudios: [], mode: 'image', videoModel: 'seedance-2.0', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: 'standard', videoDuration: 5, audioEnabled: false, videoPromptExpansionMode: 'off' };
+const config = { prompt: '', count: 1, aspectRatio: '1:1', resolution: '1K', imageModel: 'gemini-3-pro-image-preview', referenceImages: [], referenceVideos: [], referenceAudios: [], mode: 'image', videoModel: 'seedance-2.5', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: 'standard', videoDuration: 5, audioEnabled: false, videoPromptExpansionMode: 'off' };
 const updates = [];
 const props = { config, onChange: u => updates.push(typeof u === 'function' ? u(config) : u), onGenerate() {}, activeRequests: 0, templates: [], onSaveTemplate() {}, onUpdateTemplate() {}, onDeleteTemplate() {}, onSelectTemplate() {} };
 const handlers = captureProps(() => renderToStaticMarkup(React.createElement(exp.Controls, props)), (t, p) => t === 'div' && p?.onDrop || t === 'button' && p?.onDrop);

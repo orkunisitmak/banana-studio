@@ -34,7 +34,7 @@ import { enhancePrompt, enhanceVideoPrompt } from '../services/geminiService';
 import { compressImage, refreshMediaAccessUrl, estimateBase64Size, saveReferenceImage, getReferenceGallery, deleteReferenceImage, uploadVideoBlobToPublicUrl } from '../services/storageService';
 import { YouTubeChannelRef } from './YouTubeChannelRef';
 import { resolveTextModelPreferences } from '../lib/prompts/textModels';
-import { getImageModelLabel, getTextModelLabel, TEXT_MODEL_OPTIONS } from '../types';
+import { getImageModelLabel, getTextModelLabel, getVideoModelLabel, TEXT_MODEL_OPTIONS } from '../types';
 import { createPromptPreparation } from '../lib/prompts/promptPreparation';
 import type { TextTaskStage } from '../services/geminiClient';
 import { getBrainstormSampleError, type BrainstormGenerationRequest, type BrainstormGenerationMode } from '../lib/brainstorm/brainstormGeneration';
@@ -59,7 +59,7 @@ import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, getHappyWanTi
 import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
 import { clearImageEditSelection, getImageOperation, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
 import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES, SEEDANCE_DURATION_OPTIONS, seedanceDraftDuration, seedanceMode } from '../lib/video/seedance';
-import { FAL_SEEDANCE_20_MODEL, FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, estimateFalSeedance20Usd, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
+import { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
 import type { FalSeedanceOptions } from '../types';
 interface ControlsProps {
   config: GenerationConfig;
@@ -87,12 +87,10 @@ const falDurations = (max: number) => [
   ...Array.from({ length: max - 3 }, (_, i) => ({ label: `${max - i}s`, value: String(max - i) })),
 ];
 const falSeedanceDurations = falDurations(falSeedanceLimits(FAL_SEEDANCE_MODEL).outputSeconds);
-const falSeedance20Durations = falDurations(falSeedanceLimits(FAL_SEEDANCE_20_MODEL).outputSeconds);
 const falSeedanceActions = [
-  { label: 'Generate', value: 'generate' }, { label: 'Reference to video', value: 'reference_edit' },
+  { label: 'Generate', value: 'generate' },
   { label: 'Edit source video', value: 'edit' }, { label: 'Extend source video', value: 'extend' },
 ];
-const falSeedance20Actions = falSeedanceActions.filter(({ value }) => value === 'generate' || value === 'reference_edit');
 
 const seedreamActions = [
   { label: 'Text to image', value: 'text-to-image' }, { label: 'Edit images', value: 'edit' }, { label: 'Layerize', value: 'layerize' },
@@ -450,7 +448,10 @@ export const Controls: React.FC<ControlsProps> = ({
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
   const selectedModel = config.mode === 'video' ? selectedVideoModel : config.imageModel;
   const { settings, route: providerRoute } = useProviderWorkspace(selectedModel);
-  const enabled = (model: string) => !settings.loading && !settings.error && settings.preferences[model] !== 'off';
+  const isActiveModel = (model: string) => IMAGE_MODEL_OPTIONS.some(option => option.value === model)
+    || VIDEO_MODEL_OPTIONS.some(option => option.value === model)
+    || TEXT_MODEL_OPTIONS.some(option => option.value === model);
+  const enabled = (model: string) => !settings.loading && !settings.error && settings.preferences[model] !== 'off' && isActiveModel(model);
   const imageModelOptions = IMAGE_MODEL_OPTIONS.filter(option => enabled(option.value));
   const videoModelOptions = VIDEO_MODEL_OPTIONS.filter(option => enabled(option.value)).map(option => {
     if (option.value !== 'seedance-2.5') return option;
@@ -725,8 +726,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const currentReferenceVideos = config.referenceVideos || [];
   const currentReferenceAudios = config.referenceAudios || [];
   const isFalSeedance = config.mode === 'video' && providerRoute.provider === 'fal' && isFalSeedanceModel(config.videoModel);
-  const isFalSeedance20 = isFalSeedance && config.videoModel === FAL_SEEDANCE_20_MODEL;
-  const supportsSeedanceFrames = config.videoModel === 'seedance-2.5' || isFalSeedance;
+  const supportsSeedanceFrames = config.videoModel === 'seedance-2.5';
   const falCaps = isFalSeedance && isFalSeedanceModel(config.videoModel) ? falSeedanceLimits(config.videoModel) : undefined;
   const falMode = isFalSeedance ? seedanceMode(config.referenceImages, currentReferenceVideos, currentReferenceAudios, config.videoOperation) : undefined;
   const falOptions = config.falSeedanceOptions || {};
@@ -761,9 +761,8 @@ export const Controls: React.FC<ControlsProps> = ({
   useLayoutEffect(() => { attachLimitsRef.current = { images: maxReferenceImages, audios: maxReferenceAudios, videos: maxReferenceVideos, config }; });
   const hasStaleEnhancedPrompt = h3PromptSupported && isEnhancedPromptStale(config);
 
-  const formatVideoModel = (model?: VideoModelId) => VIDEO_MODEL_OPTIONS.find(option => option.value === model)?.label || 'Video';
-  const formatVideoOperation = (operation?: VideoPromptIntent) => operation === 'upscale' ? 'Upscale' : operation === 'reference_edit'
-    ? 'Ref Edit'
+  const formatVideoModel = (model?: VideoModelId) => model ? getVideoModelLabel(model) : 'Video';
+  const formatVideoOperation = (operation?: VideoPromptIntent) => operation === 'upscale' ? 'Upscale'
     : operation === 'edit'
       ? 'Edit'
       : operation === 'continue'
@@ -788,8 +787,8 @@ export const Controls: React.FC<ControlsProps> = ({
     const config = { ...latestConfigRef.current, videoProvider };
     if (videoProvider === 'openrouter' && isSeedanceModel(videoModel)) {
       onChange({ ...config, videoModel, videoOperation: 'generate', happyWanOptions: undefined, videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
-        videoQuality: config.videoQuality === '480p' || (videoModel === 'seedance-2.0' && config.videoQuality === '1080p') ? config.videoQuality : '720p',
-        videoDuration: Math.max(4, Math.min(Math.round(config.videoDuration || 5), videoModel === 'seedance-2.5' ? 30 : 15)) as VideoDuration });
+        videoQuality: config.videoQuality === '480p' ? config.videoQuality : '720p',
+        videoDuration: Math.max(4, Math.min(Math.round(config.videoDuration || 5), 30)) as VideoDuration });
       return;
     }
     if (videoModel === MAGI2_MODEL) {
@@ -838,22 +837,18 @@ export const Controls: React.FC<ControlsProps> = ({
       return;
     }
     if (videoProvider === 'fal' && isFalSeedanceModel(videoModel)) {
-      const standard20 = videoModel === FAL_SEEDANCE_20_MODEL;
       const continuation = currentReferenceVideos.find(video => video.isContinuation);
       const operation = getVideoPromptIntent(config);
-      const videoOperation = standard20
-        ? operation === 'edit' || operation === 'reference_edit' ? 'reference_edit' : 'generate'
-        : operation === 'continue' ? 'extend' : operation === 'upscale' ? 'generate' : operation;
+      const videoOperation = operation === 'continue' ? 'extend' : operation === 'upscale' || operation === 'reference_edit' ? 'generate' : operation;
       const videos = continuation
         ? [{ ...continuation, isContinuation: false }, ...currentReferenceVideos.filter(video => video !== continuation)]
         : currentReferenceVideos;
       const mode = seedanceMode(config.referenceImages, videos, currentReferenceAudios, videoOperation);
       const seconds = config.videoDuration;
       onChange({ ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined, happyWanOptions: undefined,
-        falSeedanceOptions: standard20 ? { bitrateMode: falOptions.bitrateMode, codec: falOptions.codec, returnLastFrame: falOptions.returnLastFrame } : config.falSeedanceOptions,
-        videoQuality: !standard20 && falOptions.draft ? '480p' : FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality) ? config.videoQuality : '720p',
+        videoQuality: falOptions.draft ? '480p' : FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality) ? config.videoQuality : '720p',
         videoDuration: mode === 'video_edit' || seconds === -1 || !Number.isFinite(seconds) ? -1 : Math.max(4, Math.min(falSeedanceLimits(videoModel).outputSeconds, Math.round(seconds))),
-        videoAspectRatio: !standard20 && (mode === 'image_to_video' || mode === 'video_edit' || mode === 'video_extend') ? 'adaptive' : config.videoAspectRatio,
+        videoAspectRatio: mode === 'image_to_video' || mode === 'video_edit' || mode === 'video_extend' ? 'adaptive' : config.videoAspectRatio,
       });
       return;
     }
@@ -867,11 +862,7 @@ export const Controls: React.FC<ControlsProps> = ({
       ? config.videoOperation === 'reference_edit'
         ? isFalSeedance ? 'generate' : 'edit'
         : config.videoOperation === 'upscale' ? 'generate' : (config.videoOperation || 'generate')
-      : videoModel === 'seedance-2.0'
-        ? config.videoOperation === 'edit' || config.videoOperation === 'reference_edit'
-          ? 'reference_edit'
-          : 'generate'
-        : 'generate';
+      : 'generate';
     const nextConfig: GenerationConfig = {
       ...config,
       videoModel,
@@ -1062,10 +1053,6 @@ export const Controls: React.FC<ControlsProps> = ({
     }
     if (seedanceLimits && files.some(file => file.size > seedanceLimits.videoMB * 1024 * 1024)) {
       setAttachmentError(`Seedance reference videos must be ${seedanceLimits.videoMB} MB or smaller.`);
-      return;
-    }
-    if (isFalSeedance20 && falCaps && currentReferenceVideos.reduce((total, video) => total + (video.size || 0), 0) + files.reduce((total, file) => total + file.size, 0) >= falCaps.videoMB * 1024 ** 2) {
-      setAttachmentError(`Reference videos together must be under ${falCaps.videoMB} MB.`);
       return;
     }
     if (isEvoH3 && files.some(file => file.size > 50 * 1024 * 1024)) {
@@ -2374,7 +2361,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const selectedVideoIntent = getVideoPromptIntent(config);
 
   const isH3ImageToVideo = h3UsesImageFrames && config.referenceImages.length > 0;
-  const sourceFrameRatio = supportsSeedanceFrames && !isFalSeedance20 && providerRoute.provider !== 'openrouter'
+  const sourceFrameRatio = supportsSeedanceFrames && providerRoute.provider !== 'openrouter'
     && selectedVideoOperation === 'generate'
     && config.referenceImages.length > 0
     && config.referenceImages.every(image => image.isFirstFrame || image.isLastFrame)
@@ -2392,25 +2379,19 @@ export const Controls: React.FC<ControlsProps> = ({
       referenceImages: input === 'frames'
         ? assignSeedanceFrames(current.referenceImages)
         : current.referenceImages.map(image => ({ ...image, isFirstFrame: false, isLastFrame: false })),
-      videoAspectRatio: input === 'frames' && !isFalSeedance20 && providerRoute.provider !== 'openrouter' ? 'adaptive' : current.videoAspectRatio,
+      videoAspectRatio: input === 'frames' && providerRoute.provider !== 'openrouter' ? 'adaptive' : current.videoAspectRatio,
     }));
   };
   const omniMode = getOmniMode(config);
   const videoOperationOptions = selectedVideoModel === OMNI_MODEL ? OMNI_OPERATIONS
     : selectedVideoModel === HAPPY_WAN_MODEL ? HAPPY_WAN_OPERATIONS
-    : isFalSeedance20 ? falSeedance20Actions : isFalSeedance ? falSeedanceActions
-    : (selectedVideoModel === 'seedance-2.0'
-    ? [
-        { label: 'Generate', value: 'generate' },
-        { label: 'Ref Edit', value: 'reference_edit' },
-        { label: 'Continue', value: 'continue', disabled: !currentReferenceVideos.length },
-      ]
+    : isFalSeedance ? falSeedanceActions
     : [
         { label: 'Generate', value: 'generate' },
         { label: 'Edit', value: 'edit' },
         { label: 'Continue', value: 'continue', disabled: !currentReferenceVideos.length },
         { label: 'Extend', value: 'extend' },
-      ]).map(option => providerRoute.provider === 'openrouter' && option.value !== 'generate' ? { ...option, disabled: true } : option);
+      ].map(option => providerRoute.provider === 'openrouter' && option.value !== 'generate' ? { ...option, disabled: true } : option);
   const aspectRatioOptions = [ { label: '1:1', value: '1:1' }, { label: '3:4', value: '3:4' }, { label: '4:3', value: '4:3' }, { label: '9:16', value: '9:16' }, { label: '16:9', value: '16:9' } ];
   const resolutionOptions = [ { label: '1K', value: '1K' }, { label: '2K', value: '2K' }, { label: '4K', value: '4K' } ];
   const videoAspectRatioOptions = usesSourceFrameAspectRatio
@@ -2419,21 +2400,21 @@ export const Controls: React.FC<ControlsProps> = ({
       ? selectedVideoOperation === 'generate' ? OMNI_ASPECT_RATIOS.map(value => ({ label: value, value })) : [{ label: 'Source', value: 'adaptive' }]
     : selectedVideoModel === 'minimax-h3'
       ? h3State.capabilities.aspectRatios.map(value => ({ label: value === 'adaptive' || value === 'auto' ? 'Source / adaptive' : value, value: value === 'auto' ? 'adaptive' : value }))
-      : selectedVideoOperation === 'generate' || selectedVideoOperation === 'reference_edit'
+      : selectedVideoOperation === 'generate'
         ? VIDEO_ASPECT_RATIO_OPTIONS.filter(o => providerRoute.provider !== 'openrouter' || o.value !== 'adaptive').map(o => ({ label: o.label, value: o.value }))
         : [{ label: 'Source', value: 'adaptive' }];
   const videoQualityOptions = selectedVideoModel === OMNI_MODEL
     ? (selectedVideoOperation === 'upscale' ? OMNI_UPSCALE_QUALITIES : OMNI_QUALITIES).map(value => ({ label: value, value }))
     : selectedVideoModel === 'minimax-h3'
     ? h3State.capabilities.resolutions.map(value => ({ label: value, value: value.toLowerCase() === '2k' ? '2K' : value.toLowerCase() }))
-    : isFalSeedance ? !isFalSeedance20 && falOptions.draft ? [{ label: '480p (draft)', value: '480p' }] : falSeedanceQualities
-    : SEEDANCE_QUALITIES.filter(value => providerRoute.provider !== 'openrouter' || value !== '4K' && (value !== '1080p' || selectedVideoModel !== 'seedance-2.5')).map(value => ({ label: value, value }));
+    : isFalSeedance ? falOptions.draft ? [{ label: '480p (draft)', value: '480p' }] : falSeedanceQualities
+    : SEEDANCE_QUALITIES.filter(value => providerRoute.provider !== 'openrouter' || (value !== '4K' && value !== '1080p')).map(value => ({ label: value, value }));
   const videoDurationOptions = selectedVideoModel === OMNI_MODEL
     ? omniMode === 'edit' || omniMode === 'upscale'
       ? [{ label: 'Auto (source)', value: '-1' }]
       : getOmniDurationOptions(omniMode, !!getOmniFrames(config.referenceImages).end).map(value => ({ label: omniMode === 'extend' ? `+${value}s` : `${value}s`, value: String(value) }))
     : selectedVideoOperation === 'edit' ? [{ label: 'Auto (source)', value: '-1' }]
-    : isFalSeedance20 ? falSeedance20Durations : isFalSeedance ? falSeedanceDurations
+    : isFalSeedance ? falSeedanceDurations
     : isSeedanceModel(selectedVideoModel) ? SEEDANCE_DURATION_OPTIONS[selectedVideoModel].filter(o => providerRoute.provider !== 'openrouter' || o.value !== '-1') : [];
   const isVideoMode = config.mode === 'video';
 
@@ -2462,10 +2443,10 @@ export const Controls: React.FC<ControlsProps> = ({
     const sourceRatio = config.mode === 'video' && (sourceFrameRatio || evoSourceAction || falMode === 'video_edit' || falMode === 'video_extend');
     const videoAspectRatio = sourceRatio ? 'adaptive' : config.videoAspectRatio;
     const videoDuration = falMode === 'video_edit' || (evoSourceAction && config.videoOperation === 'edit') ? -1 : config.videoDuration;
-    const videoQuality = isFalSeedance && !isFalSeedance20 && falOptions.draft ? '480p' : config.videoQuality;
+    const videoQuality = isFalSeedance && falOptions.draft ? '480p' : config.videoQuality;
     if (videoAspectRatio !== config.videoAspectRatio || videoDuration !== config.videoDuration || videoQuality !== config.videoQuality)
       onChange({ ...config, videoAspectRatio, videoDuration, videoQuality });
-  }, [config, isDraftLoading, providerRoute.provider, sourceFrameRatio, falMode, isFalSeedance, isFalSeedance20, falOptions.draft, onChange]);
+  }, [config, isDraftLoading, providerRoute.provider, sourceFrameRatio, falMode, isFalSeedance, falOptions.draft, onChange]);
 
   // Only reconcile the composer; a gallery job always retains its original route.
   useEffect(() => {
@@ -2597,15 +2578,13 @@ export const Controls: React.FC<ControlsProps> = ({
         undefined,
       )
     : null;
-  const videoUsd = isFalSeedance20 ? estimateFalSeedance20Usd(config) : videoCost?.usd;
+  const videoUsd = videoCost?.usd;
   const videoCostLabel = videoUsd != null ? `$${videoUsd.toFixed(2)}${isOmniVideoConfig && selectedVideoOperation !== 'upscale' ? ' + tokens' : ''}` : null;
   const videoActionLabel = isH3VideoConfig
     ? h3State.mode === 'lip_sync' ? 'Lip Sync' : h3State.mode === 'recast' ? 'Recast' : h3State.mode === 'relight' ? 'Relight' : h3State.mode === 'extend_video' ? 'Extend' : h3State.mode === 'insert_video' ? 'Insert' : 'Generate'
     : selectedVideoOperation === 'edit'
     ? 'Edit'
-    : selectedVideoOperation === 'reference_edit'
-      ? isFalSeedance ? 'Generate from references' : 'Ref Edit'
-      : selectedVideoOperation === 'extend'
+    : selectedVideoOperation === 'extend'
         ? 'Extend'
         : selectedVideoOperation === 'upscale' ? 'Upscale' : getVideoPromptIntent(config) === 'continue' ? 'Continue' : 'Generate';
 
@@ -3049,9 +3028,7 @@ export const Controls: React.FC<ControlsProps> = ({
                         setTimeout(() => setMentionState(prev => ({ ...prev, active: false })), 200);
                     }}
                     placeholder={!h3PromptSupported ? promptDisabledMessage : isVideoMode
-                      ? selectedVideoOperation === 'reference_edit'
-                        ? "Describe the requested change while preserving the people, setting, motion, and visual continuity from @VIDEO_1..."
-                        : selectedVideoOperation === 'edit'
+                      ? selectedVideoOperation === 'edit'
                         ? "Describe what to remove, replace, or restyle in the source video..."
                         : selectedVideoOperation === 'extend'
                           ? "Describe how the source video should continue forward or backward..."
@@ -3563,7 +3540,7 @@ export const Controls: React.FC<ControlsProps> = ({
                   <>
                     <Dropdown label="Model" value={selectedVideoModel} options={videoModelOptions} onSelect={(val: VideoModelId) => updateVideoModel(val)} icon={Video} compact />
                     {isH3VideoConfig && <Dropdown label="H3 Max action" value={h3State.available ? h3State.mode : 'Choose action'} options={H3_MAX_MODE_OPTIONS} onSelect={updateH3Mode} icon={Film} compact />}
-                    {(selectedVideoModel === 'seedance-2.0' || supportsSeedanceFrames || selectedVideoModel === OMNI_MODEL || selectedVideoModel === HAPPY_WAN_MODEL) && (
+                    {(supportsSeedanceFrames || selectedVideoModel === OMNI_MODEL || selectedVideoModel === HAPPY_WAN_MODEL) && (
                       <Dropdown label="Action" value={selectedVideoIntent} options={videoOperationOptions} onSelect={(val: VideoPromptIntent) => updateVideoOperation(val)} icon={Film} compact />
                     )}
                     {supportsSeedanceFrames && selectedVideoOperation === 'generate' && config.referenceImages.length > 0 && (
@@ -3581,13 +3558,13 @@ export const Controls: React.FC<ControlsProps> = ({
                     </> : <Dropdown label="Duration" value={String(config.videoDuration)} options={videoDurationOptions} onSelect={(val: string) => updateConfig('videoDuration', Number(val) as VideoDuration)} icon={Clock} compact />}
                     {falMode && <>
                       <Dropdown label="Audio" value={config.audioEnabled === false ? 'off' : 'on'} options={[{ label: 'Generate audio', value: 'on' }, { label: 'Silent video', value: 'off' }]} onSelect={value => updateConfig('audioEnabled', value === 'on')} icon={Volume2} compact />
-                      {!isFalSeedance20 && <Dropdown label="Draft preview" value={falOptions.draft ? 'draft' : 'full'} options={[{ label: 'Full render', value: 'full' }, { label: 'Draft (480p)', value: 'draft' }]} onSelect={value => updateFalOptions({ draft: value === 'draft' })} compact />}
+                      <Dropdown label="Draft preview" value={falOptions.draft ? 'draft' : 'full'} options={[{ label: 'Full render', value: 'full' }, { label: 'Draft (480p)', value: 'draft' }]} onSelect={value => updateFalOptions({ draft: value === 'draft' })} compact />
                       <Dropdown label="Bitrate" value={falOptions.bitrateMode || 'standard'} options={[{ label: 'Standard bitrate', value: 'standard' }, { label: 'High bitrate', value: 'high' }]} onSelect={bitrateMode => updateFalOptions({ bitrateMode })} compact />
                       <Dropdown label="Codec" value={falOptions.codec || 'auto'} options={[{ label: 'Auto codec', value: 'auto' }, { label: 'H.264', value: 'H264' }, { label: 'H.265', value: 'H265' }]} onSelect={codec => updateFalOptions({ codec })} compact />
-                      {!isFalSeedance20 && <Dropdown label="Output format" value={falOptions.outputFormat || 'mp4'} options={[{ label: 'MP4', value: 'mp4' }, { label: 'MOV', value: 'mov' }]} onSelect={outputFormat => updateFalOptions({ outputFormat })} compact />}
+                      <Dropdown label="Output format" value={falOptions.outputFormat || 'mp4'} options={[{ label: 'MP4', value: 'mp4' }, { label: 'MOV', value: 'mov' }]} onSelect={outputFormat => updateFalOptions({ outputFormat })} compact />
                       <Dropdown label="Return last frame" value={falOptions.returnLastFrame ? 'on' : 'off'} options={[{ label: 'Video only', value: 'off' }, { label: 'Video + last frame', value: 'on' }]} onSelect={value => updateFalOptions({ returnLastFrame: value === 'on' })} compact />
-                      {!isFalSeedance20 && falMode === 'reference_to_video' && <Dropdown label="Reference task" value={falOptions.task || 'reference'} options={[{ label: 'Guide with references', value: 'reference' }, { label: 'Auto task', value: 'auto' }]} onSelect={task => updateFalOptions({ task })} compact />}
-                      {!isFalSeedance20 && falMode !== 'text_only' && falMode !== 'image_to_video' && <label className="flex shrink-0 items-center gap-1 rounded-xl bg-[#171e28] px-2 text-xs text-gray-300">Seed
+                      {falMode === 'reference_to_video' && <Dropdown label="Reference task" value={falOptions.task || 'reference'} options={[{ label: 'Guide with references', value: 'reference' }, { label: 'Auto task', value: 'auto' }]} onSelect={task => updateFalOptions({ task })} compact />}
+                      {falMode !== 'text_only' && falMode !== 'image_to_video' && <label className="flex shrink-0 items-center gap-1 rounded-xl bg-[#171e28] px-2 text-xs text-gray-300">Seed
                         <input aria-label="Seed" type="number" step="1" placeholder="Random" value={falOptions.seed ?? ''} onChange={e => updateFalOptions({ seed: e.target.value === '' ? undefined : Number(e.target.value) })} className="w-[9ch] rounded bg-black/25 px-1 py-1 text-white" />
                       </label>}
                     </>}

@@ -89,7 +89,7 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 
 | Family | Workflow |
 | --- | --- |
-| Seedance 2.0 / 2.5 | Text, frames and references. Mark two still images as first and last frame to direct a transition. Seedance 2.5 Edit/Extend require fal.ai (US) or EvoLink (Relaxed). |
+| Seedance 2.5 | Text, frames and references. Mark two still images as first and last frame to direct a transition. Edit and Extend require fal.ai (US) or EvoLink (Relaxed). |
 | MiniMax H3 Max | Text, frames and references through fal.ai or EvoLink. Extend, Lip Sync and Recast use fal.ai. |
 | Gemini Omni 1.2 Flash | Generate from text, frames or references; edit, extend or upscale a source video on fal.ai. |
 | MAGI-2 | Use EvoLink for text, first/last frames or reference generation; reference mode also accepts audio alone. |

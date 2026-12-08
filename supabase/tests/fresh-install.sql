@@ -52,6 +52,9 @@ DO $$ DECLARE prefs jsonb; BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','openai'); RAISE EXCEPTION 'Retired model route saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
+  PERFORM public.save_provider_preference(auth.uid(),'seedance-2.0','fal'); RAISE EXCEPTION 'Retired video model route saved';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
   PERFORM public.save_provider_preference('00000000-0000-4000-8000-000000000001','seedance-2.5','fal'); RAISE EXCEPTION 'Cross-account route changed';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN

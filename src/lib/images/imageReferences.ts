@@ -69,7 +69,7 @@ export const getReferenceImageLimit = (config: GenerationConfig): number => {
     const frameOnly = (config.videoOperation || 'generate') === 'generate'
       && !config.referenceVideos?.length && !config.referenceAudios?.length
       && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame);
-    return frameOnly ? 2 : config.videoProvider === 'openrouter' ? 9 : config.videoProvider === 'fal' ? falSeedanceLimits(config.videoModel).images : config.videoModel === 'seedance-2.5' ? 30 : 9;
+    return frameOnly ? 2 : config.videoProvider === 'openrouter' ? 9 : config.videoProvider === 'fal' ? falSeedanceLimits(config.videoModel).images : 30;
   }
   return config.mode === 'image' ? imageReferenceLimit(config.imageModel) : 14;
 };

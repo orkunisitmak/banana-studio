@@ -47,7 +47,7 @@ const response = () => {
   const res = { statusCode: 0, body: undefined, status(code) { res.statusCode = code; return res; }, json(body) { res.body = body; return res; }, end() { return res; }, setHeader() {} };
   return res;
 };
-const seedanceBody = { videoModel: 'seedance-2.0', provider: 'fal', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
+const seedanceBody = { videoModel: 'seedance-2.5', provider: 'fal', mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', aspectRatio: '16:9' };
 const submit = async (fetchImpl, { registerFail = false } = {}) => {
   const previous = { fetch: globalThis.fetch, key: process.env.FAL_KEY, fail: globalThis.__registerFail };
   process.env.FAL_KEY = 'test-key';
@@ -84,5 +84,5 @@ test('a Seedance HTTP error does not return a task id', async () => {
 test('a successful Seedance submission returns the task id', async () => {
   const res = await submit(jsonResponse(200, { request_id: 'ok1' }));
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.taskId, 'bs_fal_seedance-2.0_ok1');
+  assert.equal(res.body.taskId, 'bs_fal_seedance-2.5_ok1');
 });

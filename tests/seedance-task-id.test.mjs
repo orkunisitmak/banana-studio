@@ -74,7 +74,7 @@ test('fal receives selected Seedance schema and authenticated owner, never clien
   assert.equal(url, 'https://queue.fal.run/bytedance/seedance-2.5/us/reference-to-video');
   assert.deepEqual(input, { prompt: 'a fox', resolution: '4k', duration: '5', aspect_ratio: '16:9', generate_audio: true, draft: false, return_last_frame: true, codec: 'H265', output_format: 'mov', end_user_id: 'u1', task: 'reference', image_urls: body.imageUrls, seed: 0 });
   assert.equal(result.usage.value.estimated_cost, null);
-  const invalid = await submit({ ...body, provider: 'fal', videoModel: 'seedance-2.0', draft: true });
+  const invalid = await submit({ ...body, provider: 'fal', videoModel: 'seedance-2.0', draft: false });
   assert.deepEqual([invalid.status, invalid.billed], [400, 0]);
 });
 
@@ -113,7 +113,7 @@ test('logical video IDs dispatch to their selected native routes only after refe
   try {
     for (const [videoModel,provider,opts,route,mode] of [
       ['seedance-2.5','fal',{},'/api/seedance-video','text_only'],
-      ['seedance-2.0','openrouter',{},'/api/seedance-video','text_only'],
+      ['seedance-2.5','openrouter',{},'/api/seedance-video','text_only'],
       ['minimax-h3','fal',{h3MaxMode:'text_to_video',videoQuality:'768p'},'/api/fal-h3-video','text_to_video'],
       ['minimax-h3','evolink',{h3MaxMode:'text_to_video',videoQuality:'768p'},'/api/evolink-generate','text_only'],
       ['magi-2','evolink',{magi2Mode:'text_only',videoQuality:'1080p'},'/api/evolink-generate','text_only'],

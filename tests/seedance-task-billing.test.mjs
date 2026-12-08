@@ -16,10 +16,10 @@ test('fal Seedance admission is idempotent per task and owner; missing billing i
     assert.equal(table,'usage_logs');
     return {upsert:async(row,options)=>{admissions.push({row,options});return {error:null};},update(values){const filters={}; updates.push({values,filters}); return {eq(key,value){filters[key]=value;return this;}};}};
   }};
-  const taskId='bs_fal_seedance-2.0_queue_1';
+  const taskId='bs_fal_seedance-2.5_queue_1';
   globalThis.__usageDb=db;
   try {
-    for (const user of ['owner','owner','another']) await recordSeedanceUsage(db,user,taskId,'seedance-2.0','reference_to_video','A sailboat');
+    for (const user of ['owner','owner','another']) await recordSeedanceUsage(db,user,taskId,'seedance-2.5','reference_to_video','A sailboat');
     const [first,duplicate,other] = admissions;
     assert.equal(first.row.id,duplicate.row.id); assert.notEqual(first.row.id,other.row.id);
     assert.deepEqual(first.options,{onConflict:'id',ignoreDuplicates:true}); assert.equal(first.row.estimated_cost,null);

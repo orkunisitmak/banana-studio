@@ -179,7 +179,7 @@ test('Happy Wan prepares exact request bodies for all five modes and polls its f
     assert.deepEqual(JSON.parse(fixture.requests[0].options.body), {
       videoModel: 'happy-wan', mode: 'image_to_video',
       prompt: 'Move from the first frame to the last frame.', resolution: '480p', aspectRatio: '16:9',
-      duration: 10, audio: true, enableSafetyChecker: true, ...expectedFrames,
+      duration: 10, audio: true, enableSafetyChecker: false, ...expectedFrames,
     });
     assert.equal(accepted.queueEndpoint, 'alibaba/happy-wan');
     assert.deepEqual(accepted.cost, { usd: 0.5, source: 'published_estimate' });
@@ -197,7 +197,7 @@ test('Happy Wan prepares exact request bodies for all five modes and polls its f
   assert.deepEqual(JSON.parse(fixture.requests[0].options.body), {
     videoModel: 'happy-wan', mode: 'reference_to_video',
     prompt: 'Image 1 meets Image 2 in Video 1 while Audio 1 plays.', resolution: '720p', aspectRatio: '9:16',
-    duration: 5, audio: true, enableSafetyChecker: true,
+    duration: 5, audio: true, enableSafetyChecker: false,
     imageUrls: ['https://media.test/a-renewed.png', 'https://media.test/b-renewed.png'],
     videoUrls: ['https://media.test/v1-renewed.mp4'],
     audioUrls: ['https://media.test/a1-renewed.mp3'],
@@ -216,7 +216,7 @@ test('Happy Wan prepares exact request bodies for all five modes and polls its f
   assert.deepEqual(JSON.parse(fixture.requests[0].options.body), {
     videoModel: 'happy-wan', mode: 'edit',
     prompt: 'Convert Video 1 using Video 2, Image 1 and Audio 1.', resolution: '1080p',
-    audio: false, enableSafetyChecker: true,
+    audio: false, enableSafetyChecker: false,
     videoUrl: 'https://media.test/src-renewed.mp4',
     imageUrls: ['https://media.test/style-renewed.png'],
     videoUrls: ['https://media.test/extra-renewed.mp4'],
@@ -235,7 +235,7 @@ test('Happy Wan prepares exact request bodies for all five modes and polls its f
   assert.deepEqual(JSON.parse(fixture.requests[0].options.body), {
     videoModel: 'happy-wan', mode: 'extend',
     prompt: 'Extend Video 1 indoors.', resolution: '1080p', duration: 5,
-    audio: true, enableSafetyChecker: true,
+    audio: true, enableSafetyChecker: false,
     videoUrl: 'https://media.test/src-renewed.mp4',
     imageUrls: ['https://media.test/prop-renewed.png'],
   });
@@ -682,7 +682,7 @@ test('Happy Wan Enhance selects the Wan 4.0 plain-text guide, passes stills, nor
     happyWanOptions: undefined,
     falEndpoint: 'alibaba/happy-wan/prime/extend-video',
   }, 'gpt-image-2.6-sunburst');
-  assert.deepEqual(recreatedFromEndpoint.happyWanOptions, { tier: 'prime' });
+  assert.deepEqual(recreatedFromEndpoint.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
   const recreatedFromMalformedTier = enhance.createRecreateConfig({
     ...media,
     happyWanOptions: { enableSafetyChecker: false, tier: 'Prime' },

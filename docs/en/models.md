@@ -75,7 +75,7 @@ Happy Wan (Alibaba Wan 4.0) runs on fal.ai (`FAL_KEY`) in two tiers — **Standa
 | `aspect_ratio` | `"adaptive" \| "21:9" \| "16:9" \| "4:3" \| "1:1" \| "3:4" \| "9:16"` | `"adaptive"` | Text, Image, Reference | `adaptive` follows input media when present. Omitted and rejected on Edit and Extend. |
 | `duration` | Integer `2`–`45` or JSON `null` (Auto) | `5` | Text, Image, Reference, Extend | Composer stores `-1` for Auto and sends JSON `null`. On Extend this is the length of the **new segment** only. Omitted and rejected on Edit (output follows `video_url`). |
 | `audio` | `boolean` | `true` | All five | Include a generated audio track on the output video. |
-| `enable_safety_checker` | `boolean` | `true` | All five | fal input/output moderation. Disabling requires fal account authorization; unauthorized requests are always checked, and the upstream check cannot be disabled. |
+| `enable_safety_checker` | `boolean` | `false` | All five | fal input/output moderation is disabled by default (`false`) and is not exposed as a composer toggle. |
 | `start_image_url` | HTTPS URL | — | Image only | First frame of the output video; may be used alone or with `end_image_url`. |
 | `end_image_url` | HTTPS URL | — | Image only | Last frame of the output video; may be used alone or with `start_image_url`. |
 | `video_url` | HTTPS URL | — | Edit, Extend | Source clip (`Video 1`). Counts toward the 45 s video total and is billed. |

@@ -37,7 +37,7 @@ import { H3_MAX_CAPABILITIES } from './lib/video/h3Max';
 import { getH3MaxMode } from './lib/video/h3MaxConfig';
 import { parseErrorMessage } from './services/generationErrors';
 import { mergePersonReferenceInputs } from './lib/references/personReferences';
-import { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences } from './lib/gallery/recreateDraft';
+import { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences, sanitizeFalSeedanceOptions } from './lib/gallery/recreateDraft';
 import { resolveImageDraft } from './lib/images/imageDraftValidation';
 import { prepareProtectedImageSource, finishProtectedImageEdit } from './services/imageEditService';
 import { getGalleryEditSourceId } from './lib/gallery/galleryEditJobs';
@@ -947,8 +947,8 @@ const AuthorizedWorkspace: React.FC<{
       const magi2Mode = config.videoModel === 'magi-2' ? config.magi2Mode || 'text_only' : undefined;
       const h3MaxMode = isEvoH3 ? getEvoH3DraftMode(config) : isH3 ? getH3MaxMode(config) : undefined;
       const h3MaxOptions = isH3 && !isEvoH3 ? config.h3MaxOptions : undefined;
-      const falSeedanceOptions = isFalSeedance ? config.falSeedanceOptions : undefined;
-      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, tier: getHappyWanTier(config.happyWanOptions) } : undefined;
+      const falSeedanceOptions = isFalSeedance ? sanitizeFalSeedanceOptions(config.falSeedanceOptions) : undefined;
+      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, enableSafetyChecker: false, tier: getHappyWanTier(config.happyWanOptions) } : undefined;
       const requestedVideoDuration = !isH3 && (config.videoOperation === 'edit' || config.videoOperation === 'upscale') ? -1 : config.videoDuration;
       const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
       const requestedVideoAspectRatio = isEvoH3 ? h3MaxMode === 'image_to_video' ? 'adaptive' : config.videoAspectRatio : h3MaxMode
@@ -979,7 +979,7 @@ const AuthorizedWorkspace: React.FC<{
         videoAspectRatio: requestedVideoAspectRatio,
         videoQuality: config.videoQuality,
         videoDuration: requestedVideoDuration,
-        audioEnabled: isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
+        audioEnabled: isFalSeedance ? true : isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
         videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
         h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
         generationStartedAt: genStart,

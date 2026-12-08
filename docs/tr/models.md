@@ -75,7 +75,7 @@ Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinde **Standard** (varsayı
 | `aspect_ratio` | `"adaptive" \| "21:9" \| "16:9" \| "4:3" \| "1:1" \| "3:4" \| "9:16"` | `"adaptive"` | Metin, Görsel, Referans | `adaptive`, ekli medya varsa onun oranını izler. Edit ve Extend’de gönderilmez ve reddedilir. |
 | `duration` | Tam sayı `2`–`45` veya JSON `null` (Auto) | `5` | Metin, Görsel, Referans, Extend | Arayüz Auto için `-1` saklar ve JSON `null` gönderir. Extend’de yalnızca **eklenen yeni bölümün** süresidir. Edit’te gönderilmez ve reddedilir (çıktı `video_url` süresini izler). |
 | `audio` | `boolean` | `true` | Beşi de | Çıktı videosuna üretilen ses kanalını ekler. |
-| `enable_safety_checker` | `boolean` | `true` | Beşi de | fal girdi/çıktı denetimi. Kapatmak için fal hesap yetkisi gerekir; yetkisiz istekler her zaman denetlenir ve üst sağlayıcı kontrolü kapatılamaz. |
+| `enable_safety_checker` | `boolean` | `false` | Beşi de | fal girdi/çıktı denetimi varsayılan olarak kapalıdır (`false`) ve arayüzde ayrı bir anahtar olarak gösterilmez. |
 | `start_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının ilk karesi; tek başına veya `end_image_url` ile kullanılabilir. |
 | `end_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının son karesi; tek başına veya `start_image_url` ile kullanılabilir. |
 | `video_url` | HTTPS URL | — | Edit, Extend | Kaynak klip (`Video 1`). 45 saniyelik video toplamına dahildir ve ücretlendirilir. |

@@ -59,8 +59,9 @@ import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, getHappyWanTi
 import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
 import { clearImageEditSelection, getImageOperation, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
 import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES, SEEDANCE_DURATION_OPTIONS, seedanceDraftDuration, seedanceMode } from '../lib/video/seedance';
-import { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
+import { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, estimateFalSeedance25RangeUsd, estimateFalSeedance25Usd, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
 import type { FalSeedanceOptions } from '../types';
+import { sanitizeFalSeedanceOptions } from '../lib/gallery/recreateDraft';
 interface ControlsProps {
   config: GenerationConfig;
   imageCostHistory?: ImageCostSample[];
@@ -846,6 +847,8 @@ export const Controls: React.FC<ControlsProps> = ({
       const mode = seedanceMode(config.referenceImages, videos, currentReferenceAudios, videoOperation);
       const seconds = config.videoDuration;
       onChange({ ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined, happyWanOptions: undefined,
+        falSeedanceOptions: sanitizeFalSeedanceOptions(config.falSeedanceOptions),
+        audioEnabled: true,
         videoQuality: falOptions.draft ? '480p' : FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality) ? config.videoQuality : '720p',
         videoDuration: mode === 'video_edit' || seconds === -1 || !Number.isFinite(seconds) ? -1 : Math.max(4, Math.min(falSeedanceLimits(videoModel).outputSeconds, Math.round(seconds))),
         videoAspectRatio: mode === 'image_to_video' || mode === 'video_edit' || mode === 'video_extend' ? 'adaptive' : config.videoAspectRatio,
@@ -2578,8 +2581,14 @@ export const Controls: React.FC<ControlsProps> = ({
         undefined,
       )
     : null;
-  const videoUsd = videoCost?.usd;
-  const videoCostLabel = videoUsd != null ? `$${videoUsd.toFixed(2)}${isOmniVideoConfig && selectedVideoOperation !== 'upscale' ? ' + tokens' : ''}` : null;
+  const falSeedanceUsd = isFalSeedance ? estimateFalSeedance25Usd(config) : undefined;
+  const falSeedanceRange = isFalSeedance && falSeedanceUsd == null ? estimateFalSeedance25RangeUsd(config) : undefined;
+  const videoUsd = isFalSeedance ? falSeedanceUsd : videoCost?.usd;
+  const videoCostLabel = videoUsd != null
+    ? `$${videoUsd.toFixed(2)}${isOmniVideoConfig && selectedVideoOperation !== 'upscale' ? ' + tokens' : ''}`
+    : falSeedanceRange
+      ? `$${falSeedanceRange.min.toFixed(2)}–$${falSeedanceRange.max.toFixed(2)}`
+      : null;
   const videoActionLabel = isH3VideoConfig
     ? h3State.mode === 'lip_sync' ? 'Lip Sync' : h3State.mode === 'recast' ? 'Recast' : h3State.mode === 'relight' ? 'Relight' : h3State.mode === 'extend_video' ? 'Extend' : h3State.mode === 'insert_video' ? 'Insert' : 'Generate'
     : selectedVideoOperation === 'edit'
@@ -3557,16 +3566,8 @@ export const Controls: React.FC<ControlsProps> = ({
                       <H3MaxSettings config={config} onChange={onChange} />
                     </> : <Dropdown label="Duration" value={String(config.videoDuration)} options={videoDurationOptions} onSelect={(val: string) => updateConfig('videoDuration', Number(val) as VideoDuration)} icon={Clock} compact />}
                     {falMode && <>
-                      <Dropdown label="Audio" value={config.audioEnabled === false ? 'off' : 'on'} options={[{ label: 'Generate audio', value: 'on' }, { label: 'Silent video', value: 'off' }]} onSelect={value => updateConfig('audioEnabled', value === 'on')} icon={Volume2} compact />
                       <Dropdown label="Draft preview" value={falOptions.draft ? 'draft' : 'full'} options={[{ label: 'Full render', value: 'full' }, { label: 'Draft (480p)', value: 'draft' }]} onSelect={value => updateFalOptions({ draft: value === 'draft' })} compact />
-                      <Dropdown label="Bitrate" value={falOptions.bitrateMode || 'standard'} options={[{ label: 'Standard bitrate', value: 'standard' }, { label: 'High bitrate', value: 'high' }]} onSelect={bitrateMode => updateFalOptions({ bitrateMode })} compact />
-                      <Dropdown label="Codec" value={falOptions.codec || 'auto'} options={[{ label: 'Auto codec', value: 'auto' }, { label: 'H.264', value: 'H264' }, { label: 'H.265', value: 'H265' }]} onSelect={codec => updateFalOptions({ codec })} compact />
                       <Dropdown label="Output format" value={falOptions.outputFormat || 'mp4'} options={[{ label: 'MP4', value: 'mp4' }, { label: 'MOV', value: 'mov' }]} onSelect={outputFormat => updateFalOptions({ outputFormat })} compact />
-                      <Dropdown label="Return last frame" value={falOptions.returnLastFrame ? 'on' : 'off'} options={[{ label: 'Video only', value: 'off' }, { label: 'Video + last frame', value: 'on' }]} onSelect={value => updateFalOptions({ returnLastFrame: value === 'on' })} compact />
-                      {falMode === 'reference_to_video' && <Dropdown label="Reference task" value={falOptions.task || 'reference'} options={[{ label: 'Guide with references', value: 'reference' }, { label: 'Auto task', value: 'auto' }]} onSelect={task => updateFalOptions({ task })} compact />}
-                      {falMode !== 'text_only' && falMode !== 'image_to_video' && <label className="flex shrink-0 items-center gap-1 rounded-xl bg-[#171e28] px-2 text-xs text-gray-300">Seed
-                        <input aria-label="Seed" type="number" step="1" placeholder="Random" value={falOptions.seed ?? ''} onChange={e => updateFalOptions({ seed: e.target.value === '' ? undefined : Number(e.target.value) })} className="w-[9ch] rounded bg-black/25 px-1 py-1 text-white" />
-                      </label>}
                     </>}
                     </>}
                   </>
@@ -3630,7 +3631,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError
                         ? modelInputError
-                        : !isVideoMode ? imageCostPreview.description : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
+                        : !isVideoMode ? imageCostPreview.description : isFalSeedance ? 'Estimated from fal US Seedance 2.5 token rates using nominal resolution and total video seconds.' : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
                     className={promptGenerateClass(canGenerate)}
                 >
                     {/* Progress Bar Background */}

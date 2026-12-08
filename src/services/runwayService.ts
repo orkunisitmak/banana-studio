@@ -3,13 +3,13 @@ import { videoProviderName } from '../lib/video/videoProviderName';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
 import type { AIProvider, StoredAIProvider } from '../lib/providers';
 import { isSeedanceModel, isSeedanceQuality, seedanceConfigError, seedanceMode, seedanceReferenceDurationError, type SeedanceModel, type SeedanceMode } from '../lib/video/seedance';
-import { buildFalSeedanceInput, falSeedanceLimits, falSeedanceReferenceError, falSeedanceReferenceDurationError, type FalSeedanceModel } from '../lib/video/falSeedance25';
+import { buildFalSeedanceInput, estimateFalSeedance25Usd, falSeedanceLimits, falSeedanceReferenceError, falSeedanceReferenceDurationError, type FalSeedanceModel } from '../lib/video/falSeedance25';
 import { buildEvoH3MaxInput, EVO_H3_ENDPOINTS, EVO_H3_MODEL } from '../lib/video/evoH3Max';
 import { getEvoH3DraftMode, getEvoH3MaxError, normalizeEvoH3Prompt, toEvoH3Mode, EVO_H3_CLIP_MIME } from '../lib/video/evoH3MaxConfig';
 import { buildMagi2Input, isMagi2PublicUrl, MAGI2_MODEL, MAGI2_ENDPOINTS, MAGI2_LIMITS } from '../lib/video/magi2';
 import { getMagi2Error, getMagi2Images, getMagi2Prompt, isWorkspaceMediaUrl } from '../lib/video/magi2Config';
 import { buildOmniInput, estimateOmniCost, getOmniConfigError, getOmniFrames, getOmniMode, normalizeOmniPrompt, OMNI_MODEL, OMNI_QUEUE_APP, toOmniResolution, type OmniMode, type OmniRequestBody } from '../lib/video/omniFlash';
-import { buildHappyWanInput, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
+import { buildHappyWanInput, DEFAULT_HAPPY_WAN_OPTIONS, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
 import { getPersonGroups, buildPersonIdentityContract } from '../lib/references/personReferences';
 import { getMultilineQuotedPromptPattern } from '../lib/references/referenceTokens';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, DEFAULT_VIDEO_MODEL, VideoAspectRatio, VideoQuality, VideoCost, VideoModelId, VideoOperation, H3GenerationMode, estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../types';
@@ -1014,7 +1014,7 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
     ...(isGenerate ? { aspectRatio: config.videoAspectRatio } : {}),
     ...(mode !== 'edit' ? { duration: config.videoDuration === -1 ? null : Number(config.videoDuration) } : {}),
     audio: config.audioEnabled !== false,
-    enableSafetyChecker: config.happyWanOptions?.enableSafetyChecker ?? true,
+    enableSafetyChecker: DEFAULT_HAPPY_WAN_OPTIONS.enableSafetyChecker,
     ...(mode === 'image_to_video' ? {
       ...(frames.start ? { startImageUrl: frames.start.data } : {}),
       ...(frames.end ? { endImageUrl: frames.end.data } : {}),
@@ -1229,13 +1229,12 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
   const orderedImages = mode === 'image_to_video'
     ? [referenceImages.find(ref => ref.isFirstFrame)!, ...referenceImages.filter(ref => ref.isLastFrame)]
     : referenceImages;
-  const { seed, task, draft, outputFormat, ...options } = config.falSeedanceOptions || {};
+  const { draft, outputFormat } = config.falSeedanceOptions || {};
   const body = {
-    ...options, provider: 'fal', videoModel: model, mode, prompt, duration: mode === 'video_edit' ? -1 : config.videoDuration,
-    quality: config.videoQuality, aspectRatio: config.videoAspectRatio, generateAudio: config.audioEnabled !== false,
+    provider: 'fal', videoModel: model, mode, prompt, duration: mode === 'video_edit' ? -1 : config.videoDuration,
+    quality: config.videoQuality, aspectRatio: config.videoAspectRatio, generateAudio: true,
+    bitrateMode: 'high' as const, codec: 'H264' as const, returnLastFrame: false,
     draft, outputFormat,
-    ...(mode === 'reference_to_video' ? { task } : {}),
-    ...(mode !== 'text_only' && mode !== 'image_to_video' ? { seed } : {}),
     imageUrls: orderedImages.map(ref => ref.data), videoUrls: referenceVideos.map(ref => ref.url), audioUrls: referenceAudios.map(ref => ref.url),
     videoDurations: referenceVideos.map(ref => ref.duration), audioDurations: referenceAudios.map(ref => ref.duration),
     mediaMetadata: {
@@ -1248,7 +1247,16 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
   const refs = { referenceImages, referenceVideos, referenceAudios };
   if (!usesDesktopMedia(refs)) buildFalSeedanceInput(body);
   const accepted = await submitVideo('/api/seedance-video', body, refs, owner, context);
-  return { ...accepted, provider: 'fal' as const, cost: undefined, mode, ...refs };
+  const estimatedUsd = estimateFalSeedance25Usd({
+    videoQuality: config.videoQuality,
+    videoDuration: mode === 'video_edit' ? -1 : config.videoDuration,
+    videoOperation: operation,
+    falSeedanceOptions: { draft },
+    referenceVideos,
+  });
+  return { ...accepted, provider: 'fal' as const,
+    cost: estimatedUsd != null ? { usd: estimatedUsd, source: 'published_estimate' as const } : undefined,
+    mode, ...refs };
 }
 
 /** Every Max route uses its own media contract; no Seedance extraction or

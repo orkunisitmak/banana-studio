@@ -126,7 +126,7 @@ export interface HappyWanOptions {
   enableSafetyChecker: boolean;
   tier: HappyWanTier;
 }
-export const DEFAULT_HAPPY_WAN_OPTIONS: HappyWanOptions = { enableSafetyChecker: true, tier: 'standard' };
+export const DEFAULT_HAPPY_WAN_OPTIONS: HappyWanOptions = { enableSafetyChecker: false, tier: 'standard' };
 
 /** 'prime' only for the exact string 'prime'; anything else (undefined, unknown) is 'standard'. */
 export const getHappyWanTier = (options?: Partial<HappyWanOptions> | null): HappyWanTier =>

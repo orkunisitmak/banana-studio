@@ -157,7 +157,7 @@ test('Happy Wan constants, endpoints, limits, operations and duration helpers ma
       inputVideo: { '480p': 0.0408, '720p': 0.084, '1080p': 0.168 },
     },
   });
-  assert.deepEqual(DEFAULT_HAPPY_WAN_OPTIONS, { enableSafetyChecker: true, tier: 'standard' });
+  assert.deepEqual(DEFAULT_HAPPY_WAN_OPTIONS, { enableSafetyChecker: false, tier: 'standard' });
   assert.equal(HAPPY_WAN_LIMITS.referenceImages, 50);
   assert.equal(HAPPY_WAN_LIMITS.referenceVideos, 10);
   assert.equal(HAPPY_WAN_LIMITS.extraReferenceVideos, 9);
@@ -235,7 +235,7 @@ test('buildHappyWanInput emits exact wire keys for all five endpoints and every 
         aspect_ratio: aspectRatio,
         duration: 5,
         audio: true,
-        enable_safety_checker: true,
+        enable_safety_checker: false,
       });
     }
   }

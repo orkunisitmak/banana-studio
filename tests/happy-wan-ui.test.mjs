@@ -160,7 +160,7 @@ const base = (overrides = {}) => ({
   videoAspectRatio: '16:9',
   videoDuration: 5,
   audioEnabled: true,
-  happyWanOptions: { enableSafetyChecker: true },
+  happyWanOptions: { enableSafetyChecker: false },
   referenceImages: [],
   referenceVideos: [],
   referenceAudios: [],
@@ -241,7 +241,7 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   assert.equal(view.config.videoQuality, '1080p');
   assert.equal(view.config.videoAspectRatio, '16:9');
   assert.equal(view.config.videoDuration, 20);
-  assert.equal(view.config.happyWanOptions.enableSafetyChecker, true);
+  assert.equal(view.config.happyWanOptions.enableSafetyChecker, false);
   assert.equal(view.config.happyWanOptions.tier, 'standard');
   assert.deepEqual(view.dropdown('Action').props.options.map(o => o.value), ['generate', 'edit', 'extend']);
   assert.match(textOf(view.generate()), /\$4\.00/, '20 s at 1080p = $4.00');
@@ -267,12 +267,7 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   assert.deepEqual(panel.dropdown('Quality').props.options.map(o => o.value), ['480p', '720p', '1080p']);
   assert.deepEqual(panel.dropdown('Duration').props.options.map(o => o.value), ['-1', ...Array.from({ length: 44 }, (_, i) => String(i + 2))]);
   assert.deepEqual(panel.dropdown('Audio').props.options.map(o => o.value), ['on', 'off']);
-  const safety = panel.label('Safety checker');
-  assert.equal(safety.props.checked, true);
-  assert.match(safety.props['aria-description'], /fal account authorization/i);
-  safety.props.onChange({ target: { checked: false } });
-  panel.render();
-  assert.equal(panel.config.happyWanOptions.enableSafetyChecker, false);
+  assert.equal(panel.all(n => n.props?.['aria-label'] === 'Safety checker').length, 0);
   // Auto duration shows Price unavailable
   panel.dropdown('Duration').props.onSelect('-1');
   const autoView = mountControls(panel.config);
@@ -607,9 +602,9 @@ test('App handleGenerate persists Happy Wan Prime tier in pending snapshot, proc
     },
   });
   await app.generate();
-  assert.deepEqual(pendingSettings.happyWanOptions, { enableSafetyChecker: true, tier: 'prime' });
-  assert.deepEqual(app.statusUpdates[0].updates.metadata.happyWanOptions, { enableSafetyChecker: true, tier: 'prime' });
-  assert.deepEqual(persistedOptions, { enableSafetyChecker: true, tier: 'prime' });
+  assert.deepEqual(pendingSettings.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
+  assert.deepEqual(app.statusUpdates[0].updates.metadata.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
+  assert.deepEqual(persistedOptions, { enableSafetyChecker: false, tier: 'prime' });
   assert.equal(app.media[0].falEndpoint, 'alibaba/happy-wan/prime/text-to-video');
 });
 
@@ -628,4 +623,26 @@ test('stuck-pending watchdog protects in-flight Happy Wan submissions via videoS
   assert.equal(watchdog.media[1].status, 'pending');
   assert.equal(watchdog.media[2].status, 'failed');
   assert.equal(watchdog.media[3].status, 'failed');
+});
+
+test('fal Seedance 2.5 Controls hide Audio, Bitrate, Codec, Return last frame, Reference task and Seed while keeping Draft preview, Output format and US token price', () => {
+  const view = mountControls({
+    videoModel: 'seedance-2.5',
+    videoProvider: 'fal',
+    videoOperation: 'generate',
+    videoQuality: '720p',
+    videoDuration: 5,
+    referenceImages: [image('ref')],
+    falSeedanceOptions: { draft: false, outputFormat: 'mp4' },
+  }, { 'seedance-2.5': 'fal', 'happy-wan': 'fal' });
+  assert.ok(view.dropdown('Draft preview'));
+  assert.ok(view.dropdown('Output format'));
+  for (const hiddenLabel of ['Audio', 'Bitrate', 'Codec', 'Return last frame', 'Reference task']) {
+    assert.equal(view.all(n => n.type === 'Dropdown' && n.props?.label === hiddenLabel).length, 0, `${hiddenLabel} removed`);
+  }
+  assert.equal(view.all(n => n.props?.['aria-label'] === 'Seed').length, 0);
+  assert.match(textOf(view.generate()), /\$\d+\.\d{2}/);
+  view.dropdown('Duration').props.onSelect('-1');
+  view.render();
+  assert.match(textOf(view.generate()), /\$\d+\.\d{2}–\$\d+\.\d{2}/);
 });

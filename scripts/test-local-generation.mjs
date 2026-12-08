@@ -138,8 +138,8 @@ try {
  assert.equal(retiredVideo.status,400,JSON.stringify(retiredVideo.body));
  for(const [model,provider,endpoint,mode,settings,idSuffix] of [
   ['gemini-omni-1.2-flash','fal','fal-h3-video','text_to_video',{resolution:'720p',duration:5,aspectRatio:'16:9'}],
-  ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true}],
-  ['happy-wan','fal','fal-h3-video','text_to_video',{tier:'prime',resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true},'prime'],
+  ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false}],
+  ['happy-wan','fal','fal-h3-video','text_to_video',{tier:'prime',resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false},'prime'],
   ['minimax-h3','evolink','evolink-generate','text_only',{quality:'768p'}],
   ['magi-2','evolink','evolink-generate','text_only',{quality:'1080p'}],
  ]){

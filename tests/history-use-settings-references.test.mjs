@@ -267,5 +267,5 @@ test('Happy Wan Prime History "Use Settings" restores tier from saved options or
   const { state, select } = session(async () => fromEndpoint);
   await select(fromEndpoint);
   assert.equal(state.config.videoModel, 'happy-wan');
-  assert.deepEqual(state.config.happyWanOptions, { tier: 'prime' });
+  assert.deepEqual(state.config.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
 });

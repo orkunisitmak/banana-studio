@@ -23,6 +23,100 @@ export const FAL_SEEDANCE_LIMITS = {
 } as const;
 export const falSeedanceLimits = (_model?: FalSeedanceModel) => FAL_SEEDANCE_LIMITS;
 
+// Official US Seedance 2.5 token pricing:
+// https://fal.ai/models/bytedance/seedance-2.5/us/reference-to-video/llms.txt
+// tokens = (height * width * (input video duration + output video duration) * 24) / 1024
+export const FAL_SEEDANCE_25_NOMINAL_PIXELS = {
+  '480p': 864 * 496,
+  '720p': 1280 * 720,
+  '1080p': 1920 * 1080,
+  '4K': 3840 * 2160,
+} as const;
+
+export const FAL_SEEDANCE_25_TOKEN_RATES = {
+  '480p': { noVideoInput: 0.0214, withVideoInput: 0.0128 },
+  '720p': { noVideoInput: 0.0214, withVideoInput: 0.0128 },
+  '1080p': { noVideoInput: 0.0234, withVideoInput: 0.0140 },
+  '4K': { noVideoInput: 0.0094, withVideoInput: 0.0058 },
+} as const;
+
+const positiveSeconds = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+
+export function estimateFalSeedance25Usd(config: {
+  videoQuality: string;
+  videoDuration: number;
+  videoOperation?: string;
+  falSeedanceOptions?: { draft?: boolean };
+  referenceVideos?: readonly { duration?: number | null }[];
+}): number | undefined {
+  const effectiveQuality = config.falSeedanceOptions?.draft === true
+    ? '480p'
+    : config.videoQuality === '4k' ? '4K' : config.videoQuality;
+  if (!Object.hasOwn(FAL_SEEDANCE_25_NOMINAL_PIXELS, effectiveQuality)) return undefined;
+  const quality = effectiveQuality as keyof typeof FAL_SEEDANCE_25_NOMINAL_PIXELS;
+  const pixels = FAL_SEEDANCE_25_NOMINAL_PIXELS[quality];
+  const rates = FAL_SEEDANCE_25_TOKEN_RATES[quality];
+  const videos = config.referenceVideos || [];
+  const operation = config.videoOperation || 'generate';
+
+  let outputSeconds: number | undefined;
+  let inputSeconds = 0;
+
+  if (operation === 'edit') {
+    if (videos.length < 1) return undefined;
+    const durations: number[] = [];
+    for (const video of videos) {
+      const duration = positiveSeconds(video.duration);
+      if (duration == null) return undefined;
+      durations.push(duration);
+    }
+    outputSeconds = durations[0];
+    inputSeconds = durations.reduce((sum, duration) => sum + duration, 0);
+  } else if (operation === 'extend') {
+    if (videos.length < 1 || !Number.isInteger(config.videoDuration) || config.videoDuration < 4 || config.videoDuration > FAL_SEEDANCE_LIMITS.outputSeconds) {
+      return undefined;
+    }
+    const durations: number[] = [];
+    for (const video of videos) {
+      const duration = positiveSeconds(video.duration);
+      if (duration == null) return undefined;
+      durations.push(duration);
+    }
+    outputSeconds = config.videoDuration;
+    inputSeconds = durations.length === 1
+      ? Math.min(durations[0], FAL_SEEDANCE_LIMITS.referenceSeconds)
+      : durations.reduce((sum, duration) => sum + duration, 0);
+  } else {
+    if (!Number.isInteger(config.videoDuration) || config.videoDuration < 4 || config.videoDuration > FAL_SEEDANCE_LIMITS.outputSeconds) {
+      return undefined;
+    }
+    outputSeconds = config.videoDuration;
+    for (const video of videos) {
+      const duration = positiveSeconds(video.duration);
+      if (duration == null) return undefined;
+      inputSeconds += duration;
+    }
+  }
+
+  const rate = videos.length > 0 ? rates.withVideoInput : rates.noVideoInput;
+  const tokens = (pixels * (inputSeconds + outputSeconds) * 24) / 1024;
+  return Math.round(((tokens * rate) / 1000) * 1e4) / 1e4;
+}
+
+export function estimateFalSeedance25RangeUsd(config: {
+  videoQuality: string;
+  videoDuration: number;
+  videoOperation?: string;
+  falSeedanceOptions?: { draft?: boolean };
+  referenceVideos?: readonly { duration?: number | null }[];
+}): { min: number; max: number } | undefined {
+  if (config.videoOperation === 'edit' || config.videoDuration !== -1) return undefined;
+  const min = estimateFalSeedance25Usd({ ...config, videoDuration: 4 });
+  const max = estimateFalSeedance25Usd({ ...config, videoDuration: FAL_SEEDANCE_LIMITS.outputSeconds });
+  return min != null && max != null ? { min, max } : undefined;
+}
+
 export function falSeedanceReferenceError(mode: SeedanceMode, images: number, videos: number, audios: number, _model: FalSeedanceModel = FAL_SEEDANCE_MODEL): string | undefined {
   const limits = FAL_SEEDANCE_LIMITS;
   if (images > limits.images || videos > limits.videos || audios > limits.audios) return `Seedance supports up to ${limits.images} images, ${limits.videos} videos and ${limits.audios} audio references.`;
@@ -126,14 +220,15 @@ export function buildFalSeedanceInput(body: unknown, authenticatedUserId?: strin
     duration: seconds === -1 || mode === 'video_edit' ? 'auto' : String(seconds),
     aspect_ratio: mode === 'image_to_video' || mode === 'video_edit' || mode === 'video_extend' ? 'auto' : ratio,
     generate_audio: true,
+    bitrate_mode: body.bitrateMode === undefined ? 'high' : enumField(body.bitrateMode, ['standard', 'high'], 'Bitrate mode'),
+    codec: body.codec === undefined ? 'H264' : enumField(body.codec, ['auto', 'H264', 'H265'], 'Codec'),
+    return_last_frame: false,
   };
   for (const [key, wire] of [['generateAudio', 'generate_audio'], ['draft', 'draft'], ['returnLastFrame', 'return_last_frame']] as const) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== 'boolean') throw new Error(`${key} must be a boolean.`);
     input[wire] = body[key];
   }
-  if (body.bitrateMode !== undefined) input.bitrate_mode = enumField(body.bitrateMode, ['standard', 'high'], 'Bitrate mode');
-  if (body.codec !== undefined) input.codec = enumField(body.codec, ['auto', 'H264', 'H265'], 'Codec');
   if (body.outputFormat !== undefined) input.output_format = enumField(body.outputFormat, ['mp4', 'mov'], 'Output format');
   if (authenticatedUserId) input.end_user_id = authenticatedUserId;
   if (mode === 'text_only' || mode === 'image_to_video') {

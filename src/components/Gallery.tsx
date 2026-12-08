@@ -3532,7 +3532,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   {selectedMedia.generationProvider === 'fal' && isStoredFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceOptions && (
                     <div className="col-span-2 rounded-lg border border-gray-700/30 bg-gray-800/30 p-3 text-xs text-gray-300">
                       <span className="font-semibold">Requested output: </span>
-                      {(selectedMedia.falSeedanceOptions.outputFormat || 'mp4').toUpperCase()} · {selectedMedia.falSeedanceOptions.codec || 'auto'} codec · {selectedMedia.falSeedanceOptions.bitrateMode || 'standard'} bitrate
+                      {(selectedMedia.falSeedanceOptions.outputFormat || 'mp4').toUpperCase()} · {selectedMedia.falSeedanceOptions.codec || (selectedMedia.videoModel === 'seedance-2.5' ? 'H264' : 'auto')} codec · {selectedMedia.falSeedanceOptions.bitrateMode || (selectedMedia.videoModel === 'seedance-2.5' ? 'high' : 'standard')} bitrate
                       {selectedMedia.falSeedanceOptions.draft && ' · Draft preview'}{selectedMedia.falSeedanceOptions.returnLastFrame && ' · Last frame requested'}
                     </div>
                   )}

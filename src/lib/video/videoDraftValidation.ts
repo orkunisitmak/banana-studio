@@ -21,7 +21,6 @@ function falSeedanceDraftError(config: GenerationConfig, mode: SeedanceMode) {
   if (images.some(image => !isFalSeedanceMime('images', image.mimeType))) return 'Choose a JPEG, PNG, WebP, BMP, TIFF, GIF, HEIC or HEIF image.';
   if (videos.some(video => !isFalSeedanceMime('videos', video.mimeType) || (video.size || 0) > caps.videoMB * 1024 ** 2)) return `Reference videos must be MP4 or MOV files up to ${caps.videoMB} MB.`;
   if (audios.some(audio => !isFalSeedanceMime('audios', audio.mimeType) || (audio.size || 0) > caps.audioMB * 1024 ** 2)) return `Reference audio must be MP3 or WAV files up to ${caps.audioMB} MB.`;
-  if (mode !== 'text_only' && mode !== 'image_to_video' && config.falSeedanceOptions?.seed != null && !Number.isSafeInteger(config.falSeedanceOptions.seed)) return 'Seed must be a whole number.';
   return getSeedanceFrameError(images, videos.length, audios.length, config.videoOperation)
     || falSeedanceDurationError(mode, config.videoDuration, model)
     || falSeedanceReferenceError(mode, images.length, videos.length, audios.length, model)

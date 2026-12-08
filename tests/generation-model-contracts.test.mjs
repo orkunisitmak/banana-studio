@@ -63,9 +63,9 @@ test('Nano 2.1 requests high thinking; Pro does not override its default', () =>
 
 test('recreate keeps provider-specific controls without changing the logical model', () => {
   const row = { id: 'item', mediaType: 'video', prompt, referenceImages: [], videoOperation: 'generate' };
-  const seedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.5', videoDuration: -1, falSeedanceOptions: { returnLastFrame: true }, generationProvider: 'fal' }, DEFAULT_IMAGE_MODEL);
-  assert.equal(seedance.videoDuration, -1); assert.equal(seedance.videoProvider, 'fal');
-  assert.deepEqual(seedance.falSeedanceOptions, { returnLastFrame: true });
+  const seedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.5', videoDuration: -1, audioEnabled: false, falSeedanceOptions: { returnLastFrame: true, draft: true, codec: 'H265', outputFormat: 'mov', seed: 7 }, generationProvider: 'fal' }, DEFAULT_IMAGE_MODEL);
+  assert.equal(seedance.videoDuration, -1); assert.equal(seedance.videoProvider, 'fal'); assert.equal(seedance.audioEnabled, true);
+  assert.deepEqual(seedance.falSeedanceOptions, { draft: true, outputFormat: 'mov' });
   const retiredSeedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.0', videoOperation: 'reference_edit', referenceVideos: [{ id: 'v1', url: video, mimeType: 'video/mp4' }], generationProvider: 'evolink' }, DEFAULT_IMAGE_MODEL);
   assert.equal(retiredSeedance.videoModel, 'seedance-2.5'); assert.equal(retiredSeedance.videoProvider, undefined); assert.equal(retiredSeedance.videoOperation, 'edit');
   const h3 = createRecreateConfig({ ...row, videoModel: 'minimax-h3', generationProvider: 'evolink', h3MaxMode: 'text_to_video', h3MaxOptions: { seed: 0 } }, DEFAULT_IMAGE_MODEL);

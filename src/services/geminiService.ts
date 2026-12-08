@@ -68,7 +68,7 @@ const isSupportedImageModel = (model: unknown): model is ImageModelId => {
   return model === 'gemini-3-pro-image-preview'
     || model === 'gemini-3.1-flash-image-preview'
     || model === 'gemini-nano-banana-2.1'
-    || model === 'seedream-5.5' || isOpenAIImageModel(model);
+    || model === 'seedream-5.5' || model === 'local-image' || isOpenAIImageModel(model);
 };
 
 /**

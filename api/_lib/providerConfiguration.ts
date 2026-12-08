@@ -1,12 +1,14 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createUserScopedClient } from './auth.js';
-import { MODEL_ROUTES, PROVIDER_KEYS, parseHostedProviderSettings, parseProviderPreferences, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderPreferences } from '../../src/lib/providers.js';
+import { LOCAL_PROVIDERS, MODEL_ROUTES, PROVIDER_KEYS, parseHostedProviderSettings, parseProviderPreferences, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderPreferences } from '../../src/lib/providers.js';
 export const missingProviderMessage = (provider: string, variable: string): string => process.env.BANANA_RUNTIME === 'local'
   ? `Open Provider keys and add your ${provider} API key before using this feature.`
   : `${provider} is not configured. The workspace owner must add ${variable} to the server environment.`;
 
 export const providerAvailability = (): ProviderAvailability => Object.fromEntries(
-  Object.entries(PROVIDER_KEYS).map(([provider, key]) => [provider, Boolean(process.env[key]?.trim()) && process.env[`${provider.toUpperCase()}_ENABLED`] !== 'false']),
+  Object.entries(PROVIDER_KEYS).map(([provider, key]) => [provider, Boolean(process.env[key]?.trim()) && process.env[`${provider.toUpperCase()}_ENABLED`] !== 'false'
+    // Local models run beside the desktop server; a hosted server never reaches them.
+    && (!LOCAL_PROVIDERS.includes(provider as AIProvider) || process.env.BANANA_RUNTIME === 'local')]),
 );
 export const chooseProvider = (model: string, preference?: unknown) => resolveProvider(model, preference, providerAvailability());
 export const providerKey = (provider: AIProvider): string | undefined => process.env[PROVIDER_KEYS[provider]];

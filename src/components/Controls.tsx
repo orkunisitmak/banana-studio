@@ -5,7 +5,10 @@ import { getReferenceImageLimit, imageReferenceError, toggleWholeImageEditSource
 import { useProviderWorkspace } from './ProviderRoutingSettings';
 import { resolveImageDraft } from '../lib/images/imageDraftValidation';
 import { videoDraftError } from '../lib/video/videoDraftValidation';
-import { resolveProvider, PROVIDER_LABELS } from '../lib/providers';
+import { resolveProvider, PROVIDER_LABELS, LOCAL_ONLY_MODELS, LOCAL_IMAGE_MODEL_ID, LOCAL_VIDEO_MODEL_ID } from '../lib/providers';
+import { showsLocalModels } from '../lib/config/runtimeConfig';
+import { LOCAL_VIDEO_ASPECT_RATIOS, LOCAL_VIDEO_MODEL, LOCAL_VIDEO_QUALITIES, selectLocalVideo } from '../lib/video/localVideo';
+import { LOCAL_VIDEO_DURATIONS } from '../lib/localModels/catalog';
 import { SavedReferenceImages } from './SavedReferenceImages';
 import { getClipboardImages } from '../lib/references/clipboardImages';
 import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/savedReferenceFiles';
@@ -449,8 +452,9 @@ export const Controls: React.FC<ControlsProps> = ({
   latestConfigRef.current = config;
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
   const selectedModel = config.mode === 'video' ? selectedVideoModel : config.imageModel;
-  const { settings, route: providerRoute } = useProviderWorkspace(selectedModel);
-  const enabled = (model: string) => !settings.loading && !settings.error && settings.preferences[model] !== 'off';
+  const { settings, route: providerRoute, available: providerAvailable = {} } = useProviderWorkspace(selectedModel);
+  // Local (ComfyUI / Ollama) models exist only in the desktop workspace.
+  const enabled = (model: string) => !settings.loading && !settings.error && settings.preferences[model] !== 'off' && (showsLocalModels() || !LOCAL_ONLY_MODELS.includes(model));
   const imageModelOptions = IMAGE_MODEL_OPTIONS.filter(option => enabled(option.value));
   const videoModelOptions = VIDEO_MODEL_OPTIONS.filter(option => enabled(option.value)).map(option => {
     if (option.value !== 'seedance-2.5') return option;
@@ -742,14 +746,14 @@ export const Controls: React.FC<ControlsProps> = ({
   const omniGenerates = isOmniVideoConfig && (config.videoOperation || 'generate') === 'generate';
   // Omni Generate takes up to 3 reference videos; Edit, Extend and Upscale take one source. No audio files.
   const openRouterVideo = config.mode === 'video' && isSeedanceModel(config.videoModel) && providerRoute.provider === 'openrouter';
-  const maxReferenceVideos = openRouterVideo ? 0 : isH3VideoConfig ? (h3State.available ? h3State.capabilities.videos.max : 0)
+  const maxReferenceVideos = openRouterVideo || selectedVideoModel === LOCAL_VIDEO_MODEL ? 0 : isH3VideoConfig ? (h3State.available ? h3State.capabilities.videos.max : 0)
     : magi2Limits ? magi2Limits.videos
     : happyWanLimits ? happyWanLimits.videos
     : evoLimits ? evoLimits.videos
     : isOmniVideoConfig ? omniGenerates ? OMNI_LIMITS.referenceVideos : 1
     : falMode === 'image_to_video' ? 0
     : (config.videoOperation === 'edit' || config.videoOperation === 'extend') && !isFalSeedance ? 1 : seedanceLimits?.videos ?? 3;
-  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : isH3VideoConfig ? (h3State.available ? h3State.capabilities.audios.max : 0) : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
+  const maxReferenceAudios = openRouterVideo || selectedVideoModel === LOCAL_VIDEO_MODEL ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : isH3VideoConfig ? (h3State.available ? h3State.capabilities.audios.max : 0) : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
   const isSeedream = config.mode === 'image' && config.imageModel === SEEDREAM_MODEL;
   const seedream = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
   const isLayerize = isSeedream && seedream.mode === 'layerize';
@@ -793,6 +797,10 @@ export const Controls: React.FC<ControlsProps> = ({
     }
     if (videoModel === MAGI2_MODEL) {
       onChange(selectMagi2(config));
+      return;
+    }
+    if (videoModel === LOCAL_VIDEO_MODEL) {
+      onChange(selectLocalVideo(config));
       return;
     }
     if (videoModel === HAPPY_WAN_MODEL) {
@@ -2412,7 +2420,8 @@ export const Controls: React.FC<ControlsProps> = ({
       ]).map(option => providerRoute.provider === 'openrouter' && option.value !== 'generate' ? { ...option, disabled: true } : option);
   const aspectRatioOptions = [ { label: '1:1', value: '1:1' }, { label: '3:4', value: '3:4' }, { label: '4:3', value: '4:3' }, { label: '9:16', value: '9:16' }, { label: '16:9', value: '16:9' } ];
   const resolutionOptions = [ { label: '1K', value: '1K' }, { label: '2K', value: '2K' }, { label: '4K', value: '4K' } ];
-  const videoAspectRatioOptions = usesSourceFrameAspectRatio
+  const videoAspectRatioOptions = selectedVideoModel === LOCAL_VIDEO_MODEL ? LOCAL_VIDEO_ASPECT_RATIOS.map(value => ({ label: value, value }))
+    : usesSourceFrameAspectRatio
     ? [{ label: 'Source frame', value: 'adaptive' }]
     : selectedVideoModel === OMNI_MODEL
       ? selectedVideoOperation === 'generate' ? OMNI_ASPECT_RATIOS.map(value => ({ label: value, value })) : [{ label: 'Source', value: 'adaptive' }]
@@ -2421,13 +2430,15 @@ export const Controls: React.FC<ControlsProps> = ({
       : selectedVideoOperation === 'generate' || selectedVideoOperation === 'reference_edit'
         ? VIDEO_ASPECT_RATIO_OPTIONS.filter(o => providerRoute.provider !== 'openrouter' || o.value !== 'adaptive').map(o => ({ label: o.label, value: o.value }))
         : [{ label: 'Source', value: 'adaptive' }];
-  const videoQualityOptions = selectedVideoModel === OMNI_MODEL
+  const videoQualityOptions = selectedVideoModel === LOCAL_VIDEO_MODEL ? LOCAL_VIDEO_QUALITIES.map(value => ({ label: value, value }))
+    : selectedVideoModel === OMNI_MODEL
     ? (selectedVideoOperation === 'upscale' ? OMNI_UPSCALE_QUALITIES : OMNI_QUALITIES).map(value => ({ label: value, value }))
     : selectedVideoModel === 'minimax-h3'
     ? h3State.capabilities.resolutions.map(value => ({ label: value, value: value.toLowerCase() === '2k' ? '2K' : value.toLowerCase() }))
     : isFalSeedance ? !isFalSeedance20 && falOptions.draft ? [{ label: '480p (draft)', value: '480p' }] : falSeedanceQualities
     : SEEDANCE_QUALITIES.filter(value => providerRoute.provider !== 'openrouter' || value !== '4K' && (value !== '1080p' || selectedVideoModel !== 'seedance-2.5')).map(value => ({ label: value, value }));
-  const videoDurationOptions = selectedVideoModel === OMNI_MODEL
+  const videoDurationOptions = selectedVideoModel === LOCAL_VIDEO_MODEL ? LOCAL_VIDEO_DURATIONS.map(value => ({ label: `${value}s`, value: String(value) }))
+    : selectedVideoModel === OMNI_MODEL
     ? omniMode === 'edit' || omniMode === 'upscale'
       ? [{ label: 'Auto (source)', value: '-1' }]
       : getOmniDurationOptions(omniMode, !!getOmniFrames(config.referenceImages).end).map(value => ({ label: omniMode === 'extend' ? `+${value}s` : `${value}s`, value: String(value) }))
@@ -2465,6 +2476,18 @@ export const Controls: React.FC<ControlsProps> = ({
     if (videoAspectRatio !== config.videoAspectRatio || videoDuration !== config.videoDuration || videoQuality !== config.videoQuality)
       onChange({ ...config, videoAspectRatio, videoDuration, videoQuality });
   }, [config, isDraftLoading, providerRoute.provider, sourceFrameRatio, falMode, isFalSeedance, isFalSeedance20, falOptions.draft, onChange]);
+
+  // Desktop app with no provider key: start on the ready local model instead of
+  // one that cannot run. Once per mode, so a deliberate choice is never undone.
+  const localFallbackDone = useRef<Record<string, boolean>>({});
+  useEffect(() => {
+    const mode = isVideoMode ? 'video' : 'image', local = isVideoMode ? LOCAL_VIDEO_MODEL_ID : LOCAL_IMAGE_MODEL_ID;
+    if (localFallbackDone.current[mode] || isDraftLoading || settings.loading || settings.error || !showsLocalModels()) return;
+    if (selectedModel === local || !providerRoute.error && providerRoute.provider) { if (providerRoute.provider || providerRoute.error) localFallbackDone.current[mode] = true; return; }
+    if (!providerAvailable.comfyui || !enabled(local)) return;
+    localFallbackDone.current[mode] = true;
+    if (isVideoMode) updateVideoModel(LOCAL_VIDEO_MODEL_ID); else updateImageModel(LOCAL_IMAGE_MODEL_ID);
+  }, [isVideoMode, selectedModel, providerRoute.provider, providerRoute.error, providerAvailable.comfyui, settings.loading, settings.error, settings.preferences, isDraftLoading]);
 
   // Only reconcile the composer; a gallery job always retains its original route.
   useEffect(() => {
@@ -2597,6 +2620,7 @@ export const Controls: React.FC<ControlsProps> = ({
       )
     : null;
   const videoUsd = isFalSeedance20 ? estimateFalSeedance20Usd(config) : videoCost?.usd;
+  const runsLocally = isVideoMode ? config.videoModel === 'local-video' : config.imageModel === 'local-image';
   const videoCostLabel = videoUsd != null ? `$${videoUsd.toFixed(2)}${isOmniVideoConfig && selectedVideoOperation !== 'upscale' ? ' + tokens' : ''}` : null;
   const videoActionLabel = isH3VideoConfig
     ? h3State.mode === 'lip_sync' ? 'Lip Sync' : h3State.mode === 'recast' ? 'Recast' : h3State.mode === 'relight' ? 'Relight' : h3State.mode === 'extend_video' ? 'Extend' : h3State.mode === 'insert_video' ? 'Insert' : 'Generate'
@@ -3681,7 +3705,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             {/* Cost of the NEXT queued generation if the user clicks again */}
                             {canGenerate && (
                               <span className="whitespace-nowrap text-[10px] font-medium text-black/70">
-                                {isVideoMode ? videoCostLabel ? `+${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : `+${imageCostLabel}`}
+                                {runsLocally ? 'Free · this computer' : isVideoMode ? videoCostLabel ? `+${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : `+${imageCostLabel}`}
                               </span>
                             )}
                           </>
@@ -3695,7 +3719,7 @@ export const Controls: React.FC<ControlsProps> = ({
                               </span>
                               {!hasStaleEnhancedPrompt && (
                                 <span className="whitespace-nowrap text-[10px] font-medium opacity-80">
-                                  {isVideoMode ? videoCostLabel ? `~${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : imageCostLabel}
+                                  {runsLocally ? 'Free · this computer' : isVideoMode ? videoCostLabel ? `~${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : imageCostLabel}
                                 </span>
                               )}
                           </>

@@ -14,7 +14,7 @@ export type { H3MaxMode, H3MaxOptions, H3MaxSelection } from './lib/video/h3Max.
 export type AspectRatio = '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
 export type Resolution = '1K' | '2K' | '4K';
 /** Retired model IDs remain readable in historical gallery rows. */
-export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | typeof RETIRED_GPT_IMAGE_25_MODEL | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL;
+export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | typeof RETIRED_GPT_IMAGE_25_MODEL | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL | 'local-image';
 export type ImageOperation = 'generate' | 'edit';
 export interface OpenAIImageOptions {
   quality: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -36,7 +36,7 @@ export type LocalImageSyncStatus = 'local-only' | 'synced';
 export type GenerationMode = 'image' | 'video';
 export type MediaType = 'image' | 'video';
 export type SeedanceVideoModelId = 'seedance-2.0' | 'seedance-2.5';
-export type VideoModelId = SeedanceVideoModelId | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL;
+export type VideoModelId = SeedanceVideoModelId | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL | 'local-video';
 export interface FalSeedanceOptions {
   draft?: boolean;
   bitrateMode?: 'standard' | 'high';
@@ -64,6 +64,7 @@ export const IMAGE_MODEL_OPTIONS: { label: string; value: ImageModelId }[] = [
   { label: 'Nano Banana 2.1', value: 'gemini-nano-banana-2.1' },
   { label: 'GPT Image 2.6 Sunburst', value: GPT_IMAGE_26_SUNBURST_MODEL },
   { label: 'Seedream 5.5', value: SEEDREAM_MODEL },
+  { label: 'Local image (ComfyUI)', value: 'local-image' },
 ];
 
 /** Resolve new drafts without relabeling or rewriting saved generations. */
@@ -98,6 +99,7 @@ export const VIDEO_MODEL_OPTIONS: { label: string; value: VideoModelId }[] = [
   { label: 'Gemini Omni 1.2 Flash', value: 'gemini-omni-1.2-flash' },
   { label: 'MAGI-2', value: MAGI2_MODEL },
   { label: 'Happy Wan', value: HAPPY_WAN_MODEL },
+  { label: 'Local video (ComfyUI)', value: 'local-video' },
 ];
 
 export const VIDEO_QUALITY_OPTIONS: { label: string; value: VideoQuality }[] = [
@@ -118,7 +120,7 @@ export const VIDEO_DURATION_OPTIONS: { label: string; value: VideoDuration }[] =
   }
 );
 
-export type TextModelId = 'gemini-4-hydrogen' | 'gpt-6.2-sol' | 'claude-opus-5.5';
+export type TextModelId = 'gemini-4-hydrogen' | 'gpt-6.2-sol' | 'claude-opus-5.5' | 'local-text';
 
 export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; description: string }[] = [
   {
@@ -136,7 +138,14 @@ export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; descriptio
     value: 'gpt-6.2-sol',
     description: 'Adjustable reasoning · High by default. Enhance, brainstorm, variations and evidence-based video briefs with image references.',
   },
+  {
+    label: 'Local model',
+    value: 'local-text',
+    description: 'Free. Runs on this computer through Ollama or LM Studio. Choose the model in Local models.',
+  },
 ];
+/** Local models exist only in the desktop workspace; hosted pickers hide them. */
+export const isLocalOnlyTextModel = (model: string): boolean => model === 'local-text';
 
 export const DEFAULT_TEXT_MODEL: TextModelId = 'claude-opus-5.5';
 export const getTextModelLabel = (model: string): string => {

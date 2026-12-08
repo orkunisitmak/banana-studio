@@ -6,6 +6,7 @@ import { GEMINI_TEXT_MODEL } from '../types';
 import { OPENAI_TEXT_MODEL } from '../lib/prompts/openaiText';
 import { OPENROUTER_TEXT_MODEL } from '../lib/prompts/openrouterText';
 import { hasYouTubeFootage } from '../lib/prompts/youtubeFootage';
+import { LOCAL_TEXT_MODEL_ID } from '../lib/providers';
 
 export type TextTaskStage = 'preparing' | 'connecting' | 'generating' | 'finishing';
 export interface TextTaskOptions {
@@ -172,7 +173,8 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
     reasoningEffort: request.reasoningEffort || ({ LOW: 'low', MEDIUM: 'medium', HIGH: 'high' } as const)[config?.thinkingConfig?.thinkingLevel as 'LOW' | 'MEDIUM' | 'HIGH'],
     usageContext: request.usageContext || { action: 'enhance' as const, prompt: footage ? '[youtube-video-brief]' : '[text-task]' },
   };
-  const endpoint = request.model === GEMINI_TEXT_MODEL ? GEMINI_ENDPOINT
+  const endpoint = request.model === LOCAL_TEXT_MODEL_ID ? '/api/local-text-generate'
+    : request.model === GEMINI_TEXT_MODEL ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
     : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
     : request.model === OPENAI_TEXT_MODEL || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;

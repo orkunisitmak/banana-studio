@@ -1,7 +1,7 @@
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import React, { useEffect, useState } from 'react';
 import { Cpu, Loader2 } from 'lucide-react';
-import { GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS } from '../types';
+import { GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS, isLocalOnlyTextModel } from '../types';
 import { OPENAI_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, GEMINI_THINKING_LEVELS, TEXT_FEATURES, type GeminiThinkingLevel, type FeatureModels } from '../lib/prompts/textModels';
 import { resolveProvider } from '../lib/providers';
 import { useAvailability, useProviderPreferences } from './ProviderRoutingSettings';
@@ -16,7 +16,7 @@ export const TextModelSettings: React.FC = () => {
   const [featureModels, setFeatureModels] = useState<FeatureModels>({});
   const settings = useProviderPreferences();
   const availability = useAvailability();
-  const modelOptions = TEXT_MODEL_OPTIONS.filter(option => settings.preferences[option.value] !== 'off').map(option => {
+  const modelOptions = TEXT_MODEL_OPTIONS.filter(option => settings.preferences[option.value] !== 'off' && (isLocalWorkspace() || !isLocalOnlyTextModel(option.value))).map(option => {
     try {
       resolveProvider(option.value, settings.preferences[option.value], availability.available);
       return { ...option, ready: true };

@@ -26,6 +26,9 @@ import youtubeStatus from '../../api/youtube-status.ts';
 import seedanceVideo from '../../api/seedance-video.ts';
 import { admitProvider } from '../../api/_lib/providerConfiguration.ts';
 import { seedanceProviderError } from '../../src/lib/video/seedanceProviders.ts';
+import { applyComfyConfig, applyLocalConfig, localComfyRoute, localConfigRoute, localPullRoute, localSystemRoute } from './localModels.mjs';
+import localTextGenerate from './localText.mjs';
+import localVideoRoute from './localVideo.mjs';
 
 const KEY_NAMES=new Set(['OPENAI_API_KEY','OPENROUTER_API_KEY','ANTHROPIC_API_KEY','GEMINI_API_KEY','YOUTUBE_API_KEY','FAL_KEY','EVOLINK_API_KEY']);
 const io=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -35,7 +38,7 @@ if(!launch||typeof launch.dataDirectory!=='string'||!path.isAbsolute(launch.data
 const updateKeys=keys=>{for(const name of KEY_NAMES){delete process.env[name];const value=keys?.[name];if(typeof value==='string'&&value.length<4096&&value.trim())process.env[name]=value.trim();}};
 process.env.BANANA_RUNTIME='local';
 updateKeys(launch.keys);
-const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);
+const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);applyLocalConfig(workspace);applyComfyConfig(workspace);
 const active=new Set();let closing=false;
 const wake=()=>{
   if(closing||active.size>=2)return;
@@ -54,6 +57,9 @@ const routes = {
  'gemini-generate':geminiGenerate, 'gemini-status':geminiStatus, 'fal-status':falStatus,
  'openai-image-generate':openaiImage, 'openai-image-enqueue':openaiEnqueue, 'openai-image-recover':openaiRecover,
  'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
+ // Free models on this computer (Ollama / LM Studio). Desktop only.
+ 'local-system':localSystemRoute, 'local-config':localConfigRoute, 'local-pull':localPullRoute, 'local-text-generate':localTextGenerate,
+ 'local-comfy':localComfyRoute, 'local-video':localVideoRoute,
 };
 const prepareMedia=createMediaUploader(workspace);
 // Local references must reach only the provider selected for this model. Read

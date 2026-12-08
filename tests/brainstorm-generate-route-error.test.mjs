@@ -87,7 +87,7 @@ test('control: Brainstorm & generate stays enabled when the fal.ai route has a k
 
 
 test('all image models off preserves the written brief without enabling paid actions', async () => {
-  const disabled = Object.fromEntries(['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5'].map(model => [model, 'off']));
+  const disabled = Object.fromEntries(['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5', 'local-image'].map(model => [model, 'off']));
   const html = renderToStaticMarkup(React.createElement(await loadControls(true, { fal:true }, disabled), props));
   assert.ok(html.includes(config.prompt));
   assert.match(html, /No image models enabled/);

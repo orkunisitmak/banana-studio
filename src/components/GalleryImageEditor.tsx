@@ -1,5 +1,6 @@
 import { useProviderWorkspace } from './ProviderRoutingSettings';
-import { PROVIDER_LABELS } from '../lib/providers';
+import { PROVIDER_LABELS, LOCAL_ONLY_MODELS } from '../lib/providers';
+import { showsLocalModels } from '../lib/config/runtimeConfig';
 import { SEEDREAM_MODEL } from '../lib/images/seedream55';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getClipboardImages } from '../lib/references/clipboardImages';
@@ -56,9 +57,10 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const [isUploading, setIsUploading] = useState(false);
   const [mention, setMention] = useState<{ start: number; end: number; query: string }>();
   const [mentionIndex, setMentionIndex] = useState(0);
-  const [selectedModel, setImageModel] = useState<ImageModelId>(DEFAULT_IMAGE_MODEL);
+  // Edit with the model that made the image when it can edit, e.g. a local image stays local.
+  const [selectedModel, setImageModel] = useState<ImageModelId>(() => image.imageModel && image.imageModel !== SEEDREAM_MODEL && IMAGE_MODEL_OPTIONS.some(option => option.value === image.imageModel) ? image.imageModel : DEFAULT_IMAGE_MODEL);
   const { settings, route: providerRoute } = useProviderWorkspace(selectedModel);
-  const editModels = IMAGE_MODEL_OPTIONS.filter(option => !settings.loading && !settings.error && option.value !== SEEDREAM_MODEL && settings.preferences[option.value] !== 'off');
+  const editModels = IMAGE_MODEL_OPTIONS.filter(option => !settings.loading && !settings.error && option.value !== SEEDREAM_MODEL && settings.preferences[option.value] !== 'off' && (showsLocalModels() || !LOCAL_ONLY_MODELS.includes(option.value)));
   const imageModel = editModels.find(option => option.value === selectedModel)?.value;
   useEffect(() => {
     if (!settings.loading && !settings.error && !imageModel && editModels.length) setImageModel(editModels[0].value);

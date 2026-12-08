@@ -37,8 +37,11 @@ test('fal 2.0 uses nominal token estimates, never EvoLink rates or a guessed aut
 });
 
 test('public pickers have one logical ID per model, not an entry for each provider', () => {
-  assert.deepEqual(IMAGE_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
-  assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.0', 'seedance-2.5']);
+  const hosted = ({ value }) => !value.startsWith('local-');
+  assert.deepEqual(IMAGE_MODEL_OPTIONS.filter(option => !hosted(option)).map(({ value }) => value), ['local-image'], 'the desktop-only ComfyUI image model');
+  assert.deepEqual(VIDEO_MODEL_OPTIONS.filter(option => !hosted(option)).map(({ value }) => value), ['local-video'], 'the desktop-only ComfyUI video model');
+  assert.deepEqual(IMAGE_MODEL_OPTIONS.filter(hosted).map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
+  assert.deepEqual(VIDEO_MODEL_OPTIONS.filter(hosted).map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.0', 'seedance-2.5']);
 });
 
 test('EvoLink H3 maps its own endpoint, limits and supported fields', () => {

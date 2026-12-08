@@ -167,6 +167,11 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       background: options.background, output_format: options.outputFormat, moderation: options.moderation,
       user: user.id,
     };
+    if (provider === 'comfyui') {
+      // Diffusion text encoders read a short description, not the reference contract.
+      input.prompt = body.prompt;
+      if (protectedSource && editReference?.editRegion) input.local_edit = { index: generationReferences.indexOf(editReference), region: editReference.editRegion };
+    }
     if (isOpenAIImageModel(model)) {
       input.complexity = options.complexity || 'high';
       if (options.outputFormat === 'gif') {input.frame_count = options.gifFrameCount; input.frame_duration_ms = options.gifFrameDurationMs;}

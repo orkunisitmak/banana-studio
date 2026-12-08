@@ -66,11 +66,11 @@ test('video model/action walks never leave a dropdown holding a value it does no
 });
 
 
-test('the six logical video models appear only once and controls follow the selected provider', async () => {
+test('the logical video models (six hosted, one local) appear only once and controls follow the selected provider', async () => {
   const fal = await load({ 'seedance-2.5': 'fal' });
   const usa = render(fal, {...base, videoProvider:'fal'}).dd;
-  assert.deepEqual(new Set(usa.Model.options.map(option=>option.value)), new Set(['seedance-2.5','seedance-2.0','minimax-h3','gemini-omni-1.2-flash','magi-2','happy-wan']));
-  assert.equal(usa.Model.options.length, 6);
+  assert.deepEqual(new Set(usa.Model.options.map(option=>option.value)), new Set(['seedance-2.5','seedance-2.0','minimax-h3','gemini-omni-1.2-flash','magi-2','happy-wan','local-video']));
+  assert.equal(usa.Model.options.length, 7, 'this test runs as the desktop app, which also offers ComfyUI video');
   assert.equal(usa.Model.options.find(option => option.value === 'seedance-2.5').label, 'Seedance 2.5 US');
   assert.equal(usa.Model.options.find(option => option.value === 'happy-wan').label, 'Happy Wan');
   assert.ok(usa['Draft preview']);

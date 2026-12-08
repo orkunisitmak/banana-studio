@@ -79,6 +79,8 @@ export const getImageCostPreview = (config: CostConfig, count = config.count, hi
       description: 'Choose a positive whole number of images before estimating generation cost.',
       note: '', basis: 'unknown' };
   }
+  // ComfyUI runs on this computer: nothing is billed.
+  if (config.imageModel === 'local-image' || config.imageProvider === 'comfyui') return { min: 0, max: 0, label: 'Free', description: 'Runs on this computer through ComfyUI. No provider is billed.', note: '', basis: 'fixed' };
   if (config.imageProvider && config.imageProvider !== 'fal' && !(isOpenAIImageModel(config.imageModel) && config.imageProvider === 'openai')) return { min: null, max: null, label: 'Provider usage-based', description: 'This route uses the selected provider’s billing. Actual cost is shown when returned; another provider’s estimate is not used.', note: '', basis: 'unknown' };
   if (config.imageModel === SEEDREAM_MODEL) {
     const options = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };

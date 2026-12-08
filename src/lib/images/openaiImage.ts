@@ -13,7 +13,7 @@ export const isOpenAIImageModel = (model: unknown): model is OpenAIImageModelId 
 /** Only for inspecting or recovering existing native image jobs. */
 export const isStoredOpenAIImageModel = (model: unknown): boolean =>
   isOpenAIImageModel(model) || model === RETIRED_GPT_IMAGE_25_MODEL || model === 'gpt-image-2.6-flare';
-export const NATIVE_IMAGE_JOB_MODELS: readonly string[] = [...OPENAI_IMAGE_MODELS, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
+export const NATIVE_IMAGE_JOB_MODELS: readonly string[] = [...OPENAI_IMAGE_MODELS, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'local-image'];
 /** Stored originals can still be recovered after a model retires. */
 export const RECOVERABLE_IMAGE_MODELS: readonly string[] = [...NATIVE_IMAGE_JOB_MODELS, RETIRED_GPT_IMAGE_25_MODEL, 'gpt-image-2.6-flare'];
 /** Keep draft/analysis inputs in attachment order. Final filtering is compiled

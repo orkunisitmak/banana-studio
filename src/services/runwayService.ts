@@ -22,6 +22,7 @@ import { formatRejectedDuration } from '../lib/video/rejectedDuration';
 import { buildH3MaxInput, H3_MAX_CAPABILITIES, type H3MaxMode } from '../lib/video/h3Max';
 import { getH3MaxConfigError, getH3MaxMode, getH3MaxReferenceImages, getH3MaxRequestBody, getKnownVideoDuration } from '../lib/video/h3MaxConfig';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
+import { getLocalVideoConfigError, LOCAL_VIDEO_MODEL, type LocalVideoRequestBody } from '../lib/video/localVideo';
 import { hydrateH3MaxReferenceDimensions } from '../lib/video/h3MaxReferenceMetadata';
 export { hydrateH3MaxReferenceDimensions } from '../lib/video/h3MaxReferenceMetadata';
 
@@ -40,6 +41,8 @@ const VIDEO_QUALITY_PIXEL_BUDGET: Record<SeedanceVideoQuality, number> = {
 };
 
 type EvoMode = H3GenerationMode | H3MaxMode | OmniMode | HappyWanMode | SeedanceMode;
+/** Local ComfyUI tasks; the desktop server stores the finished clip itself. */
+const LOCAL_TASK_PREFIX = 'bs_local_';
 
 class TerminalVideoTaskError extends Error {
   constructor(message: string) {
@@ -1304,6 +1307,26 @@ const createH3MaxVideoTask = async (config: GenerationConfig, initiatingUserId?:
   return { ...accepted, provider: 'fal' as const, cost: estimateH3MaxCost(resolved), mode, ...refs };
 };
 
+/** Wan 2.2 on this computer through ComfyUI. Free; the image becomes the first frame. */
+const createLocalVideoTask = async (config: GenerationConfig, initiatingUserId?: string, context?: VideoSubmissionContext) => {
+  const error = getLocalVideoConfigError(config);
+  if (error) throw new Error(error);
+  const referenceImages = await Promise.all(config.referenceImages.map(async image => {
+    const url = await resolveImageUrl(image);
+    if (!url || !isHttpUrl(url)) throw new Error('The first-frame image could not be loaded. Attach it again.');
+    return { ...image, data: url };
+  }));
+  const body: LocalVideoRequestBody = {
+    videoModel: LOCAL_VIDEO_MODEL, prompt: config.prompt.trim(),
+    aspectRatio: config.videoAspectRatio as LocalVideoRequestBody['aspectRatio'], quality: config.videoQuality as LocalVideoRequestBody['quality'],
+    duration: Number(config.videoDuration), ...(referenceImages[0] ? { startImageUrl: referenceImages[0].data } : {}),
+  };
+  const refs = { referenceImages, referenceVideos: [], referenceAudios: [] };
+  const accepted = await submitVideo('/api/local-video', body, refs, initiatingUserId, context);
+  return { ...accepted, provider: 'comfyui' as const, cost: { usd: 0, source: 'provider_usage' as const },
+    mode: (referenceImages.length ? 'image_to_video' : 'text_only') as EvoMode, ...refs };
+};
+
 export const createVideoTask = async (
   config: GenerationConfig, context?: VideoSubmissionContext
 ): Promise<{ taskId: string; provider: AIProvider; endpoint?: string; queueEndpoint?: string; cost?: VideoCost; mode: EvoMode; referenceImages: ReferenceImage[]; referenceVideos: ReferenceVideo[]; referenceAudios: ReferenceAudio[] }> => {
@@ -1320,6 +1343,7 @@ export const createVideoTask = async (
   if (videoModel === OMNI_MODEL) return createOmniVideoTask(config, initiatingUserId, context);
   if (videoModel === MAGI2_MODEL) return createMagi2VideoTask(config, initiatingUserId, context);
   if (videoModel === HAPPY_WAN_MODEL) return createHappyWanVideoTask(config, initiatingUserId, context);
+  if (videoModel === LOCAL_VIDEO_MODEL) return createLocalVideoTask(config, initiatingUserId, context);
   if (!isSeedanceModel(videoModel)) throw new Error('Unsupported video model.');
   if (selectedProvider === 'fal') return createFalSeedanceTask(config, videoModel, initiatingUserId, context);
   if (selectedProvider === 'evolink') {
@@ -1547,6 +1571,7 @@ export const pollVideoTask = async (
     || effectiveQueueEndpoint === 'minimax/h3-max'
   );
   const routed = taskId.startsWith('bs_fal_') || taskId.startsWith('bs_openrouter_');
+  const local = taskId.startsWith(LOCAL_TASK_PREFIX);
   const providerName = videoProviderName(taskId, isFalVideo, provider);
   let consecutiveErrors = 0;
   const MAX_ERRORS = 5;
@@ -1559,7 +1584,7 @@ export const pollVideoTask = async (
     let pollDelay = isH3Max ? H3_MAX_POLL_INTERVAL : POLL_INTERVAL;
     try {
       const res = await fetch(
-        routed ? `/api/seedance-video?taskId=${encodeURIComponent(taskId)}` : isFalVideo
+        local ? `/api/local-video?taskId=${encodeURIComponent(taskId)}` : routed ? `/api/seedance-video?taskId=${encodeURIComponent(taskId)}` : isFalVideo
           ? `/api/fal-h3-video?requestId=${encodeURIComponent(taskId)}${effectiveQueueEndpoint ? `&endpoint=${encodeURIComponent(effectiveQueueEndpoint)}` : ''}`
           : `/api/evolink-status?taskId=${encodeURIComponent(taskId)}`,
         { headers: await getServerAuthHeaders(initiatingUserId), cache: 'no-store' },
@@ -1608,7 +1633,7 @@ export const pollVideoTask = async (
         return {
           urls: output,
           actualCostUsd,
-          ...(!routed && !isFalVideo ? { reservedCost: readEvoReservation(data.usage?.credits_reserved) } : {}),
+          ...(!routed && !local && !isFalVideo ? { reservedCost: readEvoReservation(data.usage?.credits_reserved) } : {}),
           ...(taskId.startsWith('bs_fal_') ? { falSeedanceResult: {
             seed: Number.isSafeInteger(data.seed) ? data.seed : undefined, draftId: typeof data.draftId === 'string' ? data.draftId : undefined,
             lastFrameUrl: typeof data.lastFrameUrl === 'string' && /^https:\/\//i.test(data.lastFrameUrl) ? data.lastFrameUrl : undefined,

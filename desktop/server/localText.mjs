@@ -1,0 +1,124 @@
+import { requireUser, createUserScopedClient } from './auth.mjs';
+import { RUNTIMES, readLocalConfig } from './localModels.mjs';
+import { admitProvider } from '../../api/_lib/providerConfiguration.ts';
+import { chatContent } from '../../api/_lib/textRouting.ts';
+import { buildBrainstormOutputFormat, brainstormOutputInstruction, isBrainstormCount, normalizeBrainstormOutput, YOUTUBE_ANALYSIS_FORMAT } from '../../api/_lib/textOutputFormats.ts';
+import { LOCAL_TEXT_MODEL_ID } from '../../src/lib/providers.ts';
+import { extractJson, stripThinking } from '../../src/lib/localModels/catalog.ts';
+
+const ACTIONS = ['enhance', 'video_enhance', 'brainstorm', 'variation'];
+const DEADLINE_MS = 270_000;
+
+/** One request to the local runtime. Ollama uses its native API so the
+ * context window and JSON schema can be set; LM Studio uses its OpenAI API. */
+export async function postLocalChat(config, { system, content, schema }, signal) {
+  const origin = RUNTIMES[config.runtime].origin;
+  const parts = config.vision ? content : content.filter(part => part.type === 'text');
+  if (config.runtime === 'ollama') {
+    const images = parts.filter(part => part.type === 'image_url').map(part => part.image_url.url.split(',', 2)[1]);
+    const response = await fetch(`${origin}/api/chat`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: config.model, stream: false, ...(schema && { format: schema }), options: { num_ctx: 16384 },
+        messages: [{ role: 'system', content: system }, { role: 'user', content: parts.filter(part => part.type === 'text').map(part => part.text).join('\n\n'), ...(images.length && { images }) }] }) });
+    if (!response.ok) throw Object.assign(new Error('local'), { status: response.status, reason: await runtimeReason(response) });
+    const data = await response.json();
+    return { text: typeof data?.message?.content === 'string' ? data.message.content : '', complete: data?.done_reason !== 'length', usage: { promptTokens: data?.prompt_eval_count ?? null, outputTokens: data?.eval_count ?? null } };
+  }
+  const response = await fetch(`${origin}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: config.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: parts }],
+      ...(schema && { response_format: { type: 'json_schema', json_schema: { name: 'output', strict: true, schema } } }) }) });
+  if (!response.ok) throw Object.assign(new Error('local'), { status: response.status, reason: await runtimeReason(response) });
+  const data = await response.json(), choice = data?.choices?.[0];
+  return { text: typeof choice?.message?.content === 'string' ? choice.message.content : '', complete: choice?.finish_reason !== 'length', usage: { promptTokens: data?.usage?.prompt_tokens ?? null, outputTokens: data?.usage?.completion_tokens ?? null } };
+}
+
+/** The runtime's own reason, e.g. a model whose files are missing. Short, single line, local only. */
+const runtimeReason = async response => {
+  try { const data = await response.json(); const text = data?.error?.message ?? data?.error; return typeof text === 'string' ? text.replace(/\s+/g, ' ').slice(0, 200) : ''; } catch { return ''; }
+};
+
+const localError = (config, error) => {
+  const name = RUNTIMES[config.runtime].label;
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return [504, `${name} did not answer in time. Try a smaller model or a shorter request.`];
+  if (error?.status === 404) return [404, `${name} could not find ${config.model}. Open Local models and choose an installed model.`];
+  if (error?.status) return [502, `${name} could not complete the request${error.reason ? ` (${error.reason})` : ''}. Check that the model loads in ${name}; re-downloading it usually fixes missing files.`];
+  return [503, `${name} is not running on this computer. Start it and try again.`];
+};
+
+export default async function localTextGenerate(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  const user = await requireUser(req, res);
+  if (!user) return;
+  const body = req.body;
+  const parts = body?.contents?.parts, usageContext = body?.usageContext;
+  if (body?.model !== LOCAL_TEXT_MODEL_ID) return res.status(400).json({ error: 'Unsupported text model' });
+  if (!ACTIONS.includes(usageContext?.action) || typeof usageContext?.prompt !== 'string') return res.status(400).json({ error: 'Invalid text feature.' });
+  if (body.brainstormFormat != null && (body.brainstormFormat !== 'wardrobe' || usageContext.action !== 'brainstorm')) return res.status(400).json({ error: 'Invalid Brainstorm output format.' });
+  if (body.brainstormCount != null && (usageContext.action !== 'brainstorm' || !isBrainstormCount(body.brainstormCount))) return res.status(400).json({ error: 'Invalid Brainstorm idea count.' });
+  if (body.outputFormat != null && (body.outputFormat !== 'youtube_analysis' || usageContext.action !== 'enhance' || body.brainstormFormat != null)) return res.status(400).json({ error: 'Invalid analysis output format.' });
+  const content = chatContent(parts);
+  if (!content) return res.status(400).json({ error: 'Local models accept text and image references. YouTube footage requires native Gemini.' });
+  const provider = await admitProvider(req, res, LOCAL_TEXT_MODEL_ID, body.provider);
+  if (!provider) return;
+  const config = readLocalConfig();
+  if (provider !== 'local' || !config) return res.status(503).json({ error: 'Choose a local model in AI settings → Local models.' });
+
+  const streaming = String(req.headers?.accept || '').includes('application/x-ndjson');
+  let disconnected = false, heartbeat;
+  const send = event => { if (!disconnected && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(event)}\n`); };
+  const close = () => { disconnected = true; clearInterval(heartbeat); };
+  const fail = (status, error) => {
+    if (streaming) { send({ type: 'error', error }); return res.end(); }
+    return res.status(status).json({ error });
+  };
+  if (streaming) {
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.on('close', close); send({ type: 'status', stage: 'generating' });
+    heartbeat = setInterval(() => send({ type: 'heartbeat' }), 10_000);
+  }
+  const wardrobe = body.brainstormFormat === 'wardrobe', analysis = body.outputFormat === 'youtube_analysis';
+  const format = analysis ? YOUTUBE_ANALYSIS_FORMAT : usageContext.action === 'brainstorm' ? buildBrainstormOutputFormat(wardrobe, body.brainstormCount) : undefined;
+  const system = analysis
+    ? 'Prepare the requested factual episode analysis using only the verified observations. Never invent events, identities, prices, outcomes or timestamps. Return exactly the requested JSON object.'
+    : 'Complete the requested prompt-writing task using the supplied brief and references. Make reasonable creative decisions without follow-up questions. Return only the finished deliverable.'
+      + (usageContext.action === 'brainstorm' ? brainstormOutputInstruction(wardrobe, body.brainstormCount) : '')
+      + (!config.vision && content.some(part => part.type === 'image_url') ? ' Reference images could not be shown to you; rely on the written description of each reference.' : '');
+  const signal = AbortSignal.timeout(DEADLINE_MS);
+  try {
+    let text = '', usage = null;
+    // Local requests are free, so one retry is safe when a small model breaks
+    // the requested JSON shape. Paid routes never retry.
+    for (let attempt = 0; attempt < (format ? 2 : 1); attempt++) {
+      const result = await postLocalChat(config, { system, content, schema: format?.schema }, signal);
+      usage = result.usage;
+      if (!result.complete) return fail(502, 'The local model stopped before finishing. Try a shorter request or a larger context.');
+      text = stripThinking(result.text);
+      if (!format) break;
+      text = extractJson(text);
+      if (usageContext.action === 'brainstorm') {
+        const normalized = normalizeBrainstormOutput(text, wardrobe, body.brainstormCount);
+        if (normalized) { text = normalized; break; }
+        text = '';
+      } else {
+        let value; try { value = JSON.parse(text); } catch { /* retried below */ }
+        if (typeof value?.videoAvailable === 'boolean' && typeof value.brief === 'string' && typeof value.premise === 'string'
+          && typeof value.limitation === 'string' && Array.isArray(value.evidence)) break;
+        text = '';
+      }
+    }
+    if (!text.trim()) return fail(502, format ? 'The local model did not return the expected format. Try again or choose a larger model.' : 'The local model returned an empty answer. Try again.');
+    let usageLogged = false;
+    try {
+      const { error } = await createUserScopedClient(req).from('usage_logs').insert({ user_id: user.id, action: usageContext.action, model: LOCAL_TEXT_MODEL_ID,
+        prompt: usageContext.prompt.slice(0, 500), image_count: 0, estimated_cost: 0 });
+      usageLogged = !error;
+    } catch { /* Free work: a missing usage row has no billing impact. */ }
+    const result = { text, candidates: null, provider: 'local', providerModel: config.model,
+      usageMetadata: { provider: 'local', textProvider: 'local', providerCost: 0, localUsage: usage, usageLogged, usageLoggingPending: false } };
+    if (streaming) { send({ type: 'result', result }); return res.end(); }
+    return res.status(200).json(result);
+  } catch (error) {
+    const [status, message] = localError(config, error);
+    return fail(status, message);
+  } finally { clearInterval(heartbeat); res.off?.('close', close); }
+}

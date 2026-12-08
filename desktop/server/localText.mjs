@@ -1,10 +1,12 @@
 import { requireUser, createUserScopedClient } from './auth.mjs';
-import { RUNTIMES, readLocalConfig } from './localModels.mjs';
+import { RUNTIMES, readLocalConfig, thinkingOnlyMessage } from './localModels.mjs';
+import { comfyOrigin } from '../../api/_lib/comfyui.ts';
+import { loadedTextModel, releaseComfyModels, TEXT_KEEP_ALIVE } from '../../api/_lib/localGpu.ts';
 import { admitProvider } from '../../api/_lib/providerConfiguration.ts';
 import { chatContent } from '../../api/_lib/textRouting.ts';
 import { buildBrainstormOutputFormat, brainstormOutputInstruction, isBrainstormCount, normalizeBrainstormOutput, YOUTUBE_ANALYSIS_FORMAT } from '../../api/_lib/textOutputFormats.ts';
 import { LOCAL_TEXT_MODEL_ID } from '../../src/lib/providers.ts';
-import { extractJson, stripThinking } from '../../src/lib/localModels/catalog.ts';
+import { alwaysThinks, extractJson, stripThinking } from '../../src/lib/localModels/catalog.ts';
 
 const ACTIONS = ['enhance', 'video_enhance', 'brainstorm', 'variation'];
 const DEADLINE_MS = 270_000;
@@ -15,21 +17,64 @@ const TEMPERATURE = { enhance: 0.4, video_enhance: 0.4, variation: 0.85, brainst
  * since a small model can otherwise repeat tags for minutes. */
 const DIRECTOR_STEPS = { brief: { temperature: 0, limit: 600 }, prompt: { limit: 700 } };
 
-/** One request to the local runtime. Ollama uses its native API so the
- * context window and JSON schema can be set; LM Studio uses its OpenAI API. */
-export async function postLocalChat(config, { system, content, schema, options = {} }, signal) {
+/** Context sizes Ollama is asked for. The smallest that fits keeps the whole
+ * model on the graphics card; 16K on an 8 GB card pushed a third of an 8B model
+ * onto the processor. A loaded model whose context is already large enough is
+ * reused as is, since changing the size reloads the model (10–20 s). */
+const CONTEXTS = [4096, 8192, 16384];
+export function contextFor({ system, text, images, output }, loaded = null) {
+  // About three characters a token for English prompts; Turkish and JSON run denser.
+  const needed = Math.ceil((system.length + text.length) / 3) + images * 1300 + (output ?? 2048) + 256;
+  if (loaded && loaded >= needed && loaded <= CONTEXTS.at(-1)) return loaded;
+  return CONTEXTS.find(size => size >= needed) ?? CONTEXTS.at(-1);
+}
+/** Thinking a model writes with no answer before it is stopped: some builds
+ * ignore think:false and would think until the output limit. */
+const THINKING_LIMIT = 1200;
+
+/** One request to the local runtime. Ollama uses its native API, streamed so
+ * the app can show the prompt as it is written, with the context size and JSON
+ * schema set; LM Studio uses its OpenAI API. */
+export async function postLocalChat(config, { system, content, schema, options = {}, onText }, signal) {
   const origin = RUNTIMES[config.runtime].origin;
   const parts = config.vision ? content : content.filter(part => part.type === 'text');
   if (config.runtime === 'ollama') {
     const images = parts.filter(part => part.type === 'image_url').map(part => part.image_url.url.split(',', 2)[1]);
-    const response = await fetch(`${origin}/api/chat`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, stream: false, ...(schema && { format: schema }), options: { num_ctx: 16384, ...options },
+    const text = parts.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
+    const loaded = await loadedTextModel(config.model);
+    // The text model is about to load: on a shared card, an idle ComfyUI makes room first.
+    if (!loaded?.onCard) await releaseComfyModels(comfyOrigin());
+    const num_ctx = contextFor({ system, text, images: images.length, output: options.num_predict }, loaded?.context);
+    const stop = new AbortController();
+    const response = await fetch(`${origin}/api/chat`, { method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, stop.signal]), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: config.model, stream: true, keep_alive: TEXT_KEEP_ALIVE, ...(schema && { format: schema }), options: { num_ctx, ...options },
         // Thinking slows prompt writing several times over and the rules already guide the answer.
         ...(config.thinking && { think: false }),
-        messages: [{ role: 'system', content: system }, { role: 'user', content: parts.filter(part => part.type === 'text').map(part => part.text).join('\n\n'), ...(images.length && { images }) }] }) });
+        messages: [{ role: 'system', content: system }, { role: 'user', content: text, ...(images.length && { images }) }] }) });
     if (!response.ok) throw Object.assign(new Error('local'), { status: response.status, reason: await runtimeReason(response) });
-    const data = await response.json();
-    return { text: typeof data?.message?.content === 'string' ? data.message.content : '', complete: data?.done_reason !== 'length', usage: { promptTokens: data?.prompt_eval_count ?? null, outputTokens: data?.eval_count ?? null } };
+    let answer = '', thinking = 0, last = null, buffer = '';
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split('\n'); buffer = lines.pop() || '';
+        if (done && buffer.trim()) lines.push(buffer);
+        for (const line of lines) {
+          let event; try { event = JSON.parse(line); } catch { continue; }
+          if (typeof event?.error === 'string') throw Object.assign(new Error('local'), { status: 500, reason: event.error.slice(0, 200) });
+          const piece = event?.message?.content;
+          if (typeof piece === 'string' && piece) { answer += piece; onText?.(answer); }
+          if (typeof event?.message?.thinking === 'string') thinking += event.message.thinking.length;
+          if (!answer.trim() && thinking > THINKING_LIMIT) { stop.abort(); throw Object.assign(new Error('thinking'), { thinkingOnly: true }); }
+          if (event?.done || event?.done_reason) last = event;
+        }
+        if (done) break;
+      }
+    } finally { void reader.cancel().catch(() => {}); }
+    // Thought until the output limit and wrote nothing.
+    if (!answer.trim() && thinking > 0) throw Object.assign(new Error('thinking'), { thinkingOnly: true });
+    return { text: answer, complete: last?.done_reason !== 'length', usage: { promptTokens: last?.prompt_eval_count ?? null, outputTokens: last?.eval_count ?? null, context: num_ctx } };
   }
   const response = await fetch(`${origin}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: config.model, stream: false, ...(Number.isFinite(options.temperature) && { temperature: options.temperature }),
@@ -40,6 +85,24 @@ export async function postLocalChat(config, { system, content, schema, options =
   return { text: typeof choice?.message?.content === 'string' ? choice.message.content : '', complete: choice?.finish_reason !== 'length', usage: { promptTokens: data?.usage?.prompt_tokens ?? null, outputTokens: data?.usage?.completion_tokens ?? null } };
 }
 
+/** Loads the text model ahead of use (the app calls this when the prompt box
+ * is focused), so the first Enhance does not wait for the model to load. */
+export async function localTextWarm(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  if (!await requireUser(req, res)) return;
+  const config = readLocalConfig();
+  if (config?.runtime !== 'ollama' || alwaysThinks(config.model)) return res.status(200).json({ warm: false });
+  const loaded = await loadedTextModel(config.model);
+  if (loaded?.onCard) return res.status(200).json({ warm: true });
+  await releaseComfyModels(comfyOrigin());
+  try {
+    const response = await fetch(`${RUNTIMES.ollama.origin}/api/generate`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: config.model, keep_alive: TEXT_KEEP_ALIVE, options: { num_ctx: loaded?.context ?? CONTEXTS[0] } }) });
+    return res.status(200).json({ warm: response.ok });
+  } catch { return res.status(200).json({ warm: false }); }
+}
+
 /** The runtime's own reason, e.g. a model whose files are missing. Short, single line, local only. */
 const runtimeReason = async response => {
   try { const data = await response.json(); const text = data?.error?.message ?? data?.error; return typeof text === 'string' ? text.replace(/\s+/g, ' ').slice(0, 200) : ''; } catch { return ''; }
@@ -47,6 +110,7 @@ const runtimeReason = async response => {
 
 const localError = (config, error) => {
   const name = RUNTIMES[config.runtime].label;
+  if (error?.thinkingOnly) return [422, thinkingOnlyMessage(config.model)];
   if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return [504, `${name} did not answer in time. Try a smaller model or a shorter request.`];
   if (error?.status === 404) return [404, `${name} could not find ${config.model}. Open Local models and choose an installed model.`];
   if (error?.status) return [502, `${name} could not complete the request${error.reason ? ` (${error.reason})` : ''}. Check that the model loads in ${name}; re-downloading it usually fixes missing files.`];
@@ -74,6 +138,7 @@ export default async function localTextGenerate(req, res) {
   if (!provider) return;
   const config = readLocalConfig();
   if (provider !== 'local' || !config) return res.status(503).json({ error: 'Choose a local model in AI settings → Local models.' });
+  if (config.runtime === 'ollama' && alwaysThinks(config.model)) return res.status(422).json({ error: thinkingOnlyMessage(config.model) });
 
   const streaming = String(req.headers?.accept || '').includes('application/x-ndjson');
   let disconnected = false, heartbeat;
@@ -96,13 +161,17 @@ export default async function localTextGenerate(req, res) {
       + (usageContext.action === 'brainstorm' ? brainstormOutputInstruction(wardrobe, body.brainstormCount) : '')
       + (!config.vision && content.some(part => part.type === 'image_url') ? ' Reference images could not be shown to you; rely on the written description of each reference.' : '');
   const signal = AbortSignal.timeout(DEADLINE_MS);
+  let shownAt = 0;
+  const showText = text => { const now = Date.now(); if (now - shownAt >= 150) { shownAt = now; send({ type: 'text', text: stripThinking(text).slice(-2000) }); } };
   try {
     let text = '', usage = null;
     // Local requests are free, so one retry is safe when a small model breaks
     // the requested JSON shape. Paid routes never retry.
     for (let attempt = 0; attempt < (format ? 2 : 1); attempt++) {
       const result = await postLocalChat(config, { system, content, schema: format?.schema,
-        options: { temperature: step?.temperature ?? TEMPERATURE[usageContext.action], ...(step && { num_predict: step.limit }) } }, signal);
+        options: { temperature: step?.temperature ?? TEMPERATURE[usageContext.action], ...(step && { num_predict: step.limit }) },
+        // The written prompt is shown as it arrives; JSON steps are not worth showing.
+        ...(streaming && body.localStep === 'prompt' && { onText: showText }) }, signal);
       usage = result.usage;
       // A director answer cut at its limit is still usable: the app checks and trims it.
       if (!result.complete && !step) return fail(502, 'The local model stopped before finishing. Try a shorter request or a larger context.');

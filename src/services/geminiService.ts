@@ -32,7 +32,7 @@ import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH
 import { getProviderAvailability, getProviderPreferences, selectProvider } from './providerRouting';
 import { LOCAL_IMAGE_MODEL_ID, LOCAL_TEXT_MODEL_ID, LOCAL_VIDEO_MODEL_ID, pickTextModel } from '../lib/providers';
 import { showsLocalModels } from '../lib/config/runtimeConfig';
-import { buildImageDirectorGuide, buildSceneBriefGuide, buildVideoDirectorGuide, cleanDirectorPrompt, directorRetryNote, fitDirectorPrompt, parseSceneBrief, reviewDirectorPrompt, sameAsOriginal, sceneBriefBlock, VARIATION_PROBLEM } from '../lib/localModels/director';
+import { buildImageDirectorGuide, buildSceneBriefGuide, buildVideoDirectorGuide, cleanDirectorPrompt, directorRetryNote, fitDirectorPrompt, looksEnglish, parseSceneBrief, reviewDirectorPrompt, sameAsOriginal, sceneBriefBlock, VARIATION_PROBLEM, type SceneBrief } from '../lib/localModels/director';
 import { getLocalProfiles } from '../lib/localModels/localProfiles';
 import type { DiffusionProfile } from '../lib/localModels/profiles';
 import type { TextFeature } from '../lib/prompts/textModels';
@@ -262,15 +262,27 @@ const buildImageGenerationConfig = (
  * model's profile, and an answer that misses the form is rewritten once.
  * Local requests are free, so the one retry costs only time. */
 const cleanLocalPrompt = cleanDirectorPrompt;
+/** Scene briefs already read, by draft and by the prompt written from it, so
+ * Enhance again, Variation and Recreate skip the brief request. */
+const sceneBriefs = new Map<string, SceneBrief>();
+const briefKey = (kind: 'image' | 'video', edit: boolean, draft: string) => `${kind}|${edit ? 1 : 0}|${draft.trim()}`;
+const rememberBrief = (key: string, brief: SceneBrief) => {
+  sceneBriefs.delete(key); sceneBriefs.set(key, brief);
+  if (sceneBriefs.size > 60) sceneBriefs.delete(sceneBriefs.keys().next().value as string);
+  return brief;
+};
 /** Step one: the draft restated as an English scene brief, retried once when a
  * small model answers in the draft's language. Null keeps the draft itself. */
 const readSceneBrief = async (kind: 'image' | 'video', draft: string, edit: boolean, action: 'enhance' | 'video_enhance' | 'variation', prompt: string, options: TextTaskOptions) => {
   if (draft.trim().length < 3) return null;
+  const key = briefKey(kind, edit, draft), known = sceneBriefs.get(key);
+  if (known) return known;
+  if (looksEnglish(draft)) return null;
   const parts = [{ text: buildSceneBriefGuide(kind, edit) }, { text: `USER DRAFT:\n${draft}` }];
   for (const extra of [[], [{ text: 'Your previous answer was not valid English JSON. Write every value except "text" in English.' }]]) {
     try {
       const brief = parseSceneBrief((await generateTextContent(getGeminiClient(), [...parts, ...extra], action, prompt, options, undefined, undefined, 'brief')).text || '', draft);
-      if (brief) return brief;
+      if (brief) return rememberBrief(key, brief);
     } catch (error) { if (options.signal?.aborted) throw error; return null; }
   }
   return null;
@@ -297,7 +309,10 @@ const directLocalPrompt = async (
       if (retried && (!check(retried) || !text)) text = retried;
     } catch (error) { if (options.signal?.aborted || !text) throw error; }
   }
-  return { text: fitDirectorPrompt(text, profile, edit), response: first };
+  const fitted = fitDirectorPrompt(text, profile, edit);
+  // A Variation of this prompt reuses the brief, and keeps its subject check.
+  if (brief && fitted) rememberBrief(briefKey(kind, edit, fitted), brief);
+  return { text: fitted, response: first };
 };
 const readIdeas = (text: string): string[] => {
   try {

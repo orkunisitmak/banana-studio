@@ -26,8 +26,8 @@ import youtubeStatus from '../../api/youtube-status.ts';
 import seedanceVideo from '../../api/seedance-video.ts';
 import { admitProvider } from '../../api/_lib/providerConfiguration.ts';
 import { seedanceProviderError } from '../../src/lib/video/seedanceProviders.ts';
-import { applyComfyConfig, applyLocalConfig, localComfyRoute, localConfigRoute, localDownloadsRoute, localPullRoute, localSystemRoute } from './localModels.mjs';
-import localTextGenerate from './localText.mjs';
+import { applyComfyConfig, applyGpuSharing, applyLocalConfig, localComfyRoute, localConfigRoute, localDownloadsRoute, localPullRoute, localSystemRoute } from './localModels.mjs';
+import localTextGenerate, { localTextWarm } from './localText.mjs';
 import localVideoRoute from './localVideo.mjs';
 import { autoStartRuntimes, localRuntimesRoute, stopAllRuntimes } from './localRuntimes.mjs';
 import { localHubRoute } from './huggingFace.mjs';
@@ -40,7 +40,7 @@ if(!launch||typeof launch.dataDirectory!=='string'||!path.isAbsolute(launch.data
 const updateKeys=keys=>{for(const name of KEY_NAMES){delete process.env[name];const value=keys?.[name];if(typeof value==='string'&&value.length<4096&&value.trim())process.env[name]=value.trim();}};
 process.env.BANANA_RUNTIME='local';
 updateKeys(launch.keys);
-const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);applyLocalConfig(workspace);applyComfyConfig(workspace);
+const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);applyLocalConfig(workspace);applyComfyConfig(workspace);void applyGpuSharing();
 const active=new Set();let closing=false;
 const wake=()=>{
   if(closing||active.size>=2)return;
@@ -60,7 +60,7 @@ const routes = {
  'openai-image-generate':openaiImage, 'openai-image-enqueue':openaiEnqueue, 'openai-image-recover':openaiRecover,
  'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
  // Free models on this computer (Ollama / LM Studio). Desktop only.
- 'local-system':localSystemRoute, 'local-config':localConfigRoute, 'local-pull':localPullRoute, 'local-text-generate':localTextGenerate,
+ 'local-system':localSystemRoute, 'local-config':localConfigRoute, 'local-pull':localPullRoute, 'local-text-generate':localTextGenerate, 'local-text-warm':localTextWarm,
  'local-comfy':localComfyRoute, 'local-downloads':localDownloadsRoute, 'local-hub':localHubRoute, 'local-runtimes':localRuntimesRoute, 'local-video':localVideoRoute,
 };
 const prepareMedia=createMediaUploader(workspace);

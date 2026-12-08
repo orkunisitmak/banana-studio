@@ -12,6 +12,8 @@ export type TextTaskStage = 'preparing' | 'connecting' | 'generating' | 'finishi
 export interface TextTaskOptions {
   signal?: AbortSignal;
   onStage?: (stage: TextTaskStage) => void;
+  /** The answer so far, while a local model writes it. */
+  onText?: (text: string) => void;
   model?: string;
   reasoningEffort?: OpenAIReasoningEffort;
   thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -145,6 +147,7 @@ const generateContent = async (
               return event.result as GenerateContentResponse;
             }
             if (event.type === 'status' && ['generating', 'finishing'].includes(event.stage)) reportStage(event.stage);
+            if (event.type === 'text' && typeof event.text === 'string') options.onText?.(event.text);
           }
           if (done) throw new Error('Model bağlantısı yanıt tamamlanmadan kapandı. İstek otomatik olarak tekrarlanmadı.');
         }
@@ -193,6 +196,17 @@ export const getGeminiClient = () => ({
 export const getOpenAITextClient = () => ({
   models: { generateContent: routeTextContent },
 });
+
+/** Asks the desktop app to load the local text model ahead of use. At most
+ * once a minute; failures are ignored, as the next request loads it anyway. */
+let lastWarm = 0;
+export const warmLocalTextModel = (): void => {
+  if (Date.now() - lastWarm < 60_000) return;
+  lastWarm = Date.now();
+  void (async () => {
+    try { await fetch('/api/local-text-warm', { method: 'POST', headers: { ...await getAuthHeaders(new AbortController().signal), 'Content-Type': 'application/json' }, body: '{}' }); } catch { /* Best effort. */ }
+  })();
+};
 
 export const isGeminiConfigured = async (): Promise<boolean> => {
   try {

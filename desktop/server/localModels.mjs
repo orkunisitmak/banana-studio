@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { getWorkspace } from './context.mjs';
 import { requireUser } from './auth.mjs';
-import { COMFY_CATALOG, LOCAL_TEXT_CATALOG, comfyModel, isCatalogTag, recommendComfyModels, recommendTextModels, vendorFromName } from '../../src/lib/localModels/catalog.ts';
+import { COMFY_CATALOG, LOCAL_TEXT_CATALOG, alwaysThinks, comfyModel, instructBuild, isCatalogTag, recommendComfyModels, recommendTextModels, sharesGraphicsMemory, vendorFromName } from '../../src/lib/localModels/catalog.ts';
 import { COMFY_ORIGINS, isCheckpointName } from '../../api/_lib/comfyui.ts';
 import { BUILTIN_PROFILES, describeProfile, sanitizeProfile } from '../../src/lib/localModels/profiles.ts';
 import { TOOLS } from './systemTools.mjs';
@@ -51,6 +51,11 @@ async function macGpus() {
 }
 
 let hardware;
+/** Whether text and image models must take turns on the graphics card (see api/_lib/localGpu.ts). */
+export async function applyGpuSharing() {
+  try { if (sharesGraphicsMemory(await detectHardware())) process.env.LOCAL_GPU_SHARED = '1'; else delete process.env.LOCAL_GPU_SHARED; } catch { /* Unknown hardware: no swapping. */ }
+}
+
 export function detectHardware() {
   hardware ??= (async () => {
     const cpus = os.cpus();
@@ -81,7 +86,8 @@ async function ollamaModels() {
       // Listed by /api/tags but unreadable: its files were deleted or never finished.
       missing = error?.message === '404';
     }
-    return { id: model.name, sizeGb: Number.isFinite(model.size) ? gb(model.size) : null, vision, thinking, ...(missing && { missing: true }) };
+    return { id: model.name, sizeGb: Number.isFinite(model.size) ? gb(model.size) : null, vision, thinking, ...(missing && { missing: true }),
+      ...(alwaysThinks(model.name) && { alwaysThinks: true, instead: instructBuild(model.name) }) };
   }));
 }
 async function lmStudioModels() {
@@ -111,11 +117,17 @@ export const readLocalConfig = (workspace = getWorkspace()) => {
 /** Provider availability reads this variable, as it does provider keys. */
 export function applyLocalConfig(workspace = getWorkspace()) {
   const config = readLocalConfig(workspace);
-  if (config) process.env.LOCAL_TEXT_MODEL = config.model; else delete process.env.LOCAL_TEXT_MODEL;
+  if (config) { process.env.LOCAL_TEXT_MODEL = config.model; process.env.LOCAL_TEXT_RUNTIME = config.runtime; }
+  else { delete process.env.LOCAL_TEXT_MODEL; delete process.env.LOCAL_TEXT_RUNTIME; }
   return config;
 }
 
 const json = (res, status, value) => res.status(status).json(value);
+/** Shown when a model always reasons first: it is several times slower and often writes no prompt at all. */
+export const thinkingOnlyMessage = model => {
+  const instead = instructBuild(model);
+  return `${model} always thinks before answering, so it is very slow and often writes no prompt. ${instead ? `Download ${instead} (the same model without thinking) in Local models` : 'Choose another model in Local models'}.`;
+};
 
 /** Free space where downloads land, so the list can say whether they fit. */
 const freeGb = directory => {
@@ -147,6 +159,7 @@ export async function localConfigRoute(req, res) {
   const found = installed.models.find(item => item.id === model) ?? installed.models.find(item => item.id.toLowerCase() === model.toLowerCase());
   if (!found) return json(res, 404, { error: 'This model is not installed. Download it first.' });
   if (found.missing) return json(res, 409, { error: `${model} is listed by Ollama but its files are missing. Download it again.` });
+  if (found.alwaysThinks) return json(res, 409, { error: thinkingOnlyMessage(found.id) });
   const config = { runtime, model: found.id, vision: !!found.vision, ...(found.thinking && { thinking: true }) };
   workspace.setting(SETTING, config); applyLocalConfig(workspace);
   return json(res, 200, { config });

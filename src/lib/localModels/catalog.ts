@@ -32,7 +32,7 @@ export interface LocalTextModelSpec {
 export const LOCAL_TEXT_CATALOG: readonly LocalTextModelSpec[] = [
   { tag: 'qwen3.5:2b', label: 'Qwen3.5 2B', search: 'qwen3.5-2b', vision: true, downloadGb: 2.7, memoryGb: 4, quality: 1, description: 'Smallest useful director. Fine for short prompt touch-ups on modest hardware.' },
   { tag: 'qwen3.5:4b', label: 'Qwen3.5 4B', search: 'qwen3.5-4b', vision: true, downloadGb: 3.3, memoryGb: 5, quality: 2, description: 'Light and quick. Follows the prompt rules well and reads reference images.' },
-  { tag: 'qwen3-vl:8b', label: 'Qwen3-VL 8B', search: 'qwen3-vl-8b', vision: true, downloadGb: 6.2, memoryGb: 7.5, quality: 3, description: 'Strong prompt writer with very good image understanding for edits and first frames.' },
+  { tag: 'qwen3-vl:8b-instruct', label: 'Qwen3-VL 8B', search: 'qwen3-vl-8b-instruct', vision: true, downloadGb: 6.2, memoryGb: 7.5, quality: 3, description: 'Strong prompt writer with very good image understanding for edits and first frames.' },
   { tag: 'qwen3.5:9b', label: 'Qwen3.5 9B', search: 'qwen3.5-9b', vision: true, downloadGb: 6.6, memoryGb: 8.5, quality: 4, description: 'Careful, creative director. Richer Brainstorm ideas and tag prompts.' },
   { tag: 'gemma4:12b', label: 'Gemma 4 12B', search: 'gemma-4-12b', vision: true, downloadGb: 7.7, memoryGb: 10, quality: 4, description: 'Detailed, natural writing and good scene descriptions. Reads images.' },
   { tag: 'qwen3.5:27b', label: 'Qwen3.5 27B', search: 'qwen3.5-27b', vision: true, downloadGb: 17, memoryGb: 20, quality: 5, description: 'Near hosted-model quality as director. Needs a large graphics card.' },
@@ -183,6 +183,24 @@ export const vendorFromName = (name: string): GpuVendor => {
   if (/apple/.test(value)) return 'apple';
   return 'other';
 };
+
+/** Builds that always reason before answering and ignore Ollama's think:false.
+ * Every Qwen3-VL tag without "instruct" is one (qwen3-vl:8b is the 8b-thinking
+ * file), so it can spend the whole output limit thinking and write nothing. */
+export const alwaysThinks = (model: string): boolean =>
+  /-thinking(?:[-:]|$)/i.test(model) || (/^qwen3-vl(?::|$)/i.test(model) && !/instruct/i.test(model));
+/** The same model without reasoning, when one is known. */
+export function instructBuild(model: string): string | null {
+  const match = model.match(/^qwen3-vl(?::(?:latest|(\d+b)(?:-a\d+b)?(?:-[\w.]+)?))?$/i);
+  if (!match || /instruct/i.test(model)) return null;
+  const size = (match[1] || '8b').toLowerCase();
+  return size === '30b' ? 'qwen3-vl:30b-a3b-instruct' : `qwen3-vl:${size}-instruct`;
+}
+
+/** A graphics card too small to hold the text model and the image model at
+ * once. They then take turns: each unloads the other before it runs, so
+ * neither spills onto the processor. */
+export const sharesGraphicsMemory = (hardware: LocalHardware): boolean => memoryBudget(hardware).accelerator === 'gpu' && memoryBudget(hardware).fastGb < 15.5;
 
 /** Reasoning models wrap their scratch work in think tags; keep only the answer. */
 export const stripThinking = (text: string): string => text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();

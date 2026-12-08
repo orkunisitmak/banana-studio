@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { comfyModel, localDiffusionPrompt, LOCAL_IMAGE_SIZES, type ComfyWorkflow } from '../../src/lib/localModels/catalog.js';
 import { localNegativePrompt, localPositivePrompt } from '../../src/lib/localModels/prompts.js';
+import { releaseTextModel } from './localGpu.js';
 import { BUILTIN_PROFILES, sanitizeProfile, type DiffusionProfile } from '../../src/lib/localModels/profiles.js';
 
 /** ComfyUI on this computer: the manual/portable install (8188) or ComfyUI
@@ -61,6 +62,8 @@ export async function uploadComfyImage(origin: string, png: Buffer, name: string
 /** Queue a workflow. ComfyUI validates the whole graph first, so a missing
  * model file or node is reported here before any work starts. */
 export async function queueComfyPrompt(origin: string, graph: ComfyGraph): Promise<string> {
+  // A card too small for both: the text model leaves before the image model loads.
+  await releaseTextModel();
   const response = await request(origin, '/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: graph, client_id: 'banana-studio' }) });
   const data = await response.json().catch(() => null);

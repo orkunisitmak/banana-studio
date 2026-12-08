@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 import { setWorkspace, LOCAL_AUTH } from '../desktop/server/context.mjs';
-import { recommendTextModels, memoryBudget, extractJson, stripThinking, vendorFromName, LOCAL_TEXT_CATALOG } from '../src/lib/localModels/catalog.ts';
+import { recommendTextModels, memoryBudget, extractJson, stripThinking, vendorFromName, LOCAL_TEXT_CATALOG, alwaysThinks, instructBuild, sharesGraphicsMemory } from '../src/lib/localModels/catalog.ts';
 import { MODEL_ROUTES, resolveProvider, LOCAL_TEXT_MODEL_ID } from '../src/lib/providers.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -18,7 +18,7 @@ const nvidia = (vramGb) => [{ name: 'NVIDIA GeForce RTX', vendor: 'nvidia', vram
 
 test('recommendation follows the memory this computer can give a model', () => {
   const cases = [
-    [machine({ gpus: nvidia(8) }), 'qwen3-vl:8b'],
+    [machine({ gpus: nvidia(8) }), 'qwen3-vl:8b-instruct'],
     [machine({ gpus: nvidia(12), ramGb: 32 }), 'qwen3.5:9b'],
     [machine({ gpus: nvidia(24), ramGb: 64 }), 'qwen3.5:27b'],
     [machine({ platform: 'darwin', arch: 'arm64', ramGb: 16 }), 'qwen3.5:9b'],
@@ -48,7 +48,7 @@ test('a model that only fits with CPU offload is marked slow, never recommended 
   const fits = Object.fromEntries(result.models.map(model => [model.tag, model.fit]));
   assert.equal(fits['gemma4:12b'], 'slow');
   assert.equal(fits['qwen3.5:122b'], 'too-large');
-  assert.ok(LOCAL_TEXT_CATALOG.every(model => /^[a-z0-9.-]+:[a-z0-9]+$/.test(model.tag)));
+  assert.ok(LOCAL_TEXT_CATALOG.every(model => /^[a-z0-9.-]+:[a-z0-9-]+$/.test(model.tag)));
 });
 
 test('reasoning tags and code fences are removed from local answers', () => {
@@ -90,7 +90,7 @@ const response = () => {
   res.end = () => res;
   return res;
 };
-const textRequest = (extra = {}) => ({ method: 'POST', headers: {}, query: {}, [LOCAL_AUTH]: true, body: {
+const textRequest = (extra = {}, headers = {}) => ({ method: 'POST', headers, query: {}, [LOCAL_AUTH]: true, body: {
   model: 'local-text', provider: 'local', usageContext: { action: 'enhance', prompt: 'draft' },
   contents: { parts: [{ text: 'A cat on a roof' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }] }, ...extra } });
 
@@ -164,6 +164,115 @@ test('local text requests go only to the loopback runtime, free and with schema-
   res = response();
   await route(textRequest(), res);
   assert.equal(res.statusCode, 502, 'ordinary requests still refuse a cut answer');
+});
+
+test('local text stays fast: thinking builds, context size, streaming and taking turns on the card', async t => {
+  // Every Qwen3-VL tag without "instruct" is the thinking build and ignores think:false.
+  for (const tag of ['qwen3-vl:8b', 'qwen3-vl:latest', 'qwen3-vl:4b-thinking', 'hf.co/unsloth/Qwen3-VL-8B-Thinking-GGUF:Q4_K_M']) assert.ok(alwaysThinks(tag), tag);
+  for (const tag of ['qwen3-vl:8b-instruct', 'qwen3.5:9b', 'qwen2.5vl:7b', 'hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ2_XXS']) assert.ok(!alwaysThinks(tag), tag);
+  assert.equal(instructBuild('qwen3-vl:8b'), 'qwen3-vl:8b-instruct');
+  assert.equal(instructBuild('qwen3-vl:latest'), 'qwen3-vl:8b-instruct');
+  assert.equal(instructBuild('qwen3-vl:30b'), 'qwen3-vl:30b-a3b-instruct');
+  assert.ok(LOCAL_TEXT_CATALOG.every(model => !alwaysThinks(model.tag)), 'nothing recommended always thinks');
+  assert.ok(sharesGraphicsMemory(machine({ gpus: nvidia(8) })));
+  assert.ok(!sharesGraphicsMemory(machine({ gpus: nvidia(24) })));
+  assert.ok(!sharesGraphicsMemory(machine({ platform: 'darwin', arch: 'arm64', ramGb: 16 })));
+
+  const store = workspace(t);
+  const { default: route, contextFor, localTextWarm } = await loadRoute('desktop/server/localText.mjs');
+  // The smallest context that fits, or the one already loaded when it is large enough.
+  assert.equal(contextFor({ system: 'x'.repeat(1500), text: 'y'.repeat(3000), images: 0, output: 700 }), 4096);
+  assert.equal(contextFor({ system: 'x'.repeat(1500), text: 'y'.repeat(3000), images: 2, output: 2048 }), 8192);
+  assert.equal(contextFor({ system: 'x', text: 'y', images: 0, output: 700 }, 8192), 8192, 'no reload for a smaller request');
+  assert.equal(contextFor({ system: 'x'.repeat(30000), text: '', images: 0, output: 700 }, 4096), 16384);
+
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let chat = [], loaded = [], queue = { queue_running: [], queue_pending: [] };
+  const stream = events => new Response(events.map(event => JSON.stringify(event)).join('\n') + '\n', { headers: { 'Content-Type': 'application/x-ndjson' } });
+  globalThis.fetch = async (url, init = {}) => {
+    const address = String(url);
+    calls.push({ url: address, body: init.body ? JSON.parse(init.body) : null });
+    if (address.endsWith('/api/ps')) return Response.json({ models: loaded });
+    if (address.endsWith('/queue')) return Response.json(queue);
+    if (address.endsWith('/free') || address.endsWith('/api/generate')) return Response.json({});
+    return stream(chat);
+  };
+  const saved = Object.fromEntries(['BANANA_RUNTIME', 'LOCAL_GPU_SHARED', 'LOCAL_COMFY_ORIGIN', 'LOCAL_TEXT_MODEL', 'LOCAL_TEXT_RUNTIME'].map(key => [key, process.env[key]]));
+  Object.assign(process.env, { BANANA_RUNTIME: 'local', LOCAL_GPU_SHARED: '1', LOCAL_COMFY_ORIGIN: 'http://127.0.0.1:8188', LOCAL_TEXT_MODEL: 'qwen3-vl:8b' });
+  t.after(() => { globalThis.fetch = originalFetch; for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+
+  // A thinking build is refused at once, with the build to download instead.
+  store.setting('localModels', { runtime: 'ollama', model: 'qwen3-vl:8b', vision: true, thinking: true });
+  let res = response();
+  await route(textRequest(), res);
+  assert.equal(res.statusCode, 422);
+  assert.match(res.body.error, /qwen3-vl:8b-instruct/);
+  assert.ok(!calls.some(call => call.url.endsWith('/api/chat')));
+
+  // Streamed: the prompt reaches the app as it is written; the model stays loaded;
+  // an idle ComfyUI makes room on a shared card before the model loads.
+  store.setting('localModels', { runtime: 'ollama', model: 'qwen3-vl:8b-instruct', vision: true, thinking: true });
+  chat = [{ message: { content: 'A cat ' } }, { message: { content: 'on a roof' } }, { message: { content: '' }, done: true, done_reason: 'stop', eval_count: 4 }];
+  calls.length = 0; res = response();
+  await route(textRequest({ localStep: 'prompt' }, { accept: 'application/x-ndjson' }), res);
+  const events = res.written.join('').trim().split('\n').map(line => JSON.parse(line));
+  assert.ok(events.some(event => event.type === 'text' && event.text.startsWith('A cat')), 'the first piece is shown');
+  assert.equal(events.at(-1).result.text, 'A cat on a roof');
+  const request = calls.find(call => call.url.endsWith('/api/chat')).body;
+  assert.equal(request.stream, true);
+  assert.equal(request.keep_alive, '30m');
+  assert.equal(request.options.num_ctx, 4096);
+  assert.equal(request.think, false);
+  assert.ok(calls.some(call => call.url === 'http://127.0.0.1:8188/free' && call.body.unload_models === true && !call.body.free_memory), 'models move to memory, the cache stays');
+
+  // Already on the card: no ComfyUI call, and its context size is kept.
+  loaded = [{ name: 'qwen3-vl:8b-instruct', size: 100, size_vram: 100, context_length: 8192 }];
+  chat = [{ message: { content: 'Done' }, done: true, done_reason: 'stop' }];
+  calls.length = 0; res = response();
+  await route(textRequest({ localStep: 'prompt' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.ok(!calls.some(call => call.url.includes('8188')));
+  assert.equal(calls.find(call => call.url.endsWith('/api/chat')).body.options.num_ctx, 8192);
+
+  // A model that thinks anyway is stopped early instead of thinking to the limit.
+  loaded = [];
+  chat = Array.from({ length: 40 }, () => ({ message: { content: '', thinking: 'Let me think about the scene. ' } }));
+  res = response();
+  await route(textRequest({ localStep: 'prompt' }), res);
+  assert.equal(res.statusCode, 422);
+  assert.match(res.body.error, /always thinks/);
+
+  // A busy ComfyUI is never interrupted.
+  queue = { queue_running: [[0, 'job']], queue_pending: [] };
+  chat = [{ message: { content: 'Done' }, done: true, done_reason: 'stop' }];
+  calls.length = 0; res = response();
+  await route(textRequest({ localStep: 'prompt' }), res);
+  assert.ok(!calls.some(call => call.url.endsWith('/free')));
+
+  // Warm-up loads the model ahead of use.
+  queue = { queue_running: [], queue_pending: [] };
+  calls.length = 0; res = response();
+  await localTextWarm({ method: 'POST', headers: {}, [LOCAL_AUTH]: true, body: {} }, res);
+  assert.deepEqual(res.body, { warm: true });
+  const warm = calls.find(call => call.url.endsWith('/api/generate')).body;
+  assert.equal(warm.model, 'qwen3-vl:8b-instruct');
+  assert.equal(warm.keep_alive, '30m');
+
+  // Before ComfyUI runs, the text model leaves the shared card.
+  const { queueComfyPrompt } = await loadRoute('api/_lib/comfyui.ts');
+  Object.assign(process.env, { LOCAL_TEXT_MODEL: 'qwen3-vl:8b-instruct', LOCAL_TEXT_RUNTIME: 'ollama' });
+  loaded = [{ name: 'qwen3-vl:8b-instruct', size: 100, size_vram: 100 }];
+  calls.length = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    if (String(url).endsWith('/api/ps')) return Response.json({ models: loaded });
+    if (String(url).endsWith('/prompt')) return Response.json({ prompt_id: 'p1' });
+    return Response.json({});
+  };
+  assert.equal(await queueComfyPrompt('http://127.0.0.1:8188', {}), 'p1');
+  const unload = calls.findIndex(call => call.url.endsWith('/api/generate') && call.body.keep_alive === 0);
+  assert.ok(unload >= 0 && unload < calls.findIndex(call => call.url.endsWith('/prompt')), 'the text model unloads first');
 });
 
 test('only catalog models can be downloaded and a saved model must be installed', async t => {

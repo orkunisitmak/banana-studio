@@ -5,7 +5,7 @@ import { getReferenceImageLimit, imageReferenceError, toggleWholeImageEditSource
 import { useProviderWorkspace } from './ProviderRoutingSettings';
 import { resolveImageDraft } from '../lib/images/imageDraftValidation';
 import { videoDraftError } from '../lib/video/videoDraftValidation';
-import { resolveProvider, PROVIDER_LABELS, LOCAL_ONLY_MODELS, LOCAL_IMAGE_MODEL_ID, LOCAL_VIDEO_MODEL_ID } from '../lib/providers';
+import { resolveProvider, PROVIDER_LABELS, LOCAL_ONLY_MODELS, LOCAL_IMAGE_MODEL_ID, LOCAL_TEXT_MODEL_ID, LOCAL_VIDEO_MODEL_ID } from '../lib/providers';
 import { showsLocalModels } from '../lib/config/runtimeConfig';
 import { LOCAL_VIDEO_ASPECT_RATIOS, LOCAL_VIDEO_MODEL, LOCAL_VIDEO_QUALITIES, selectLocalVideo } from '../lib/video/localVideo';
 import { LOCAL_VIDEO_DURATIONS } from '../lib/localModels/catalog';
@@ -39,7 +39,7 @@ import { YouTubeChannelRef } from './YouTubeChannelRef';
 import { resolveTextModelPreferences } from '../lib/prompts/textModels';
 import { getImageModelLabel, getTextModelLabel, getVideoModelLabel, TEXT_MODEL_OPTIONS } from '../types';
 import { createPromptPreparation } from '../lib/prompts/promptPreparation';
-import type { TextTaskStage } from '../services/geminiClient';
+import { warmLocalTextModel, type TextTaskStage } from '../services/geminiClient';
 import { getBrainstormSampleError, type BrainstormGenerationRequest, type BrainstormGenerationMode } from '../lib/brainstorm/brainstormGeneration';
 import { isBrainstormOwnerCurrent, updateBrainstormOwner } from '../lib/brainstorm/brainstormOwner';
 import { getOriginalImagePrompt } from '../lib/prompts/promptHistory';
@@ -438,6 +438,16 @@ export const Controls: React.FC<ControlsProps> = ({
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [enhanceStage, setEnhanceStage] = useState<TextTaskStage>('preparing');
   const [enhanceModelLabel, setEnhanceModelLabel] = useState('');
+  /** A local model's prompt as it is being written. */
+  const [enhanceDraft, setEnhanceDraft] = useState('');
+  const warmCheckRef = useRef(0);
+  // Focusing the prompt loads a local text model ahead of Enhance, so the first one does not wait for it.
+  const warmLocalText = () => {
+    if (Date.now() - warmCheckRef.current < 60_000) return;
+    warmCheckRef.current = Date.now();
+    void Promise.resolve(resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance'))
+      .then(preferences => { if (preferences.model === LOCAL_TEXT_MODEL_ID) warmLocalTextModel(); }).catch(() => {});
+  };
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [readingMagi2References, setReadingMagi2References] = useState(0);
@@ -1239,10 +1249,11 @@ export const Controls: React.FC<ControlsProps> = ({
     const enhancementTarget = getPromptEnhancementTarget(config);
     setEnhanceError(null);
     setEnhanceStage('preparing');
+    setEnhanceDraft('');
     setIsEnhancing(true);
     try {
       if (config.mode === 'image') resolveImageDraft(config, true);
-      const textOptions = { ...await resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance'), onStage: setEnhanceStage };
+      const textOptions = { ...await resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance'), onStage: setEnhanceStage, onText: setEnhanceDraft };
       checkTextSubmission(textOptions.model, isH3VideoConfig);
       setEnhanceModelLabel(getTextModelLabel(textOptions.model));
       let enhanced: string;
@@ -1294,6 +1305,7 @@ export const Controls: React.FC<ControlsProps> = ({
       setEnhanceError(e instanceof Error ? e.message : 'Prompt Enhance başarısız oldu. Tekrar dene.');
     } finally {
       setIsEnhancing(false);
+      setEnhanceDraft('');
     }
   };
 
@@ -3057,6 +3069,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     value={displayPrompt(config.prompt)}
                     onChange={handleTextareaChange}
                     onKeyDown={handleTextareaKeyDown}
+                    onFocus={warmLocalText}
                     onBlur={() => {
                         // Delay to allow clicks on dropdown to process
                         setTimeout(() => setMentionState(prev => ({ ...prev, active: false })), 200);
@@ -3228,6 +3241,11 @@ export const Controls: React.FC<ControlsProps> = ({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             <span>{enhanceModelLabel} · {({ preparing: 'Preparing references…', connecting: 'Connecting…', generating: 'Writing enhanced prompt…', finishing: 'Finishing…' })[enhanceStage]}</span>
           </div>
+        )}
+        {isEnhancing && enhanceDraft && (
+          <p aria-hidden="true" className="flex max-h-24 flex-col justify-end overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-violet-500/20 bg-violet-500/[0.06] px-3 py-2 text-xs leading-relaxed text-violet-100/80">
+            {enhanceDraft.slice(-600)}
+          </p>
         )}
         {enhanceError && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-3 text-xs text-amber-100" role="alert">

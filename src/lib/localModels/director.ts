@@ -148,6 +148,18 @@ function notEnglish(text: string): boolean {
   return otherScript > 0 || turkish > 1 || (list.length > 0 && turkish / list.length > 0.1);
 }
 
+const ENGLISH_WORDS = /\b(?:the|an?|of|with|and|in|on|at|from|wearing|holding|under|over|near|her|his|their|is|are|by)\b/gi;
+const TAG_MARKERS = /\b\d+(?:girl|boy|other)s?\b|\bsolo\b|\bmasterpiece\b|\bbest quality\b/i;
+/** A draft already written in English (a prose prompt with English function
+ * words, or a booru tag list) needs no translation step, which saves one
+ * request. Drafts in Turkish, even without Turkish letters, rarely use these words. */
+export function looksEnglish(draft: string): boolean {
+  const text = draft.trim();
+  if (!text || notEnglish(text) || /[çöüÇÖÜ]/.test(text)) return false;
+  if (text.split(/[\s,]+/).filter(Boolean).length < 4) return false;
+  return (text.match(ENGLISH_WORDS)?.length ?? 0) >= 2 || TAG_MARKERS.test(text);
+}
+
 /** Checks one written prompt against the profile's form. Returns what to fix, or null. */
 export function reviewDirectorPrompt(text: string, profile: DiffusionProfile, edit = false, subject = ''): string | null {
   const prompt = text.trim();

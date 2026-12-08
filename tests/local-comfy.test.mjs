@@ -311,3 +311,10 @@ test('custom checkpoints and profiles drive the image graph, never a path', asyn
   for (const name of ['../x.safetensors', 'a/b.safetensors', 'x.ckpt', '.hidden.safetensors', 'x.safetensors\n']) assert.equal(isCheckpointName(name), false, name);
   assert.equal(isCheckpointName('RealVisXL_V5.0_fp16 (1).safetensors'), true);
 });
+
+test('English drafts skip the translation step; Turkish ones keep it', async () => {
+  const { looksEnglish } = await import('../src/lib/localModels/director.ts');
+  for (const draft of ['A woman in a red coat walking through a snowy market at dusk', '1girl, solo, wet hair, barefoot, walking, sea, fog', 'cinematic portrait of an old fisherman with a pipe'])
+    assert.ok(looksEnglish(draft), draft);
+  for (const draft of ['Gölde yürüyen ıslak saçlı bir kız', 'kedi bahcede uyuyor gunes batarken', 'bir kedi', 'Ein Mädchen läuft über den Markt']) assert.ok(!looksEnglish(draft), draft);
+});

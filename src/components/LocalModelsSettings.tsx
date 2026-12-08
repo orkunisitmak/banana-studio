@@ -8,7 +8,7 @@ import { LocalModelHub } from './LocalModelHub';
 
 export const LOCAL_MODEL_EVENT = 'banana-local-model-changed';
 
-interface InstalledModel { id: string; sizeGb: number | null; vision: boolean; missing?: boolean }
+interface InstalledModel { id: string; sizeGb: number | null; vision: boolean; missing?: boolean; alwaysThinks?: boolean; instead?: string | null }
 interface RuntimeStatus { label: string; running: boolean; models: InstalledModel[] }
 interface LocalConfig { runtime: LocalRuntime; model: string; vision: boolean }
 interface LocalSystem { hardware: LocalHardware; recommendation: Recommendation; runtimes: Record<LocalRuntime, RuntimeStatus>; config: LocalConfig | null; diskFreeGb: number | null }
@@ -476,6 +476,7 @@ export function LocalModelsSettings() {
                     </span>
                     <span className="flex items-center gap-1">
                       {model.missing ? <span className="text-xs text-amber-300">Files missing · delete it, or download it again</span>
+                        : model.alwaysThinks ? <span className="text-xs text-amber-300" title="This build reasons before every answer and ignores the setting that turns it off.">Always thinks · very slow, often writes no prompt{model.instead ? ` · download ${model.instead} instead` : ''}</span>
                         : textActive(runtime, model.id) ? <InUse />
                         : <button type="button" onClick={() => void chooseText(runtime, model.id)} disabled={locked} className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs text-white hover:border-violet-400 disabled:opacity-50">Use</button>}
                       {runtime === 'ollama' && textDelete(model.id, model.id, model.sizeGb)}

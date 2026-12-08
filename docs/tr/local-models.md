@@ -65,7 +65,16 @@ Enhance, Brainstorm ve Variation için ayrıca seçim gerekmez. Kayıtlı yazı 
 - **Görünen yazı korunur.** Tırnak içinde istediğin yazı (örnek: `"AÇIK"`) kendi dilinde kalır.
 - **Alan düzenlemede** yalnızca seçili alanda ne olacağı tarif edilir. **Wan videoda** tek bir hareket ve tek kamera hareketi tarif edilir.
 - Uygulama modelin kalite ifadelerini, tetikleyici kelimelerini ve negatif promptunu kendisi ekler. FLUX negatif prompt kullanmaz. Wan, eğitildiği resmi negatif promptla çalışır.
-- Önerilen yönetmen modelleri Qwen 3.5 ve Gemma 4 ailesindendir; hepsi görsel okuyabilir. Ne kadar büyük model seçersen promptlar o kadar iyi olur.
+- Önerilen yönetmen modelleri Qwen 3.5, Qwen3-VL Instruct ve Gemma 4 ailesindendir; hepsi görsel okuyabilir. Ne kadar büyük model seçersen promptlar o kadar iyi olur.
+
+**Hız.** Yazı modeli hızlı kalsın diye uygulama şunları kendisi yapar:
+
+- **Modeli ekran kartında tutar.** Bağlam boyutunu isteğe göre seçer (çoğu istekte 4096). Böylece model tamamen kartta çalışır. Yüklü model zaten yeterince büyük bağlamla açıksa onu olduğu gibi kullanır; boyut değişince model baştan yüklenir.
+- **Modeli sıcak tutar.** Model son kullanımdan sonra 30 dakika yüklü kalır. Prompt kutusuna tıkladığında arka planda yüklenir, ilk Enhance beklemez. RTX 4060'ta yüklü bir 7B model 70 kelimelik promptu yaklaşık 1,5 saniyede yazar.
+- **Az istek yapar.** İngilizce taslaklar çeviri adımını atlar. Aynı taslak için sahne özeti hatırlanır; Variation ve yeniden Enhance onu tekrar istemez.
+- **Yazarken gösterir.** Enhance sırasında prompt yazıldıkça durum satırının altında görünür.
+- **Ekran kartını paylaştırır.** 16 GB'tan küçük kartlarda yazı modeli ile ComfyUI sırayla çalışır. Görsel ya da video başlamadan yazı modeli kartı boşaltır. Yazı modeli yüklenmeden önce boşta olan ComfyUI modellerini RAM'e alır; çalışan bir üretime dokunulmaz.
+- **Hep düşünen modelleri durdurur.** Bazı modeller (örneğin `qwen3-vl:8b`, aslında `8b-thinking`) her cevaptan önce uzun uzun düşünür ve kapatma ayarını dinlemez. Böyle bir model seçilemez; listede *Always thinks* yazar ve yerine `-instruct` sürümü önerilir. Tanınmayan bir model yalnızca düşünmeye başlarsa istek birkaç saniyede durdurulur.
 
 ## Kendin test et
 
@@ -109,4 +118,5 @@ Ardından `.build/staging-windows/Banana Studio/` içindeki **Banana Studio.exe*
 - **Needs attention**: Motor kartındaki hata satırları sebebini gösterir. **Try again** ile yeniden başlat.
 - **Files missing**: Ollama modeli listeliyor ama dosyaları eksik. **Repair** ile ya da silip yeniden indirerek düzelir.
 - **Yavaş üretim**: *Runs slowly* etiketli modeller ekran kartı belleğine sığmaz ve RAM'e taşar. Önerilen modeli kullan.
+- **Always thinks**: Bu model her cevaptan önce düşünür, çok yavaştır ve çoğu zaman prompt yazmaz. Yanında önerilen `-instruct` sürümünü indir.
 - **Started outside Banana Studio**: Motoru sen ya da başka bir program açmış. Uygulama onu kullanır ama kapatmaz; kendi penceresinden ya da sistem tepsisinden kapat.

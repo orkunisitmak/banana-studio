@@ -40,15 +40,22 @@ test('workflows are built from fixed catalog files and short prompts', async () 
   const sdxl = buildImageGraph({ workflow: 'sdxl', prompt: 'A red fox in snow @IMAGE_1', aspectRatio: '16:9' });
   assert.equal(sdxl.ckpt.inputs.ckpt_name, 'sd_xl_base_1.0.safetensors');
   assert.deepEqual([sdxl.latent.inputs.width, sdxl.latent.inputs.height], [1344, 768]);
-  assert.equal(sdxl.positive.inputs.text, 'A red fox in snow');
+  assert.match(sdxl.positive.inputs.text, /^A red fox in snow, highly detailed, sharp focus/, 'SDXL gets its quality cues after the scene');
+  assert.match(sdxl.negative.inputs.text, /bad hands/);
+  const sdxlEdit = buildImageGraph({ workflow: 'sdxl', prompt: 'a red scarf', aspectRatio: '1:1', init: { image: 'edit.png', width: 1024, height: 1024 } });
+  assert.match(sdxlEdit.positive.inputs.text, /^a red scarf, seamless, matching the surrounding lighting/);
+  assert.match(sdxlEdit.negative.inputs.text, /visible seams/);
   const flux = buildImageGraph({ workflow: 'flux-schnell', prompt: 'x', aspectRatio: '1:1', init: { image: 'edit.png', width: 1024, height: 768 } });
   assert.equal(flux.sampler.inputs.steps, 4);
   assert.deepEqual([flux.shrunk.inputs.mask, flux.masked.inputs.mask], [['source', 1], ['softMask', 0]], 'transparent pixels become the inpaint mask, softened inward');
   assert.equal(flux.latent, undefined);
+  assert.equal(flux.negative.inputs.text, '', 'FLUX schnell runs without guidance, so it has no negative prompt');
   const video = buildVideoGraph({ prompt: 'waves', width: 832, height: 480, frames: localVideoFrames(3), fps: 24, startImage: 'frame.png' });
   assert.equal(video.latent.inputs.length, 73);
   assert.deepEqual(video.latent.inputs.start_image, ['start', 0]);
   assert.equal(video.save.class_type, 'SaveVideo');
+  assert.match(video.negative.inputs.text, /^色调艳丽/, 'Wan uses its reference negative prompt');
+  assert.equal(video.positive.inputs.text, 'waves');
   assert.equal(localVideoFrames(5) % 4, 1);
   assert.ok(localDiffusionPrompt('word. '.repeat(1000)).length <= 1500);
 });
@@ -181,4 +188,15 @@ test('a local area edit sends an enlarged crop with a transparent selection, the
   assert.deepEqual(at(returned, 150, 50), [200, 0, 0, 255], 'the crop holds the generated pixels');
   assert.deepEqual(localEditCanvas(4000, 3000), { width: 1184, height: 888 });
   assert.deepEqual(localEditCanvas(100, 100), { width: 400, height: 400 }, 'small crops are enlarged at most 4×');
+});
+
+test('local prompt guides ask small models for short English scene prompts', async () => {
+  const { buildLocalImagePromptGuide, buildLocalVideoPromptGuide, localPositivePrompt, localNegativePrompt } = await import('../src/lib/localModels/prompts.ts');
+  assert.match(buildLocalImagePromptGuide('enhance'), /25–60 words/);
+  assert.match(buildLocalImagePromptGuide('enhance', 1, true), /inside the selected area/);
+  assert.match(buildLocalImagePromptGuide('brainstorm', 4), /JSON array of exactly 4/);
+  assert.match(buildLocalVideoPromptGuide(3, true), /3-second clip[\s\S]*first frame/);
+  assert.equal(localPositivePrompt('flux-schnell', 'A fox.'), 'A fox.');
+  assert.equal(localPositivePrompt('wan22-5b', 'waves'), 'waves');
+  assert.equal(localNegativePrompt('flux-schnell'), '');
 });

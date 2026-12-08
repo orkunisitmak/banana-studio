@@ -29,7 +29,10 @@ import { getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, HAPPY_WAN_L
 import { buildHappyWanPromptGuide } from '../lib/video/happyWanPromptGuide';
 import { getEvoH3DraftMode, normalizeEvoH3Prompt, toEvoH3Mode } from '../lib/video/evoH3MaxConfig';
 import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH3Max';
-import { selectProvider } from './providerRouting';
+import { getProviderAvailability, getProviderPreferences, selectProvider } from './providerRouting';
+import { LOCAL_IMAGE_MODEL_ID, LOCAL_TEXT_MODEL_ID, LOCAL_VIDEO_MODEL_ID, pickTextModel } from '../lib/providers';
+import { showsLocalModels } from '../lib/config/runtimeConfig';
+import { buildLocalImagePromptGuide, buildLocalVideoPromptGuide } from '../lib/localModels/prompts';
 import type { TextFeature } from '../lib/prompts/textModels';
 import { OPENAI_TEXT_MODEL, OPENROUTER_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, resolveTextModelPreferences } from "../lib/prompts/textModels";
 export { getTextModel, setTextModel } from "../lib/prompts/textModels";
@@ -40,13 +43,23 @@ type GeminiClient = ReturnType<typeof getGeminiClient>;
 const IMAGE_MODEL_NAME: ImageModelId = DEFAULT_IMAGE_MODEL;
 const DEFAULT_IMAGE_THINKING_LEVEL = ThinkingLevel.HIGH;
 
+// On the desktop app a computer with no provider keys still has the local
+// text model, so text features use it when the saved model cannot run.
+const usableTextModel = async (model: string, signal?: AbortSignal): Promise<string> => {
+  if (!showsLocalModels() || model === LOCAL_TEXT_MODEL_ID) return model;
+  try {
+    const [preferences, available] = await Promise.all([getProviderPreferences(), getProviderAvailability(signal)]);
+    return pickTextModel(model, preferences, available);
+  } catch { return model; }
+};
+
 // Enhance / brainstorm / variations run on the configurable text
 // model and thinking settings are captured before preparing references.
 const captureTextSettings = async (feature: TextFeature, options: TextTaskOptions = {}): Promise<TextTaskOptions> => {
   if (options.model && options.reasoningEffort && options.thinkingLevel) return { ...options };
   const preferences = await resolveTextModelPreferences(feature);
   options.signal?.throwIfAborted();
-  return { ...options, model: options.model || preferences.model,
+  return { ...options, model: options.model || await usableTextModel(preferences.model, options.signal),
     reasoningEffort: options.reasoningEffort || preferences.reasoningEffort,
     thinkingLevel: options.thinkingLevel || preferences.thinkingLevel };
 };
@@ -241,6 +254,23 @@ const buildImageGenerationConfig = (
   ...(includeThinking ? { thinkingConfig: { thinkingLevel: DEFAULT_IMAGE_THINKING_LEVEL } } : {}),
 });
 
+/** Local diffusion models read a short English description, so they get their
+ * own compact guide instead of the long production briefs written for hosted models. */
+const cleanLocalPrompt = (text: string) => text.trim().replace(/^```\w*\s*|```$/g, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+const runLocalImagePromptTask = async (
+  task: 'enhance' | 'brainstorm' | 'variation', prompt: string, references: ReferenceImage[], settings: ImagePromptSettings,
+  count = 1, customInstructions: string | undefined, options: TextTaskOptions,
+): Promise<string> => {
+  const edit = Boolean(getSunburstEditIntent(prompt, references, settings));
+  const brief = prepareTextStagePrompt(prompt, references).replace(/@\w+/g, '').trim();
+  const parts = [{ text: buildLocalImagePromptGuide(task, count, edit) },
+    { text: `${customInstructions ? `USER CREATIVE DIRECTION:\n${customInstructions}\n\n` : ''}USER DRAFT:\n${brief || 'A striking, well-composed image.'}` }];
+  const response = await generateTextContent(getGeminiClient(), parts, task, prompt, options, undefined, task === 'brainstorm' ? count : undefined);
+  options.onStage?.('finishing');
+  await finishTextUsage(logUsage(task, response.model, prompt || `[${task}-empty-prompt]`, 0, { usageMetadata: response.usageMetadata as any, targetImageModel: settings.imageModel }));
+  return task === 'brainstorm' ? response.text || '[]' : cleanLocalPrompt(response.text || '') || prompt;
+};
+
 const runImagePromptTask = async (
   task: 'enhance' | 'brainstorm' | 'variation', prompt: string, references: ReferenceImage[], settings: ImagePromptSettings,
   category: BrainstormCategory = isYouTubeThumbnailPrompt(prompt, references, settings) ? 'youtube_thumbnail'
@@ -248,6 +278,7 @@ const runImagePromptTask = async (
   options: TextTaskOptions = {},
 ): Promise<string> => {
   options = await captureTextSettings(task, options);
+  if (settings.imageModel === LOCAL_IMAGE_MODEL_ID) return runLocalImagePromptTask(task, prompt, references, settings, count, customInstructions, options);
   if (getSunburstEditIntent(prompt, references, settings)) {
     prompt = stripYouTubeCameraGaze(prompt);
     if (customInstructions) customInstructions = stripYouTubeCameraGaze(customInstructions);
@@ -304,7 +335,7 @@ export const enhancePrompt = async (
 ): Promise<string> => {
   const options = await captureTextSettings('enhance', taskOptions);
   options.onStage?.('preparing');
-  if (settings && (settings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(prompt, referenceImages, settings)?.wholeImage)) {
+  if (settings && (settings.imageModel === SEEDREAM_MODEL || settings.imageModel === LOCAL_IMAGE_MODEL_ID || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(prompt, referenceImages, settings)?.wholeImage)) {
     return runImagePromptTask('enhance', prompt, referenceImages, settings, undefined, undefined, undefined, options);
   }
   const ai = getGeminiClient();
@@ -418,6 +449,21 @@ export const enhanceVideoPrompt = async (
   magi2Context?: { mode: Magi2Mode; audioEnabled?: boolean; aspectRatio?: GenerationConfig['videoAspectRatio'] },
   happyWanContext?: { audioEnabled?: boolean; aspectRatio?: VideoAspectRatio; quality?: VideoQuality },
 ): Promise<string> => {
+  if (videoModel === LOCAL_VIDEO_MODEL_ID) {
+    const options = await captureTextSettings('video_enhance', taskOptions);
+    options.onStage?.('preparing');
+    const seconds = Math.max(2, Math.min(5, duration ?? 3));
+    const start = referenceImages.find(image => image.isFirstFrame) ?? referenceImages[0];
+    const parts: any[] = [];
+    if (start) {
+      const data = await resolveReferenceImageData(start, options.signal);
+      if (data) parts.push({ text: '=== FIRST FRAME ===' }, { inlineData: { data, mimeType: 'image/jpeg' } });
+    }
+    parts.push({ text: `${buildLocalVideoPromptGuide(seconds, Boolean(start))}\n\nUser Draft: ${prompt.replace(/@\w+/g, '').trim() || 'Describe a short, calm shot.'}` });
+    const response = await generateTextContent(getGeminiClient(), parts, 'video_enhance', prompt, options);
+    await finishTextUsage(logUsage('video_enhance', response.model, prompt || '[video-enhance-empty]', 0, { usageMetadata: response.usageMetadata, referenceImageCount: start ? 1 : 0, targetVideoModel: videoModel }));
+    return cleanLocalPrompt(response.text || '') || prompt;
+  }
   duration ??= videoModel === MAGI2_MODEL || videoModel === HAPPY_WAN_MODEL ? 5 : 10;
   const assets = { referenceImages, referenceVideos, referenceAudios };
   const magi2Mode = videoModel === MAGI2_MODEL ? magi2Context?.mode ?? 'text_only' : undefined;
@@ -874,7 +920,7 @@ export const generatePromptVariation = async (
 ): Promise<string> => {
   const options = await captureTextSettings('variation', taskOptions);
   options.onStage?.('preparing');
-  if (settings && (settings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(originalPrompt, referenceImages, settings)?.wholeImage)) {
+  if (settings && (settings.imageModel === SEEDREAM_MODEL || settings.imageModel === LOCAL_IMAGE_MODEL_ID || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(originalPrompt, referenceImages, settings)?.wholeImage)) {
     return runImagePromptTask('variation', originalPrompt, referenceImages, settings, undefined, undefined, undefined, options);
   }
   const ai = getGeminiClient();
@@ -1207,6 +1253,10 @@ const brainstormIdeasInternal = async (
   const wardrobeRequired = needsBrainstormWardrobe(combinedBrief, referenceImages, targetSettings, category, normalizedIdeaCount);
   const cameraGaze = buildYouTubeCameraGazeRule(combinedBrief, referenceImages, targetSettings,
     category === 'youtube_thumbnail' || isYouTubeThumbnailPrompt(combinedBrief, referenceImages, targetSettings));
+  if (targetSettings.imageModel === LOCAL_IMAGE_MODEL_ID) {
+    const response = await runImagePromptTask('brainstorm', userBrief || '', referenceImages, targetSettings, category, normalizedIdeaCount, customInstructions, options);
+    return parseBrainstormIdeas(response, normalizedIdeaCount).map(idea => ({ ...idea, text: cleanLocalPrompt(idea.text) }));
+  }
   if (targetSettings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(targetSettings.imageModel) || getSunburstEditIntent(combinedBrief, referenceImages, targetSettings)?.wholeImage || category === 'simple' || category === 'youtube_thumbnail') {
     const response = await runImagePromptTask('brainstorm', userBrief || '', referenceImages, targetSettings, category, normalizedIdeaCount, customInstructions, options);
     const brief = [userBrief, customInstructions].filter(Boolean).join('\n\n');

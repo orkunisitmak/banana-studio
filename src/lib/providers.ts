@@ -106,6 +106,14 @@ export function resolveProvider(model: string, choice: unknown, available: Provi
   return selected;
 }
 
+// Keeps the saved text model when it can run, otherwise falls back to the
+// local text model when one is ready. Used only on the desktop app.
+export function pickTextModel(model: string, preferences: Partial<Record<string, unknown>>, available: ProviderAvailability): string {
+  try { resolveProvider(model, preferences[model], available); return model; } catch { /* try the local model */ }
+  if (preferences[LOCAL_TEXT_MODEL_ID] === 'off' || !available.local) return model;
+  return LOCAL_TEXT_MODEL_ID;
+}
+
 export const OPENROUTER_MODELS: Record<string, string> = {
   'gemini-3-pro-image-preview': 'google/gemini-3-pro-image',
   'gemini-nano-banana-2.1': 'google/gemini-nano-banana-2.1',

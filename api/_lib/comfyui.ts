@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { comfyModel, localDiffusionPrompt, LOCAL_IMAGE_SIZES, type ComfyWorkflow } from '../../src/lib/localModels/catalog.js';
+import { localNegativePrompt, localPositivePrompt } from '../../src/lib/localModels/prompts.js';
 
 /** ComfyUI on this computer: the manual/portable install (8188) or ComfyUI
  * Desktop (8000). A saved setting can only pick one of these loopback origins. */
@@ -107,7 +108,6 @@ export async function readComfyFile(origin: string, file: ComfyFileRef, limit: n
   return Buffer.concat(chunks, total);
 }
 
-const NEGATIVE = 'blurry, low quality, distorted, deformed hands, extra fingers, watermark, signature, jpeg artifacts';
 const seed = () => randomInt(0, 2 ** 47);
 
 export interface ImageGraphInput { workflow: ComfyWorkflow; prompt: string; aspectRatio: string; init?: { image: string; width: number; height: number; shrink?: number; blur?: number } }
@@ -118,8 +118,8 @@ export function buildImageGraph({ workflow, prompt, aspectRatio, init }: ImageGr
   const [width, height] = init ? [init.width, init.height] : LOCAL_IMAGE_SIZES[aspectRatio] ?? LOCAL_IMAGE_SIZES['1:1'];
   const graph: ComfyGraph = {
     ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: spec.files[0].filename } },
-    positive: { class_type: 'CLIPTextEncode', inputs: { text: localDiffusionPrompt(prompt), clip: ['ckpt', 1] } },
-    negative: { class_type: 'CLIPTextEncode', inputs: { text: flux ? '' : NEGATIVE, clip: ['ckpt', 1] } },
+    positive: { class_type: 'CLIPTextEncode', inputs: { text: localPositivePrompt(workflow, localDiffusionPrompt(prompt), !!init), clip: ['ckpt', 1] } },
+    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt(workflow, !!init), clip: ['ckpt', 1] } },
   };
   let latent: [string, number];
   if (init) {
@@ -159,7 +159,7 @@ export function buildVideoGraph({ prompt, width, height, frames, fps, startImage
     vae: { class_type: 'VAELoader', inputs: { vae_name: file('vae') } },
     sampling: { class_type: 'ModelSamplingSD3', inputs: { model: ['unet', 0], shift: 8 } },
     positive: { class_type: 'CLIPTextEncode', inputs: { text: localDiffusionPrompt(prompt), clip: ['clip', 0] } },
-    negative: { class_type: 'CLIPTextEncode', inputs: { text: `${NEGATIVE}, static frame, flickering, overexposed, subtitles, still picture, messy background`, clip: ['clip', 0] } },
+    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt('wan22-5b'), clip: ['clip', 0] } },
     ...(startImage ? { start: { class_type: 'LoadImage', inputs: { image: startImage } } } : {}),
     latent: { class_type: 'Wan22ImageToVideoLatent', inputs: { vae: ['vae', 0], width, height, length: frames, batch_size: 1, ...(startImage ? { start_image: ['start', 0] } : {}) } },
     sampler: { class_type: 'KSampler', inputs: { model: ['sampling', 0], positive: ['positive', 0], negative: ['negative', 0], latent_image: ['latent', 0],

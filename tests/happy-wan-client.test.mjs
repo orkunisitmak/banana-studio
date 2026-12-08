@@ -50,6 +50,7 @@ const runway = await load(`
   providerRouting: `
     const f = globalThis.__happyWanClientFixture;
     export const selectProvider = async () => f.provider;
+    export const getProviderPreferences = async () => ({}); export const getProviderAvailability = async () => ({});
   `,
   storageService: `
     const f = globalThis.__happyWanClientFixture;
@@ -100,7 +101,7 @@ const enhance = await load(`
     export const logUsage = async (...args) => { f.usageLogs.push(args); };
   `,
   storageService: `export const refreshMediaAccessUrl = async url => url;`,
-  providerRouting: `export const selectProvider = async () => 'openai';`,
+  providerRouting: `export const selectProvider = async () => 'openai'; export const getProviderPreferences = async () => ({}); export const getProviderAvailability = async () => ({});`,
   imageCompression: `export const compressBase64Image = async data => ({ data });`,
   openaiImageService: `export function generateOpenAIImage() { throw new Error('unexpected image generation'); }`,
 });

@@ -6,8 +6,10 @@ import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { getWorkspace } from './context.mjs';
 import { requireUser } from './auth.mjs';
-import { LOCAL_TEXT_CATALOG, comfyModel, isCatalogTag, recommendComfyModels, recommendTextModels, vendorFromName } from '../../src/lib/localModels/catalog.ts';
+import { COMFY_CATALOG, LOCAL_TEXT_CATALOG, comfyModel, isCatalogTag, recommendComfyModels, recommendTextModels, vendorFromName } from '../../src/lib/localModels/catalog.ts';
 import { COMFY_ORIGINS } from '../../api/_lib/comfyui.ts';
+import { TOOLS } from './systemTools.mjs';
+import { busyJob, downloadList, finishJob, jobKey, jobs, progress, startJob } from './downloadJobs.mjs';
 
 /** Fixed loopback endpoints only: a saved setting can never point requests elsewhere. */
 export const RUNTIMES = {
@@ -22,14 +24,14 @@ const run = (file, args, timeout = 4000) => new Promise(resolve => {
 const gb = bytes => Math.round((bytes / 1024 ** 3) * 10) / 10;
 
 async function nvidiaGpus() {
-  const out = await run('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits']);
+  const out = await run(TOOLS.nvidiaSmi, ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits']);
   return out.split(/\r?\n/).map(line => line.split(',').map(part => part.trim())).filter(([name, mib]) => name && Number(mib) > 0)
     .map(([name, mib]) => ({ name, vendor: 'nvidia', vramGb: Math.round(Number(mib) / 1024 * 10) / 10 }));
 }
 async function windowsGpus() {
   // The registry keeps the full 64-bit memory size; WMI's AdapterRAM caps at 4 GB.
   const script = "Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ name = $_.DriverDesc; bytes = $_.'HardwareInformation.qwMemorySize' } } | ConvertTo-Json -Compress";
-  const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 8000);
+  const out = await run(TOOLS.powershell, ['-NoProfile', '-NonInteractive', '-Command', script], 8000);
   let rows; try { rows = JSON.parse(out); } catch { return []; }
   return (Array.isArray(rows) ? rows : [rows]).filter(row => typeof row?.name === 'string').map(row => {
     const vendor = vendorFromName(row.name), bytes = Number(row.bytes);
@@ -38,7 +40,7 @@ async function windowsGpus() {
   });
 }
 async function macGpus() {
-  let data; try { data = JSON.parse(await run('system_profiler', ['SPDisplaysDataType', '-json'], 8000)); } catch { return []; }
+  let data; try { data = JSON.parse(await run(TOOLS.systemProfiler, ['SPDisplaysDataType', '-json'], 8000)); } catch { return []; }
   return (data?.SPDisplaysDataType || []).map(item => {
     const name = String(item.sppci_model || item._name || 'GPU'), vram = String(item.spdisplays_vram || item.spdisplays_vram_shared || '');
     const match = vram.match(/([\d.]+)\s*(GB|MB)/i);
@@ -148,23 +150,16 @@ export async function localConfigRoute(req, res) {
   return json(res, 200, { config });
 }
 
-/** Streams Ollama download progress. Only catalog models can be pulled. */
-export async function localPullRoute(req, res) {
-  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
-  if (!await requireUser(req, res)) return;
-  const tag = req.body?.model;
-  if (!isCatalogTag(tag)) return json(res, 400, { error: 'Only recommended models can be downloaded from here.' });
-  let upstream;
+/* ---------- Downloads: text and ComfyUI share one list ---------- */
+
+async function pullText(job) {
   try {
-    upstream = await fetch(`${RUNTIMES.ollama.origin}/api/pull`, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: tag, stream: true }) });
-  } catch { return json(res, 503, { error: 'Ollama is not running on this computer. Install or start Ollama, then try again.' }); }
-  if (!upstream.ok || !upstream.body) return json(res, 502, { error: 'Ollama could not start the download.' });
-  res.statusCode = 200; res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-  const reader = upstream.body.getReader(), decoder = new TextDecoder();
-  let buffer = '', failed = false;
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  res.on('close', cancel);
-  try {
+    const upstream = await fetch(`${RUNTIMES.ollama.origin}/api/pull`, { method: 'POST', redirect: 'error', signal: job.controller.signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: job.id, stream: true }) });
+    if (!upstream.ok || !upstream.body) throw new Error('Ollama could not start the download.');
+    // Ollama reports each layer separately; the job shows their sum.
+    const layers = new Map(), reader = upstream.body.getReader(), decoder = new TextDecoder();
+    let buffer = '', success = false;
     for (;;) {
       const { value, done } = await reader.read();
       buffer += decoder.decode(value, { stream: !done });
@@ -172,15 +167,42 @@ export async function localPullRoute(req, res) {
       if (done && buffer.trim()) lines.push(buffer);
       for (const line of lines) {
         let event; try { event = JSON.parse(line); } catch { continue; }
-        if (typeof event?.error === 'string') { failed = true; res.write(JSON.stringify({ type: 'error', error: 'Ollama could not download this model.' }) + '\n'); continue; }
-        res.write(JSON.stringify({ type: 'progress', status: String(event?.status || '').slice(0, 120),
-          completed: Number.isFinite(event?.completed) ? event.completed : null, total: Number.isFinite(event?.total) ? event.total : null }) + '\n');
+        if (typeof event?.error === 'string') throw new Error(`Ollama could not download this model (${event.error.slice(0, 160)}).`);
+        const status = String(event?.status || '');
+        if (status === 'success') success = true;
+        job.status = status.startsWith('pulling') ? 'Downloading' : status.startsWith('verifying') ? 'Verifying' : status.startsWith('writing') ? 'Finishing' : status ? status.slice(0, 60) : job.status;
+        if (typeof event?.digest === 'string' && Number.isFinite(event?.total)) {
+          layers.set(event.digest, { total: event.total, completed: Number.isFinite(event.completed) ? event.completed : 0 });
+          job.total = [...layers.values()].reduce((sum, layer) => sum + layer.total, 0);
+          progress(job, [...layers.values()].reduce((sum, layer) => sum + layer.completed, 0));
+        }
       }
       if (done) break;
     }
-    if (!failed) res.write(JSON.stringify({ type: 'done' }) + '\n');
-  } catch { if (!res.writableEnded) res.write(JSON.stringify({ type: 'error', error: 'The download was interrupted.' }) + '\n'); }
-  finally { res.off('close', cancel); res.end(); }
+    if (!success) throw new Error('The download did not finish. Start it again to resume.');
+    finishJob(job);
+    // A first text model is ready to use at once, as a first image model is.
+    const workspace = getWorkspace();
+    if (!readLocalConfig(workspace)) {
+      const found = (await ollamaModels().catch(() => [])).find(model => model.id === job.id && !model.missing);
+      if (found) { workspace.setting(SETTING, { runtime: 'ollama', model: job.id, vision: !!found.vision }); applyLocalConfig(workspace); }
+    }
+  } catch (error) { finishJob(job, error); }
+}
+
+/** Starts an Ollama download in the background. Only catalog models can be pulled. */
+export async function localPullRoute(req, res) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+  if (!await requireUser(req, res)) return;
+  const tag = req.body?.model;
+  if (!isCatalogTag(tag)) return json(res, 400, { error: 'Only recommended models can be downloaded from here.' });
+  try { await getJson(`${RUNTIMES.ollama.origin}/api/version`); }
+  catch { return json(res, 503, { error: 'Ollama is not running on this computer. Install or start Ollama, then try again.' }); }
+  if (busyJob('text')) return json(res, 409, { error: 'Another text model is downloading. Wait for it or cancel it first.' });
+  const spec = LOCAL_TEXT_CATALOG.find(item => item.tag === tag);
+  const job = startJob('text', tag, spec?.label || tag, Math.round((spec?.downloadGb || 0) * 1024 ** 3));
+  void pullText(job);
+  return json(res, 202, { downloads: downloadList() });
 }
 
 /* ---------- ComfyUI: local image and video ---------- */
@@ -223,9 +245,7 @@ export function applyComfyConfig(workspace = getWorkspace()) {
   return config;
 }
 
-/** In-memory download state; a restart simply lets the person start again. */
-const downloads = new Map();
-const downloadState = () => Object.fromEntries([...downloads].map(([id, value]) => [id, { ...value }]));
+const comfyDownloads = () => Object.fromEntries(downloadList().filter(job => job.type === 'comfy').map(job => [job.id, job]));
 
 async function comfyFolder(origin, folder) {
   const data = await getJson(`${origin}/internal/folder_paths`);
@@ -239,36 +259,61 @@ async function comfyFolder(origin, folder) {
   return directory;
 }
 
-async function downloadModel(spec, origin) {
-  const state = { state: 'downloading', file: '', completed: 0, total: Math.round(spec.files.reduce((sum, file) => sum + file.gb, 0) * 1024 ** 3), error: '' };
-  downloads.set(spec.id, state);
+async function downloadModel(job, spec, origin) {
   try {
     const comfy = await probeComfy();
     let done = 0;
     for (const file of spec.files) {
-      if (hasFiles({ files: [file] }, comfy.installed)) { done += file.gb * 1024 ** 3; state.completed = done; continue; }
+      if (hasFiles({ files: [file] }, comfy.installed)) { done += file.gb * 1024 ** 3; progress(job, done); continue; }
       const directory = await comfyFolder(origin, file.folder);
       const free = fs.statfsSync(directory);
       if (free.bavail * free.bsize < file.gb * 1024 ** 3 * 1.05) throw new Error(`Not enough free disk space for ${file.filename} (${file.gb} GB).`);
       const target = path.join(directory, file.filename), part = `${target}.part`;
-      state.file = file.filename;
-      const response = await fetch(file.url, { redirect: 'follow', signal: AbortSignal.timeout(6 * 3600_000) });
+      job.status = file.filename;
+      const response = await fetch(file.url, { redirect: 'follow', signal: AbortSignal.any([job.controller.signal, AbortSignal.timeout(6 * 3600_000)]) });
       if (!response.ok || !response.body) throw new Error(`Hugging Face refused ${file.filename} (${response.status}).`);
       const base = done;
-      const counter = new TransformStream({ transform(chunk, controller) { done += chunk.length; state.completed = Math.min(state.total, done); controller.enqueue(chunk); } });
+      const counter = new TransformStream({ transform(chunk, controller) { done += chunk.length; progress(job, done); controller.enqueue(chunk); } });
       try {
-        await pipeline(Readable.fromWeb(response.body.pipeThrough(counter)), fs.createWriteStream(part, { mode: 0o644 }));
+        await pipeline(Readable.fromWeb(response.body.pipeThrough(counter)), fs.createWriteStream(part, { mode: 0o644 }), { signal: job.controller.signal });
         fs.renameSync(part, target);
       } catch (error) { fs.rmSync(part, { force: true }); throw error; }
-      done = base + fs.statSync(target).size; state.completed = Math.min(state.total, done);
+      done = base + fs.statSync(target).size; progress(job, done);
     }
-    state.state = 'done'; state.completed = state.total; state.file = '';
+    finishJob(job);
     // Like a downloaded text model, a first image or video model is ready to use at once.
     const workspace = getWorkspace(), current = readComfyConfig(workspace);
     if (!current[spec.kind]) { workspace.setting(COMFY_SETTING, { ...current, origin, [spec.kind]: spec.id }); applyComfyConfig(workspace); }
-  } catch (error) {
-    state.state = 'failed'; state.error = error?.message || 'The download failed.';
+  } catch (error) { finishJob(job, error); }
+}
+
+/** Every folder ComfyUI reads for a kind, including legacy aliases such as unet. */
+async function comfyFolders(origin, folder) {
+  const data = await getJson(`${origin}/internal/folder_paths`);
+  const flat = value => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(flat) : [];
+  const names = folder === 'diffusion_models' ? ['diffusion_models', 'unet'] : folder === 'text_encoders' ? ['text_encoders', 'clip'] : [folder];
+  return [...new Set(names.flatMap(name => flat(data?.[name])))].filter(item => path.isAbsolute(item) && !/[\\/]output[\\/]/i.test(item));
+}
+
+/** Removes only the listed files of a catalog model, never other files. */
+async function deleteComfyModel(spec, origin) {
+  const shared = new Set(COMFY_CATALOG.filter(other => other.id !== spec.id).flatMap(other => other.files.map(file => file.filename)));
+  // ComfyUI keeps loaded weights open; ask it to let go first.
+  await fetch(`${origin}/free`, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10_000) }).catch(() => {});
+  let removed = 0;
+  for (const file of spec.files) {
+    if (shared.has(file.filename)) continue;
+    for (const directory of await comfyFolders(origin, file.folder)) {
+      const target = path.join(directory, file.filename);
+      if (path.dirname(target) !== path.resolve(directory) || !fs.existsSync(target)) continue;
+      try { fs.rmSync(target); removed++; }
+      catch (error) {
+        if (error?.code === 'EBUSY' || error?.code === 'EPERM') throw new Error('ComfyUI is still using this model. Restart ComfyUI, then delete it again.');
+        throw error;
+      }
+    }
   }
+  return removed;
 }
 
 export async function localComfyRoute(req, res) {
@@ -280,7 +325,7 @@ export async function localComfyRoute(req, res) {
     const models = recommendation.models.map(model => ({ ...model, installed: comfy.running && hasFiles(model, comfy.installed) }));
     let diskFreeGb = null;
     if (comfy.running) try { diskFreeGb = freeGb(await comfyFolder(comfy.origin, 'checkpoints')); } catch { /* Older ComfyUI: no folder report. */ }
-    return json(res, 200, { comfy, recommendation: { ...recommendation, models }, config: readComfyConfig(workspace), downloads: downloadState(), diskFreeGb });
+    return json(res, 200, { comfy, recommendation: { ...recommendation, models }, config: readComfyConfig(workspace), downloads: comfyDownloads(), diskFreeGb });
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
   const { action, model: id, kind } = req.body || {};
@@ -289,9 +334,10 @@ export async function localComfyRoute(req, res) {
     const spec = comfyModel(id);
     if (!spec) return json(res, 400, { error: 'Only listed models can be downloaded from here.' });
     if (!comfy.running) return json(res, 503, { error: 'Start ComfyUI first. Banana Studio saves models into the folders ComfyUI reports.' });
-    if ([...downloads.values()].some(item => item.state === 'downloading')) return json(res, 409, { error: 'Another model is downloading. Wait for it to finish.' });
-    void downloadModel(spec, comfy.origin);
-    return json(res, 202, { downloads: downloadState() });
+    if (busyJob('comfy')) return json(res, 409, { error: 'Another image or video model is downloading. Wait for it or cancel it first.' });
+    const job = startJob('comfy', spec.id, spec.label, Math.round(spec.files.reduce((sum, file) => sum + file.gb, 0) * 1024 ** 3));
+    void downloadModel(job, spec, comfy.origin);
+    return json(res, 202, { downloads: comfyDownloads() });
   }
   if (action === 'select') {
     if (kind !== 'image' && kind !== 'video') return json(res, 400, { error: 'Choose image or video.' });
@@ -305,4 +351,50 @@ export async function localComfyRoute(req, res) {
     return json(res, 200, { config: applyComfyConfig(workspace) });
   }
   return json(res, 400, { error: 'Unknown action.' });
+}
+
+/** One list of downloads for the whole app, with cancel, and removal of
+ * installed models so disk space can be reclaimed from the same screen. */
+export async function localDownloadsRoute(req, res) {
+  if (!await requireUser(req, res)) return;
+  if (req.method === 'GET') return json(res, 200, { downloads: downloadList() });
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+  const { action, key, type, model } = req.body || {};
+  if (action === 'cancel' || action === 'dismiss') {
+    const job = typeof key === 'string' ? jobs.get(key) : undefined;
+    if (!job) return json(res, 404, { error: 'This download is no longer listed.' });
+    if (action === 'cancel' && job.state === 'downloading') job.controller.abort();
+    if (action === 'dismiss' && job.state !== 'downloading') jobs.delete(job.key);
+    return json(res, 200, { downloads: downloadList() });
+  }
+  if (action !== 'delete') return json(res, 400, { error: 'Unknown action.' });
+  const workspace = getWorkspace();
+  if (type === 'text') {
+    if (typeof model !== 'string' || !model || model.length > 200 || /[\r\n\0]/.test(model)) return json(res, 400, { error: 'Choose a model.' });
+    if (jobs.get(jobKey('text', model))?.state === 'downloading') return json(res, 409, { error: 'Cancel the download first.' });
+    let installed;
+    try { installed = await ollamaModels(); } catch { return json(res, 503, { error: 'Ollama is not running on this computer. Start it and try again.' }); }
+    if (!installed.some(item => item.id === model)) return json(res, 404, { error: 'This model is not installed in Ollama.' });
+    const response = await fetch(`${RUNTIMES.ollama.origin}/api/delete`, { method: 'DELETE', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (!response?.ok) return json(res, 502, { error: 'Ollama could not delete this model.' });
+    const config = readLocalConfig(workspace);
+    if (config?.runtime === 'ollama' && config.model === model) { workspace.setting(SETTING, {}); applyLocalConfig(workspace); }
+    jobs.delete(jobKey('text', model));
+    return json(res, 200, { deleted: model });
+  }
+  if (type === 'comfy') {
+    const spec = comfyModel(model);
+    if (!spec) return json(res, 400, { error: 'Only listed models can be deleted from here.' });
+    if (jobs.get(jobKey('comfy', spec.id))?.state === 'downloading') return json(res, 409, { error: 'Cancel the download first.' });
+    const comfy = await probeComfy();
+    if (!comfy.running) return json(res, 503, { error: 'Start ComfyUI and try again.' });
+    const current = readComfyConfig(workspace);
+    if (current[spec.kind] === spec.id) { workspace.setting(COMFY_SETTING, { ...current, [spec.kind]: null }); applyComfyConfig(workspace); }
+    let removed;
+    try { removed = await deleteComfyModel(spec, comfy.origin); } catch (error) { return json(res, 409, { error: error?.message || 'The model files could not be deleted.' }); }
+    if (!removed) return json(res, 404, { error: `${spec.label} is not installed in ComfyUI.` });
+    jobs.delete(jobKey('comfy', spec.id));
+    return json(res, 200, { deleted: spec.id });
+  }
+  return json(res, 400, { error: 'Choose a text or ComfyUI model.' });
 }

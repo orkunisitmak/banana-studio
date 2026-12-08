@@ -10,6 +10,7 @@ import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
 import { AdminPanel } from './components/AdminPanel';
 import { useToast } from './components/Toast';
+import { LOCAL_NOTIFY_EVENT, type LocalNotice } from './lib/localModels/localActivity';
 import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
@@ -260,6 +261,17 @@ const AuthorizedWorkspace: React.FC<{
 
   // Toast notifications
   const toast = useToast();
+  // Local engines, downloads and models announce every change here.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  useEffect(() => {
+    const show = (event: Event) => {
+      const notice = (event as CustomEvent<LocalNotice>).detail;
+      if (notice?.title) toastRef.current[notice.type](notice.title, notice.message);
+    };
+    window.addEventListener(LOCAL_NOTIFY_EVENT, show);
+    return () => window.removeEventListener(LOCAL_NOTIFY_EVENT, show);
+  }, []);
 
   const [config, setConfig] = useState<GenerationConfig>({
     prompt: '',

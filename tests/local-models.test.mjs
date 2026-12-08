@@ -199,3 +199,171 @@ test('a model Ollama lists but cannot open is flagged and cannot be chosen', asy
   assert.equal(res.statusCode, 409);
   assert.match(res.body.error, /files are missing/);
 });
+
+test('a text download runs in the background, reports progress, can be cancelled and the model deleted', async t => {
+  workspace(t);
+  const { localPullRoute, localDownloadsRoute, readLocalConfig } = await loadRoute('desktop/server/localModels.mjs');
+  const originalFetch = globalThis.fetch;
+  const deleted = [];
+  let installed = [], release, hang = false;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.endsWith('/api/version')) return Response.json({ version: '0.12.0' });
+    if (target.endsWith('/api/tags')) return Response.json({ models: installed.map(name => ({ name, size: 3.3 * 1024 ** 3 })) });
+    if (target.endsWith('/api/show')) return Response.json({ capabilities: ['vision'] });
+    if (target.endsWith('/api/delete')) { deleted.push(JSON.parse(init.body).model); installed = []; return new Response(''); }
+    if (target.endsWith('/api/pull')) {
+      const lines = [{ status: 'pulling manifest' }, { status: 'pulling a', digest: 'a', total: 300, completed: 300 }, { status: 'pulling b', digest: 'b', total: 100, completed: 50 }];
+      const body = new ReadableStream({ async start(controller) {
+        for (const line of lines) controller.enqueue(new TextEncoder().encode(JSON.stringify(line) + '\n'));
+        if (hang) {
+          await new Promise(resolve => { release = resolve; init.signal.addEventListener('abort', resolve); });
+          controller.error(new DOMException('aborted', 'AbortError'));
+          return;
+        }
+        installed = ['gemma3:4b'];
+        controller.enqueue(new TextEncoder().encode(JSON.stringify({ status: 'success' }) + '\n'));
+        controller.close();
+      } });
+      return new Response(body);
+    }
+    throw new Error(`unexpected ${target}`);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; delete process.env.LOCAL_TEXT_MODEL; });
+  const request = body => ({ method: 'POST', headers: {}, body, [LOCAL_AUTH]: true });
+  const list = async () => { const res = response(); await localDownloadsRoute({ method: 'GET', headers: {}, [LOCAL_AUTH]: true }, res); return res.body.downloads; };
+  const settle = async state => { for (let i = 0; i < 100; i++) { const job = (await list())[0]; if (job?.state === state) return job; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(`never reached ${state}`); };
+
+  let res = response();
+  await localPullRoute(request({ model: 'gemma3:4b' }), res);
+  assert.equal(res.statusCode, 202, 'the request returns at once; the download continues on the server');
+  const done = await settle('done');
+  assert.deepEqual([done.key, done.completed, done.total], ['text:gemma3:4b', 400, 400]);
+  assert.deepEqual(readLocalConfig(), { runtime: 'ollama', model: 'gemma3:4b', vision: true }, 'the first text model is selected when it finishes');
+
+  res = response();
+  await localDownloadsRoute(request({ action: 'delete', type: 'text', model: 'gemma3:4b' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(deleted, ['gemma3:4b']);
+  assert.equal(readLocalConfig(), null, 'deleting the model in use clears the selection');
+
+  hang = true;
+  res = response();
+  await localPullRoute(request({ model: 'gemma3:4b' }), res);
+  const running = await settle('downloading');
+  for (let i = 0; i < 100 && !release; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  res = response();
+  await localPullRoute(request({ model: 'gemma3:12b' }), res);
+  assert.equal(res.statusCode, 409, 'one text download at a time');
+  res = response();
+  await localDownloadsRoute(request({ action: 'cancel', key: running.key }), res);
+  assert.equal((await settle('cancelled')).error, '');
+  res = response();
+  await localDownloadsRoute(request({ action: 'delete', type: 'text', model: 'not-installed' }), res);
+  assert.equal(res.statusCode, 404);
+});
+
+test('deleting a ComfyUI model removes only its catalog files', async t => {
+  workspace(t);
+  const { localDownloadsRoute } = await loadRoute('desktop/server/localModels.mjs');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-comfy-delete-'));
+  const checkpoints = path.join(directory, 'checkpoints');
+  fs.mkdirSync(checkpoints);
+  fs.writeFileSync(path.join(checkpoints, 'sd_xl_base_1.0.safetensors'), 'x');
+  fs.writeFileSync(path.join(checkpoints, 'my-own-model.safetensors'), 'x');
+  const originalFetch = globalThis.fetch;
+  const freed = [];
+  globalThis.fetch = async url => {
+    const target = String(url);
+    if (!target.startsWith('http://127.0.0.1:8188')) throw new Error('offline');
+    if (target.endsWith('/system_stats')) return Response.json({ system: { comfyui_version: '0.47.0' }, devices: [] });
+    if (target.endsWith('/models/checkpoints')) return Response.json(fs.readdirSync(checkpoints));
+    if (target.includes('/models/')) return Response.json([]);
+    if (target.endsWith('/internal/folder_paths')) return Response.json({ checkpoints: [[checkpoints, 'checkpoints']] });
+    if (target.endsWith('/free')) { freed.push(target); return new Response(''); }
+    throw new Error(`unexpected ${target}`);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; fs.rmSync(directory, { recursive: true, force: true }); });
+  const res = response();
+  await localDownloadsRoute({ method: 'POST', headers: {}, body: { action: 'delete', type: 'comfy', model: 'sdxl' }, [LOCAL_AUTH]: true }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(fs.readdirSync(checkpoints), ['my-own-model.safetensors']);
+  assert.equal(freed.length, 1, 'ComfyUI is asked to unload models first');
+});
+
+test('engines are found in the app folder or a chosen ComfyUI folder, and only app-started engines can be stopped', async t => {
+  const store = workspace(t);
+  const { localRuntimesRoute } = await loadRoute('desktop/server/localRuntimes.mjs');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const call = async (method, body) => { const res = response(); await localRuntimesRoute({ method, headers: {}, body, [LOCAL_AUTH]: true }, res); return res; };
+  const windows = process.platform === 'win32';
+
+  let res = await call('GET');
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(Object.keys(res.body.runtimes), ['ollama', 'comfyui']);
+  assert.ok(['not-installed', 'stopped'].includes(res.body.runtimes.ollama.status), 'nothing runs, so nothing is reported running');
+  assert.ok(Array.isArray(res.body.downloads));
+
+  const managed = path.join(store.directory, 'runtimes', 'ollama', 'nested');
+  fs.mkdirSync(managed, { recursive: true });
+  fs.writeFileSync(path.join(managed, windows ? 'ollama.exe' : 'ollama'), '');
+  res = await call('GET');
+  assert.deepEqual([res.body.runtimes.ollama.status, res.body.runtimes.ollama.source], ['stopped', 'managed'], 'an installed copy is found even one folder deeper');
+
+  res = await call('POST', { action: 'folder', runtime: 'comfyui', value: store.directory });
+  assert.equal(res.statusCode, 400, 'a folder without ComfyUI is refused');
+  const portable = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-portable-'));
+  t.after(() => fs.rmSync(portable, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(portable, 'python_embeded')); fs.mkdirSync(path.join(portable, 'ComfyUI'));
+  fs.writeFileSync(path.join(portable, 'python_embeded', windows ? 'python.exe' : 'python'), '');
+  fs.writeFileSync(path.join(portable, 'ComfyUI', 'main.py'), '');
+  res = await call('POST', { action: 'folder', runtime: 'comfyui', value: `"${portable}"` });
+  assert.equal(res.statusCode, 200);
+  res = await call('GET');
+  assert.deepEqual([res.body.runtimes.comfyui.source, res.body.runtimes.comfyui.folder, res.body.runtimes.comfyui.autoStart], ['folder', path.resolve(portable), true]);
+
+  res = await call('POST', { action: 'stop', runtime: 'ollama' });
+  assert.equal(res.statusCode, 409, 'an engine this app did not start is left alone');
+  res = await call('POST', { action: 'start', runtime: 'remote' });
+  assert.equal(res.statusCode, 400);
+});
+
+test('every local change is announced once, and the first look is silent', async () => {
+  const { describeChanges } = await import('../src/lib/localModels/localActivity.ts');
+  const runtime = (id, status, extra = {}) => ({ id, label: id === 'ollama' ? 'Ollama' : 'ComfyUI', status, error: '', ...extra });
+  const job = (state, extra = {}) => ({ key: 'comfy:sdxl', type: 'comfy', id: 'sdxl', label: 'Stable Diffusion XL', state, error: '', ...extra });
+  const before = { downloads: [job('downloading')], runtimes: { ollama: runtime('ollama', 'starting'), comfyui: runtime('comfyui', 'running') } };
+  const after = { downloads: [job('done'), { ...job('downloading'), key: 'runtime:ollama', type: 'runtime', label: 'Ollama' }],
+    runtimes: { ollama: runtime('ollama', 'running'), comfyui: runtime('comfyui', 'failed', { error: 'out of memory' }) } };
+  assert.deepEqual(describeChanges(before, after).map(notice => [notice.type, notice.title]), [
+    ['success', 'Stable Diffusion XL installed'],
+    ['info', 'Installing Ollama engine'],
+    ['success', 'Ollama is running'],
+    ['error', 'ComfyUI stopped unexpectedly'],
+  ]);
+  assert.deepEqual(describeChanges(after, after), []);
+});
+
+test('engines get an allowlisted environment, so provider keys never reach them', async t => {
+  const { engineEnv, TOOLS } = await import('../desktop/server/systemTools.mjs');
+  process.env.FAL_KEY = 'secret-fal'; process.env.OPENAI_API_KEY = 'secret-openai';
+  t.after(() => { delete process.env.FAL_KEY; delete process.env.OPENAI_API_KEY; });
+  const env = engineEnv({ OLLAMA_HOST: '127.0.0.1:11434' });
+  assert.equal(env.FAL_KEY, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.ok(!Object.values(env).some(value => String(value).startsWith('secret-')));
+  assert.equal(env.OLLAMA_HOST, '127.0.0.1:11434');
+  assert.ok(env.PATH, 'engines still get a PATH when the app started this server without one');
+  for (const tool of Object.values(TOOLS)) assert.ok(path.isAbsolute(tool), `${tool} is called by absolute path`);
+});
+
+test('text features fall back to the local text model when the saved model cannot run', async () => {
+  const { pickTextModel } = await import('../src/lib/providers.ts');
+  const saved = 'gemini-4-hydrogen';
+  assert.equal(pickTextModel(saved, {}, { local: true }), 'local-text');
+  assert.equal(pickTextModel(saved, {}, { fal: true, local: true }), saved);
+  assert.equal(pickTextModel(saved, {}, {}), saved);
+  assert.equal(pickTextModel(saved, { 'local-text': 'off' }, { local: true }), saved);
+});

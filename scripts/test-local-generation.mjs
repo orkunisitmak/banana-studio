@@ -112,7 +112,7 @@ try {
  // Both SQLite and PostgreSQL acknowledge the owner's existing job; neither replaces its payload.
  assert.equal(duplicate.status,202,JSON.stringify(duplicate.body));assert.deepEqual(duplicate.body,failed.body);
  assert.deepEqual(await readRow('synthetic-uncertain'),original);
- const textModels=['claude-opus-5.5','gpt-6.2-sol','gemini-4-hydrogen'];
+ const textModels=['claude-opus-5.5','gpt-6.2-sol','gemini-4-hydrogen','gemini-4-neon'];
  for(const provider of ['fal','openrouter']){
   await setKeys(provider);
   for(const model of textModels){
@@ -176,8 +176,8 @@ try {
  assert.ok(imageCalls.filter(call=>!call.uncertain).every(call=>call.hasDataURL));assert.ok(calls.every(call=>!call.hasCookie));
  const submits=calls.filter(call=>call.kind==='seedream'&&call.method==='POST');
  assert.equal(submits.length,1);assert.equal(submits[0].target,'/bytedance/seedream/v5.5/edit');assert.equal(submits[0].numImages,2);assert.ok(submits[0].hasDataURL);
- const textCalls=calls.filter(call=>call.kind==='text'),upstreamModels=['anthropic/'+textModels[0],'openai/'+textModels[1],'google/'+textModels[2]];
- assert.deepEqual(textCalls.map(call=>call.input.model),[...upstreamModels,...upstreamModels]);assert.deepEqual(textCalls.map(call=>new URL(call.target).hostname),['fal.run','fal.run','fal.run','openrouter.ai','openrouter.ai','openrouter.ai']);
+ const textCalls=calls.filter(call=>call.kind==='text'),upstreamModels=['anthropic/'+textModels[0],'openai/'+textModels[1],'google/'+textModels[2],'google/'+textModels[3]];
+ assert.deepEqual(textCalls.map(call=>call.input.model),[...upstreamModels,...upstreamModels]);assert.deepEqual(textCalls.map(call=>new URL(call.target).hostname),[...textModels.map(()=>'fal.run'),...textModels.map(()=>'openrouter.ai')]);
  assert.ok(textCalls.every(call=>call.input.provider.allow_fallbacks===false));
  const footageCalls=calls.filter(call=>call.kind==='footage');assert.equal(footageCalls.length,1);
  assert.equal(footageCalls[0].input.contents[0].parts[0].fileData.fileUri,footage);

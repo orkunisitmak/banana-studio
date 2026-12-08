@@ -5,7 +5,7 @@ import { startOpenAIRequest, startPaidRequest } from './_lib/openaiGuard.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { PROVIDER_KEYS, type AIProvider } from '../src/lib/providers.js';
-import { HYDROGEN, type TextChatInput } from './_lib/textRouting.js';
+import { HYDROGEN, NEON, isGeminiTextModel, type TextChatInput } from './_lib/textRouting.js';
 import { buildGeminiChat, generateGeminiChat } from './_lib/geminiTextChat.js';
 import { hasYouTubeFootage } from '../src/lib/prompts/youtubeFootage.js';
 import { isBrainstormCount } from './_lib/textOutputFormats.js';
@@ -20,7 +20,7 @@ interface GeminiGenerateRequest {
   usageContext?: { action?: string };
 }
 
-const ALLOWED_MODELS = [HYDROGEN, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
+const ALLOWED_MODELS = [HYDROGEN, NEON, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
 const HYDROGEN_CONFIG_KEYS = ['maxOutputTokens', 'stopSequences', 'responseModalities', 'responseMimeType', 'responseSchema', 'responseJsonSchema', 'systemInstruction', 'safetySettings', 'tools', 'toolConfig', 'thinkingConfig', 'mediaResolution', 'seed', 'presencePenalty', 'frequencyPenalty'];
 const ALLOWED_CONFIG_KEYS = [
   'temperature', 'topP', 'topK', 'candidateCount', 'maxOutputTokens', 'stopSequences',
@@ -84,24 +84,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'Invalid generation config' });
   }
   const safeConfig: Record<string, unknown> = {};
+  const isGeminiText = isGeminiTextModel(model);
   for (const [key, value] of Object.entries(genConfig || {})) {
     // The SDK accepts config.httpOptions.baseUrl and sends the API key to
     // that destination. Browser input must never control SDK transport.
-    if (!(model === HYDROGEN ? HYDROGEN_CONFIG_KEYS : ALLOWED_CONFIG_KEYS).includes(key)) {
+    if (!(isGeminiText ? HYDROGEN_CONFIG_KEYS : ALLOWED_CONFIG_KEYS).includes(key)) {
       return res.status(400).json({ error: `Unsupported generation config field: ${key}` });
     }
-    if (model === HYDROGEN && key === 'responseModalities' && (!Array.isArray(value) || value.length !== 1 || value[0] !== 'TEXT')) {
-      return res.status(400).json({ error: 'Hydrogen generates text only.' });
+    if (isGeminiText && key === 'responseModalities' && (!Array.isArray(value) || value.length !== 1 || value[0] !== 'TEXT')) {
+      return res.status(400).json({ error: 'Gemini text models generate text only.' });
     }
-    if (model === HYDROGEN && key === 'thinkingConfig' && (!value || typeof value !== 'object' || Array.isArray(value)
+    if (isGeminiText && key === 'thinkingConfig' && (!value || typeof value !== 'object' || Array.isArray(value)
       || 'thinkingBudget' in value || ('thinkingLevel' in value && !['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(value.thinkingLevel))))) {
-      return res.status(400).json({ error: 'Unsupported Hydrogen thinking configuration.' });
+      return res.status(400).json({ error: 'Unsupported thinking configuration.' });
     }
     safeConfig[key] = value;
   }
 
-  const text = model === HYDROGEN;
-  const footage = text && hasYouTubeFootage(contents);
+  const text = isGeminiText;
+  const footage = model === HYDROGEN && hasYouTubeFootage(contents);
   if ((footage || !text) && body.provider != null && body.provider !== 'gemini') {
     return res.status(409).json({ error: 'This operation requires native Gemini.' });
   }
@@ -157,7 +158,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const response = vendor === 'gemini' ? await waitForTask(new GoogleGenAI({ apiKey }).models.generateContent({
       model, contents, config: { ...safeConfig, abortSignal: provider.signal, httpOptions: { timeout: 250_000 } },
     } as Parameters<GoogleGenAI['models']['generateContent']>[0]), provider.signal)
-      : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount), provider.signal);
+      : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model), provider.signal);
     await guard.finish('completed');
 
     // Surfaced in `vercel logs` so we can see how long each Gemini call took

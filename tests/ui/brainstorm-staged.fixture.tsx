@@ -13,7 +13,7 @@ const f = {
   holdText: false, textWaiters: [] as (() => void)[], failNext: false, loseNextAcknowledgement: false,
   holdAdmission: false, admissionWaiters: [] as (() => void)[],
   preferences: { 'gpt-image-2.5-sunburst': 'openai', 'gpt-image-2.6-sunburst': 'openai', 'gpt-6.2-sol': 'openai',
-    'gemini-3-pro-image-preview': 'off', 'gemini-nano-banana-2.1': 'off', 'claude-opus-5.5': 'off', 'gemini-4-hydrogen': 'off', 'seedream-5.5': 'off' } as Record<string, string>,
+    'gemini-3-pro-image-preview': 'off', 'gemini-nano-banana-2.1': 'off', 'claude-opus-5.5': 'off', 'gemini-4-hydrogen': 'off', 'gemini-4-neon': 'off', 'seedream-5.5': 'off' } as Record<string, string>,
 };
 const persist = () => sessionStorage.setItem(storageSlot, JSON.stringify({ rows: f.rows, requests: f.requests, textRequests: f.textRequests }));
 const pixels = () => {

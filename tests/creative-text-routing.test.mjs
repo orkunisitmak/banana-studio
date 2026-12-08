@@ -9,7 +9,7 @@ const { buildGeminiChat, generateGeminiChat, hasYouTubeFootage, postEvoOpus, pos
 const signal = new AbortController().signal;
 const multimodal = { parts: [{ inlineData: { data: 'AAAA', mimeType: 'image/png' } }, { text: 'Describe the image.' }] };
 
-for (const [id, slug] of [['gemini-4-hydrogen', 'google/gemini-4-hydrogen'], ['gpt-6.2-sol', 'openai/gpt-6.2-sol'], ['claude-opus-5.5', 'anthropic/claude-opus-5.5']]) {
+for (const [id, slug] of [['gemini-4-hydrogen', 'google/gemini-4-hydrogen'], ['gemini-4-neon', 'google/gemini-4-neon'], ['gpt-6.2-sol', 'openai/gpt-6.2-sol'], ['claude-opus-5.5', 'anthropic/claude-opus-5.5']]) {
   test(`fal routes ${id} through the corresponding physical model without fallback`, async t => {
     const once = t.mock.method(globalThis, 'fetch', async (url, init) => {
       assert.equal(url, 'https://fal.run/openrouter/router/openai/v1/chat/completions');
@@ -48,6 +48,22 @@ test('EvoLink Hydrogen uploads only its own references, then returns normalized 
   assert.deepEqual(JSON.parse(result.text), ['First', 'Second']);
   assert.equal(result.usageMetadata.textProvider, 'evolink');
   assert.equal(result.usageMetadata.providerCost, 0.125);
+});
+
+test('generateGeminiChat forwards gemini-4-neon to fal, openrouter and evolink with its exact model ID', async t => {
+  for (const [provider, expectedModel] of [['fal', 'google/gemini-4-neon'], ['openrouter', 'google/gemini-4-neon'], ['evolink', 'gemini-4-neon']]) {
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push(url);
+      if (url.includes('/files/upload/')) return Response.json({ success: true, data: { file_url: 'https://example.invalid/image' } });
+      assert.equal(body.model, expectedModel);
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Enhanced prompt.' } }], usage: { cost: 0.05 } });
+    });
+    const result = await generateGeminiChat(provider, 'fixture', buildGeminiChat(multimodal, {}, false, false), signal, false, false, undefined, 'gemini-4-neon');
+    assert.equal(result.text, 'Enhanced prompt.');
+    assert.equal(calls.length, provider === 'evolink' ? 2 : 1);
+  }
 });
 
 test('failed EvoLink image upload cannot submit a paid completion', async t => {

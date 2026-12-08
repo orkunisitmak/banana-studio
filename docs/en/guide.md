@@ -41,7 +41,7 @@ In **Brainstorm**, choose **Simple** for general visual concepts or **YouTube** 
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
-In **AI settings**, choose Claude Opus 5.5, GPT-6.2 Sol or Gemini 4 Hydrogen and set the thinking/reasoning level. The initial creative setting is Opus 5.5 / Medium. The [provider table](models.md) lists the available routes for each.
+In **AI settings**, choose Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen or Gemini 4 Neon and set the thinking/reasoning level. The initial creative setting is Opus 5.5 / Medium. The [provider table](models.md) lists the available routes for each.
 
 Production descriptions are prepared in English even if your draft is Turkish. Requested visible text, names and quoted dialogue keep their intended language. Review the enhanced prompt when exact wording matters.
 

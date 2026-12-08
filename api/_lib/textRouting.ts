@@ -3,6 +3,9 @@ import { OPENROUTER_TEXT_MODEL } from '../../src/lib/prompts/openrouterText.js';
 import { ANTHROPIC_MODELS } from '../../src/lib/prompts/anthropicText.js';
 
 export const HYDROGEN = 'gemini-4-hydrogen';
+export const NEON = 'gemini-4-neon';
+export const isGeminiTextModel = (model: unknown): model is typeof HYDROGEN | typeof NEON =>
+  model === HYDROGEN || model === NEON;
 export type ChatProvider = 'fal' | 'evolink' | 'openrouter';
 export type ChatPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export interface ChatMessage { role: 'user' | 'assistant' | 'system'; content: string | ChatPart[] }
@@ -41,7 +44,7 @@ export async function postTextChat(provider: ChatProvider, key: string, model: s
     : evo ? 'https://direct.evolink.ai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
   let messages = input.messages;
   if (evo) {
-    if (model !== HYDROGEN) throw new Error('Only Hydrogen uses EvoLink chat completions.');
+    if (!isGeminiTextModel(model)) throw new Error('Only Hydrogen or Neon uses EvoLink chat completions.');
     messages = [];
     for (const message of input.messages) {
       if (typeof message.content === 'string') { messages.push(message); continue; }

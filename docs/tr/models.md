@@ -33,6 +33,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | Happy Wan | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 Yeni görseller ve düzenlemeler için tek GPT Image modeli 2.6 Sunburst’tür.

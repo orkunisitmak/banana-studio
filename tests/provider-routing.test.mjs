@@ -99,6 +99,7 @@ test('desktop text preferences normalize existing pins and preserve feature over
     const featureModels={brainstorm:'gemini-4-hydrogen'};
     assert.deepEqual(save({p_feature_models:featureModels}).featureModels,featureModels);
     assert.deepEqual(save({}).featureModels,featureModels);
+    assert.equal(save({p_model:'gemini-4-neon',p_feature_models:{enhance:'gemini-4-neon'}}).model,'gemini-4-neon');
     assert.throws(()=>save({p_feature_models:{variation:'minimax-h3'}}));
     assert.throws(()=>save({p_expected_user_id:'wrong-account'}));
     assert.deepEqual(save({p_feature_models:{}}).featureModels,{});

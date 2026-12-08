@@ -40,8 +40,8 @@ export function buildGeminiChat(contents: unknown, config: Record<string, unknow
       : schema ? { type: 'json_schema', json_schema: { name: 'gemini_result', schema } } : config.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined };
 }
 
-export async function generateGeminiChat(provider: ChatProvider, key: string, input: TextChatInput, signal: AbortSignal, brainstorm: boolean, wardrobe: boolean, count?: number) {
-  const response = await postTextChat(provider, key, HYDROGEN, input, signal);
+export async function generateGeminiChat(provider: ChatProvider, key: string, input: TextChatInput, signal: AbortSignal, brainstorm: boolean, wardrobe: boolean, count?: number, model: string = HYDROGEN) {
+  const response = await postTextChat(provider, key, model, input, signal);
   if (!response.ok) throw Object.assign(new Error(provider === 'openrouter' ? openRouterErrorMessage(response.status) : routedChatError(provider, response.status)), { status: response.status });
   const data = await response.json();
   const choice = data?.choices?.[0];

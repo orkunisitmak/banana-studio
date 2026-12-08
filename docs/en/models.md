@@ -33,6 +33,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | Happy Wan | fal.ai |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 GPT Image 2.6 Sunburst is the only GPT Image model for new images and edits.

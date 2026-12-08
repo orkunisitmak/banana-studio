@@ -18,6 +18,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
   'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
   'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter'],
+  'gemini-4-neon': ['fal', 'evolink', 'gemini', 'openrouter'],
   'seedance-2.5': ['fal', 'evolink', 'openrouter'],
   'minimax-h3': ['fal', 'evolink'],
   'gemini-omni-1.2-flash': ['fal'],
@@ -91,7 +92,7 @@ export function resolveProvider(model: string, choice: unknown, available: Provi
 export const OPENROUTER_MODELS: Record<string, string> = {
   'gemini-3-pro-image-preview': 'google/gemini-3-pro-image',
   'gemini-nano-banana-2.1': 'google/gemini-nano-banana-2.1',
-  'gpt-6.2-sol': 'openai/gpt-6.2-sol', 'gemini-4-hydrogen': 'google/gemini-4-hydrogen',
+  'gpt-6.2-sol': 'openai/gpt-6.2-sol', 'gemini-4-hydrogen': 'google/gemini-4-hydrogen', 'gemini-4-neon': 'google/gemini-4-neon',
   'claude-opus-5.5': 'anthropic/claude-opus-5.5',
   'seedance-2.5': 'bytedance/seedance-2.5',
 };

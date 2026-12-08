@@ -130,7 +130,7 @@ export const VIDEO_DURATION_OPTIONS: { label: string; value: VideoDuration }[] =
   }
 );
 
-export type TextModelId = 'gemini-4-hydrogen' | 'gpt-6.2-sol' | 'claude-opus-5.5';
+export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | 'gpt-6.2-sol' | 'claude-opus-5.5';
 
 export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; description: string }[] = [
   {
@@ -141,6 +141,11 @@ export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; descriptio
   {
     label: 'Gemini 4 Hydrogen',
     value: 'gemini-4-hydrogen',
+    description: 'Adjustable thinking · Medium by default. Enhance, brainstorm, and variations.',
+  },
+  {
+    label: 'Gemini 4 Neon',
+    value: 'gemini-4-neon',
     description: 'Adjustable thinking · Medium by default. Enhance, brainstorm, and variations.',
   },
   {
@@ -159,6 +164,9 @@ export const getTextModelLabel = (model: string): string => {
 };
 /** YouTube footage is analyzed in one native Gemini call, independent of the text-model preference. */
 export const GEMINI_TEXT_MODEL: TextModelId = 'gemini-4-hydrogen';
+export const GEMINI_NEON_MODEL: TextModelId = 'gemini-4-neon';
+export const isGeminiTextModel = (model: unknown): model is 'gemini-4-hydrogen' | 'gemini-4-neon' =>
+  model === GEMINI_TEXT_MODEL || model === GEMINI_NEON_MODEL;
 export const YOUTUBE_ANALYSIS_MODEL = GEMINI_TEXT_MODEL;
 export const YOUTUBE_ANALYSIS_THINKING = 'HIGH';
 

@@ -153,6 +153,7 @@ const getGeminiFlashPricing = () => Date.now() < GEMINI_FLASH_INTRO_END
   ? { inputPer1M: 0.75, outputPer1M: 3.75, cachedPer1M: 0.075 }
   : { inputPer1M: 1.50, outputPer1M: 7.50, cachedPer1M: 0.15 };
 const HYDROGEN_PRICING = { inputPer1M: 1.50, outputPer1M: 7.50, cachedPer1M: 0.075 };
+const NEON_PRICING = { inputPer1M: 3.00, outputPer1M: 15.00, cachedPer1M: 0.15 };
 
 type TokenDetail = {
   modality?: string;
@@ -206,8 +207,8 @@ const estimateUsageCost = (
   if (model === OPENAI_TEXT_MODEL) return calculateOpenAITextCost(metadata?.openaiUsage);
   if (model === OPENROUTER_TEXT_MODEL) return calculateOpenRouterTextCost(metadata?.openrouterUsage);
 
-  if (model === 'gemini-4-hydrogen' || model === 'gemini-3.7-flash' || model === 'gemini-3.8-flash') {
-    const pricing = model === 'gemini-4-hydrogen' ? HYDROGEN_PRICING : getGeminiFlashPricing();
+  if (model === 'gemini-4-neon' || model === 'gemini-4-hydrogen' || model === 'gemini-3.7-flash' || model === 'gemini-3.8-flash') {
+    const pricing = model === 'gemini-4-neon' ? NEON_PRICING : model === 'gemini-4-hydrogen' ? HYDROGEN_PRICING : getGeminiFlashPricing();
     const inputTokens = toNumber(metadata?.promptTokenCount);
     const candidateTokens = toNumber(metadata?.candidatesTokenCount);
     const thoughtsTokens = toNumber(metadata?.thoughtsTokenCount);

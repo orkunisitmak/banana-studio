@@ -190,13 +190,124 @@ test('a local area edit sends an enlarged crop with a transparent selection, the
   assert.deepEqual(localEditCanvas(100, 100), { width: 400, height: 400 }, 'small crops are enlarged at most 4×');
 });
 
-test('local prompt guides ask small models for short English scene prompts', async () => {
-  const { buildLocalImagePromptGuide, buildLocalVideoPromptGuide, localPositivePrompt, localNegativePrompt } = await import('../src/lib/localModels/prompts.ts');
-  assert.match(buildLocalImagePromptGuide('enhance'), /25–60 words/);
-  assert.match(buildLocalImagePromptGuide('enhance', 1, true), /inside the selected area/);
-  assert.match(buildLocalImagePromptGuide('brainstorm', 4), /JSON array of exactly 4/);
-  assert.match(buildLocalVideoPromptGuide(3, true), /3-second clip[\s\S]*first frame/);
-  assert.equal(localPositivePrompt('flux-schnell', 'A fox.'), 'A fox.');
-  assert.equal(localPositivePrompt('wan22-5b', 'waves'), 'waves');
-  assert.equal(localNegativePrompt('flux-schnell'), '');
+test('the prompt director writes for the active model profile and checks the answer', async () => {
+  const { buildImageDirectorGuide, buildVideoDirectorGuide, cleanDirectorPrompt, reviewDirectorPrompt } = await import('../src/lib/localModels/director.ts');
+  const { BUILTIN_PROFILES, heuristicProfile } = await import('../src/lib/localModels/profiles.ts');
+  const { localPositivePrompt, localNegativePrompt } = await import('../src/lib/localModels/prompts.ts');
+  const sdxl = BUILTIN_PROFILES.sdxl, anime = heuristicProfile({ repo: 'someone/Illustrious-XL-v2', file: 'model.safetensors', tags: [] });
+  assert.match(buildImageDirectorGuide('enhance', sdxl), /prompt director for Stable Diffusion XL[\s\S]*decide everything they left open[\s\S]*45–75 words[\s\S]*light and colour/);
+  assert.match(buildImageDirectorGuide('enhance', sdxl, 1, true), /inside the selected area/);
+  assert.match(buildImageDirectorGuide('brainstorm', sdxl, 4), /JSON array of exactly 4/);
+  assert.match(buildImageDirectorGuide('enhance', anime), /comma-separated tags[\s\S]*"no humans"[\s\S]*the app adds them/);
+  assert.doesNotMatch(buildImageDirectorGuide('enhance', anime), /girl in a cafe|long hair/, 'no sample scene for a small model to copy');
+  assert.match(buildVideoDirectorGuide(BUILTIN_PROFILES['wan22-5b'], 3, true), /3-second clip[\s\S]*first frame/);
+
+  assert.equal(cleanDirectorPrompt('Here is your prompt:\n"A fox in snow."'), 'A fox in snow.');
+  assert.equal(cleanDirectorPrompt('**Prompt:** a fox'), 'a fox');
+  const scene = 'A red fox stands alert in fresh powder snow at dawn, its thick russet coat dusted with frost and its breath visible in the cold air. Behind it the quiet edge of a pine forest fades into mist. Wide shot from a low angle, shallow depth of field. Soft golden light from the left, pale blue and orange palette, calm and still mood, photograph.';
+  assert.equal(reviewDirectorPrompt(scene, sdxl), null);
+  assert.match(reviewDirectorPrompt('word '.repeat(120), sdxl), /120 words/);
+  assert.match(reviewDirectorPrompt('Karlı bir ormanda duran kırmızı bir tilki, şafak ışığı, geniş çekim, yumuşak altın ışık, sakin orman kenarı', sdxl), /English/);
+  assert.match(reviewDirectorPrompt('A fox like @IMAGE_1 in snow', sdxl), /reference/);
+  assert.equal(reviewDirectorPrompt('A hand-painted wooden sign that says "Günaydın İstanbul" hangs above a small corner cafe door in the early morning. Bistro chairs, potted geraniums and a chalkboard menu line the cobbled pavement. Medium shot at eye level. Warm sunlight from the right, cream and terracotta palette, quiet cheerful mood, photograph.', sdxl), null, 'quoted visible text may keep its language');
+  assert.match(reviewDirectorPrompt('A girl with long hair sits in a cafe and drinks a cup of coffee while looking out of the window at the rain', anime), /sentences/);
+  assert.equal(reviewDirectorPrompt('1girl, solo, long hair, brown hair, brown eyes, gentle smile, blush, white sweater, knit sweater, long sleeves, sitting, holding cup, looking outside, cafe, indoors, window, rain, raindrops on glass, wooden table, potted plant, upper body, from side, depth of field, soft lighting, window light, warm colors, cozy, calm', anime), null);
+
+  assert.equal(localPositivePrompt(BUILTIN_PROFILES['flux-schnell'], 'A fox.'), 'A fox.');
+  assert.equal(localPositivePrompt(BUILTIN_PROFILES['wan22-5b'], 'waves'), 'waves');
+  assert.equal(localNegativePrompt(BUILTIN_PROFILES['flux-schnell']), '');
+  const tagged = localPositivePrompt({ ...anime, triggers: ['ohwx'] }, '1girl, solo');
+  assert.equal(tagged, 'ohwx, masterpiece, best quality, very aesthetic, absurdres, 1girl, solo', 'trigger words and quality tags come first');
+  assert.equal(localPositivePrompt(anime, 'masterpiece, best quality, 1girl'), 'masterpiece, best quality, 1girl', 'cues the director already wrote are not doubled');
+});
+
+test('the director restates the draft in English first and keeps its subject', async () => {
+  const { buildSceneBriefGuide, parseSceneBrief, sceneBriefBlock, keepsSubject, reviewDirectorPrompt, fitDirectorPrompt } = await import('../src/lib/localModels/director.ts');
+  const { heuristicProfile, BUILTIN_PROFILES } = await import('../src/lib/localModels/profiles.ts');
+  const anime = heuristicProfile({ repo: 'someone/Illustrious-XL-v2', file: 'model.safetensors', tags: [] });
+  assert.match(buildSceneBriefGuide('image'), /"english"[\s\S]*"subject"[\s\S]*"text"/);
+  const draft = 'üzerinde "AÇIK" yazan eski bir dükkan tabelası';
+  const brief = parseSceneBrief('```json\n{"english":"An old shop sign that says OPEN","subject":"sign","details":["old","shop"],"text":"AÇIK"}\n```', draft);
+  assert.deepEqual(brief, { english: 'An old shop sign that says OPEN', subject: 'sign', details: ['old', 'shop'], text: 'AÇIK' });
+  assert.match(sceneBriefBlock(brief), /Main subject: sign[\s\S]*Visible text, exactly: "AÇIK"/);
+  assert.doesNotMatch(sceneBriefBlock(brief), /dükkan/, 'step two sees only the English scene');
+  assert.equal(parseSceneBrief('{"english":"Eski bir dükkan tabelası","subject":"tabela","details":[],"text":""}', draft), null, 'a brief still in Turkish is rejected');
+  assert.equal(parseSceneBrief('not json'), null);
+  const copied = parseSceneBrief('{"english":"A cat drinks coffee in a cafe","subject":"cat","details":[],"text":"kedi kafede kahve içiyor"}', 'kedi kafede kahve içiyor');
+  assert.equal(copied.text, '', 'the whole draft is not visible text');
+
+  assert.equal(keepsSubject('1girl, solo, red umbrella, rain', 'woman', 'tags'), true);
+  assert.equal(keepsSubject('Two dragons fly over mountains', 'dragon', 'natural'), true);
+  assert.equal(keepsSubject('1girl, flying, wings, sunset', 'dragon', 'tags'), false);
+  assert.match(reviewDirectorPrompt('1girl, flying, wings, mountains, sunset, wide shot, serene, clear sky', anime, false, 'dragon'), /lost the main subject/);
+  assert.match(reviewDirectorPrompt('cat, 1girl, coffee, cafe, warm light, cozy, indoors, soft colors', anime, false, 'cat'), /adds people/);
+  assert.equal(reviewDirectorPrompt('1girl, solo, woman, long black hair, brown eyes, calm expression, red umbrella, beige trench coat, boots, walking, holding umbrella, city street, night, rain, wet pavement, reflections, street lamps, shop signs, cobblestones, cowboy shot, from side, depth of field, neon lights, rim light, dark blue palette, moody, quiet', anime, false, 'woman'), null);
+  assert.match(reviewDirectorPrompt('A dragon flies over the mountains at sunset in warm light.', BUILTIN_PROFILES.sdxl, false, 'cat'), /lost the main subject "cat"/);
+
+  assert.equal(fitDirectorPrompt('cat, 1cat, Cat, none, 1, warm  light, 2girls', anime), 'cat, warm light, 2girls', 'junk, duplicates and animal count prefixes are dropped');
+  assert.equal(fitDirectorPrompt(Array.from({ length: 90 }, (_, i) => `tag${i}`).join(', '), anime).split(', ').length, anime.length[1]);
+  assert.equal(fitDirectorPrompt('A cat, sitting.', BUILTIN_PROFILES.sdxl), 'A cat, sitting.', 'sentence prompts are left alone');
+});
+
+test('the director writes full prompts and real variations', async () => {
+  const { buildImageDirectorGuide, reviewDirectorPrompt, sameAsOriginal, VARIATION_PROBLEM } = await import('../src/lib/localModels/director.ts');
+  const { heuristicProfile, BUILTIN_PROFILES } = await import('../src/lib/localModels/profiles.ts');
+  const anime = heuristicProfile({ repo: 'cagliostrolab/animagine-xl-4.0', file: 'a.safetensors', tags: [] });
+  assert.deepEqual(anime.length, [28, 45]);
+  assert.match(buildImageDirectorGuide('enhance', anime), /Fill every group[\s\S]*hair colour[\s\S]*clothing[\s\S]*framing and camera[\s\S]*light and colour/);
+  const thin = '1girl, solo, wet hair, barefoot, walking, sea, fog, morning light, anime style';
+  assert.match(reviewDirectorPrompt(thin, anime, false, 'girl'), /only 9 tags, too few/, 'the nine-tag Enhance result is sent back');
+  assert.match(reviewDirectorPrompt('A fox stands in the snow at dawn, soft light.', BUILTIN_PROFILES.sdxl), /too thin/);
+  assert.equal(sameAsOriginal(`girl, ${thin}`, thin), true, 'the variation the user got was the same prompt');
+  assert.equal(sameAsOriginal('1girl, solo, long silver hair, white sundress, sitting on a rock, from below, sunset, orange sky, waves, rim light, calm', thin), false);
+  assert.match(VARIATION_PROBLEM, /clearly change the composition/);
+});
+
+test('Re-create loads the prompt that was actually used, without the provider envelope', async () => {
+  const { getRecreatePrompt } = await loadModule('src/lib/prompts/promptHistory.ts');
+  const tags = '1girl, solo, wet hair, barefoot, walking, sea, fog, morning light, anime style';
+  const rule = 'TONE AND TEXTURE\nFollow the requested medium and lighting.';
+  const once = `${rule}\n\nCREATIVE BRIEF\n${tags}`;
+  assert.equal(getRecreatePrompt({ mediaType: 'image', prompt: tags, imageGenerationPrompt: once }), tags);
+  assert.equal(getRecreatePrompt({ mediaType: 'image', prompt: tags, imageGenerationPrompt: `${rule}\n\nCREATIVE BRIEF\n${once}` }), tags, 'a nested envelope from an earlier re-create is peeled too');
+  assert.equal(getRecreatePrompt({ mediaType: 'image', prompt: tags, imageGenerationPrompt: tags }), tags);
+  const route = fs.readFileSync(path.join(root, 'api/openai-image-generate.ts'), 'utf8');
+  assert.match(route, /imageGenerationPrompt: provider === 'comfyui' \? body\.prompt : generationPrompt/, 'local images store the prompt ComfyUI received');
+});
+
+test('model profiles come from names, tags and model cards within safe bounds', async () => {
+  const { BUILTIN_PROFILES, cardText, heuristicProfile, mergeCardProfile, sanitizeProfile } = await import('../src/lib/localModels/profiles.ts');
+  const pony = heuristicProfile({ repo: 'a/pony-realism-v2', file: 'x.safetensors', tags: [] });
+  assert.equal(pony.style, 'tags');
+  assert.match(pony.prefix, /^score_9/);
+  const lightning = heuristicProfile({ repo: 'RunDiffusion/Juggernaut-XL-Lightning', file: 'x.safetensors', tags: ['sdxl-lightning'] });
+  assert.deepEqual([lightning.steps, lightning.cfg, lightning.sampler, lightning.scheduler], [6, 1.5, 'euler', 'sgm_uniform'], 'distilled models sample in few steps');
+  assert.equal(lightning.style, 'natural');
+  assert.equal(lightning.source, 'defaults');
+
+  const merged = mergeCardProfile(BUILTIN_PROFILES.sdxl, { style: 'tags', steps: 30, cfg: 5, sampler: 'euler_ancestral', scheduler: 'normal', positivePrefix: 'masterpiece, high score',
+    negative: 'lowres, bad hands', triggerWords: ['ohwx', 'a long sentence that is not a trigger word at all'], strengths: 'Anime characters with clean line art.' });
+  assert.deepEqual([merged.style, merged.steps, merged.cfg, merged.sampler, merged.prefix, merged.suffix, merged.source], ['tags', 30, 5, 'euler_ancestral', 'masterpiece, high score', '', 'card']);
+  assert.deepEqual(merged.triggers, ['ohwx']);
+  assert.deepEqual(merged.length, [28, 45]);
+  assert.equal(mergeCardProfile(BUILTIN_PROFILES.sdxl, { style: '', steps: 0, cfg: 0, sampler: '', scheduler: '', positivePrefix: '', negative: '', triggerWords: [], strengths: '' }).source, 'builtin', 'an empty reading keeps the profile');
+
+  const unsafe = sanitizeProfile({ family: 'sdxl', sampler: 'evil"; rm', scheduler: 'karras', steps: 500, cfg: -3, negative: 'a\nb<script>', label: 'x' });
+  assert.deepEqual([unsafe.sampler, unsafe.scheduler, unsafe.steps, unsafe.cfg], ['dpmpp_2m', 'karras', 25, 6], 'unknown samplers and out-of-range values fall back');
+  assert.equal(unsafe.negative, 'a b script');
+  assert.equal(sanitizeProfile({ family: 'not-a-family' }).family, 'sdxl');
+  const card = cardText('---\nlicense: x\n---\n# Model\n![img](a.png) <b>Use</b> [link](https://x.y) steps 30');
+  assert.equal(card, '# Model\n Use link steps 30');
+});
+
+test('custom checkpoints and profiles drive the image graph, never a path', async () => {
+  const { buildImageGraph, isCheckpointName } = await loadModule('api/_lib/comfyui.ts');
+  const { heuristicProfile } = await import('../src/lib/localModels/profiles.ts');
+  const profile = heuristicProfile({ repo: 'a/Juggernaut-XL-Lightning', file: 'j.safetensors', tags: [] });
+  const graph = buildImageGraph({ workflow: 'sdxl', prompt: 'a fox', aspectRatio: '1:1', checkpoint: 'Juggernaut_XL_Lightning.safetensors', profile });
+  assert.equal(graph.ckpt.inputs.ckpt_name, 'Juggernaut_XL_Lightning.safetensors');
+  assert.deepEqual([graph.sampler.inputs.steps, graph.sampler.inputs.cfg, graph.sampler.inputs.sampler_name], [6, 1.5, 'euler']);
+  assert.equal(buildImageGraph({ workflow: 'sdxl', prompt: 'a', aspectRatio: '1:1', checkpoint: '../../evil.safetensors' }).ckpt.inputs.ckpt_name, 'sd_xl_base_1.0.safetensors');
+  for (const name of ['../x.safetensors', 'a/b.safetensors', 'x.ckpt', '.hidden.safetensors', 'x.safetensors\n']) assert.equal(isCheckpointName(name), false, name);
+  assert.equal(isCheckpointName('RealVisXL_V5.0_fp16 (1).safetensors'), true);
 });

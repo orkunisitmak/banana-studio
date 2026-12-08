@@ -4,7 +4,7 @@ import { decodeRaster, encodeRasterPNG } from './rasterCodec.js';
 import { resizePixels } from '../../src/lib/images/resizePixels.js';
 import { punchEditSelection } from '../../src/lib/images/imageEditPixels.js';
 import { editRegionPixels, isValidEditRegion, type ImageEditRegion } from '../../src/lib/images/imageEditRegion.js';
-import { buildImageGraph, comfyOrigin, comfyWorkflow, ComfyError, queueComfyPrompt, readComfyFile, uploadComfyImage, waitForComfyFile } from './comfyui.js';
+import { buildImageGraph, comfyImageTarget, comfyOrigin, ComfyError, queueComfyPrompt, readComfyFile, uploadComfyImage, waitForComfyFile } from './comfyui.js';
 
 const MAX_OUTPUT = 50 * 1024 * 1024;
 const TARGET_PIXELS = 1024 * 1024;
@@ -80,8 +80,8 @@ const toBytes = (data: Uint8Array | Uint8ClampedArray) => new Uint8Array(data.bu
 /** One local generation through ComfyUI. Free, so no billing guard applies;
  * the image job queue still owns the deadline and the saved result. */
 export async function requestComfyImage(input: Record<string, any>, db: unknown, signal: AbortSignal): Promise<Response> {
-  const origin = comfyOrigin(), workflow = comfyWorkflow('image');
-  if (!origin || !workflow) throw new ComfyError('Start ComfyUI and choose a local image model in AI settings → Local models.', 503);
+  const origin = comfyOrigin(), target = comfyImageTarget();
+  if (!origin || !target) throw new ComfyError('Start ComfyUI and choose a local image model in AI settings → Local models.', 503);
   const edit = input.local_edit as { index: number; region: ImageEditRegion } | undefined;
   let prepared: { source: Uint8Array; width: number; height: number; crop: Box } | undefined;
   let init: Parameters<typeof buildImageGraph>[0]['init'];
@@ -98,7 +98,7 @@ export async function requestComfyImage(input: Record<string, any>, db: unknown,
     init = { image: await uploadComfyImage(origin, png, `banana-edit-${randomUUID()}.png`), ...local.canvas, shrink: local.shrink, blur: local.blur };
     prepared = { source: toBytes(decoded.data), width, height, crop: local.crop };
   }
-  const id = await queueComfyPrompt(origin, buildImageGraph({ workflow, prompt: input.prompt, aspectRatio: input.aspect_ratio, init }));
+  const id = await queueComfyPrompt(origin, buildImageGraph({ ...target, prompt: input.prompt, aspectRatio: input.aspect_ratio, init }));
   const file = await waitForComfyFile(origin, id, signal);
   let bytes = await readComfyFile(origin, file, MAX_OUTPUT);
   if (prepared) {

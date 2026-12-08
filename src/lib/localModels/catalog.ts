@@ -21,19 +21,23 @@ export interface LocalTextModelSpec {
   downloadGb: number;
   /** Memory needed to keep weights and a working context loaded (Q4). */
   memoryGb: number;
-  /** Relative writing quality, 1 (basic) to 6 (best). */
+  /** Relative directing quality, 1 (basic) to 6 (best). */
   quality: number;
   /** One line on what it is good for, shown in the download list. */
   description: string;
 }
 
+/** The text model is the prompt director: it writes every prompt for the
+ * local image and video models, so instruction following matters most. */
 export const LOCAL_TEXT_CATALOG: readonly LocalTextModelSpec[] = [
-  { tag: 'gemma3:1b', label: 'Gemma 3 1B', search: 'gemma-3-1b', vision: false, downloadGb: 0.8, memoryGb: 2, quality: 1, description: 'Smallest and quickest. Fine for short prompt touch-ups; weak at long briefs.' },
-  { tag: 'gemma3:4b', label: 'Gemma 3 4B', search: 'gemma-3-4b', vision: true, downloadGb: 3.3, memoryGb: 5, quality: 2, description: 'Light all-rounder. Improves prompts and reads reference images on modest hardware.' },
-  { tag: 'qwen2.5vl:7b', label: 'Qwen2.5-VL 7B', search: 'qwen2.5-vl-7b', vision: true, downloadGb: 6, memoryGb: 7, quality: 3, description: 'Strong prompt writer that also understands reference images well.' },
-  { tag: 'gemma3:12b', label: 'Gemma 3 12B', search: 'gemma-3-12b', vision: true, downloadGb: 8.1, memoryGb: 11, quality: 4, description: 'More detailed, more creative writing and Brainstorm ideas.' },
-  { tag: 'gemma3:27b', label: 'Gemma 3 27B', search: 'gemma-3-27b', vision: true, downloadGb: 17, memoryGb: 20, quality: 5, description: 'Near hosted-model quality for prompts and Brainstorm. Needs a large graphics card.' },
-  { tag: 'qwen2.5vl:72b', label: 'Qwen2.5-VL 72B', search: 'qwen2.5-vl-72b', vision: true, downloadGb: 49, memoryGb: 54, quality: 6, description: 'Best local quality. Workstation-class memory only.' },
+  { tag: 'qwen3.5:2b', label: 'Qwen3.5 2B', search: 'qwen3.5-2b', vision: true, downloadGb: 2.7, memoryGb: 4, quality: 1, description: 'Smallest useful director. Fine for short prompt touch-ups on modest hardware.' },
+  { tag: 'qwen3.5:4b', label: 'Qwen3.5 4B', search: 'qwen3.5-4b', vision: true, downloadGb: 3.3, memoryGb: 5, quality: 2, description: 'Light and quick. Follows the prompt rules well and reads reference images.' },
+  { tag: 'qwen3-vl:8b', label: 'Qwen3-VL 8B', search: 'qwen3-vl-8b', vision: true, downloadGb: 6.2, memoryGb: 7.5, quality: 3, description: 'Strong prompt writer with very good image understanding for edits and first frames.' },
+  { tag: 'qwen3.5:9b', label: 'Qwen3.5 9B', search: 'qwen3.5-9b', vision: true, downloadGb: 6.6, memoryGb: 8.5, quality: 4, description: 'Careful, creative director. Richer Brainstorm ideas and tag prompts.' },
+  { tag: 'gemma4:12b', label: 'Gemma 4 12B', search: 'gemma-4-12b', vision: true, downloadGb: 7.7, memoryGb: 10, quality: 4, description: 'Detailed, natural writing and good scene descriptions. Reads images.' },
+  { tag: 'qwen3.5:27b', label: 'Qwen3.5 27B', search: 'qwen3.5-27b', vision: true, downloadGb: 17, memoryGb: 20, quality: 5, description: 'Near hosted-model quality as director. Needs a large graphics card.' },
+  { tag: 'gemma4:31b', label: 'Gemma 4 31B', search: 'gemma-4-31b', vision: true, downloadGb: 19, memoryGb: 23, quality: 5, description: 'Top-tier writing and reasoning about scenes. Workstation graphics cards.' },
+  { tag: 'qwen3.5:122b', label: 'Qwen3.5 122B', search: 'qwen3.5-122b', vision: true, downloadGb: 81, memoryGb: 88, quality: 6, description: 'Best local quality. Workstation-class memory only.' },
 ];
 export const isCatalogTag = (tag: unknown): tag is string => LOCAL_TEXT_CATALOG.some(model => model.tag === tag);
 

@@ -145,7 +145,8 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     imageOperation, ...(markup ? {imageEditMarkup:true} : {}),
     openaiImageOptions: !isOpenAIImageModel(model) ? undefined : protectedSource ? { ...options, size: 'custom', width: protectedSource.info.width, height: protectedSource.info.height } : options,
     openaiStartedAt: startedAt, generationStartedAt: startedAt,
-    imagePromptCategory: body.imagePromptCategory, imageGenerationPrompt: generationPrompt,
+    // ComfyUI receives the user's prompt itself (see below), so that is what Re-create must load.
+    imagePromptCategory: body.imagePromptCategory, imageGenerationPrompt: provider === 'comfyui' ? body.prompt : generationPrompt,
     imageGenerationReferenceIds: generationReferences.map(ref => ref.id), imageRequestedSize: isOpenAIImageModel(model) || protectedSource ? size : `${body.resolution} · ${body.aspectRatio}`, openaiAuditId: guard.id };
   if (editReference?.id.startsWith('gallery-')) metadata.imageEditSourceId = editReference.id.slice(8);
   try {

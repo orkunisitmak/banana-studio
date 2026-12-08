@@ -3,6 +3,8 @@ import { Check, CircleCheck, Clapperboard, Cpu, Download, ExternalLink, FolderOp
 import { notifyLocal, pokeLocalActivity, postRuntime, useLocalActivity, type LocalRuntime as EngineState, type RuntimeId } from '../lib/localModels/localActivity';
 import { DownloadProgress, LOCAL_DOWNLOAD_EVENT, postDownloads, useDownloadFinished, useLocalDownloads, type LocalDownload } from './LocalDownloads';
 import type { ComfyRecommendation, LocalHardware, LocalRuntime, ModelFit, RatedComfyModel, RatedModel, Recommendation } from '../lib/localModels/catalog';
+import type { DiffusionProfile } from '../lib/localModels/profiles';
+import { LocalModelHub } from './LocalModelHub';
 
 export const LOCAL_MODEL_EVENT = 'banana-local-model-changed';
 
@@ -13,9 +15,12 @@ interface LocalSystem { hardware: LocalHardware; recommendation: Recommendation;
 
 interface ComfyStatus { running: boolean; origin: string | null; version: string; device: { name: string; vramGb: number } | null }
 type ComfyEntry = RatedComfyModel & { installed: boolean };
+/** An image model installed from Hugging Face, with the profile read from its card. */
+interface CustomEntry { id: string; kind: 'image'; repo: string; filename: string; label: string; gb: number | null; license: string; profile: DiffusionProfile; summary: string; installed: boolean; fit: ModelFit }
 interface ComfyState {
   comfy: ComfyStatus;
   recommendation: Omit<ComfyRecommendation, 'models'> & { models: ComfyEntry[] };
+  custom: CustomEntry[];
   config: { origin: string | null; image: string | null; video: string | null };
   diskFreeGb: number | null;
 }
@@ -164,7 +169,7 @@ export function LocalModelsSettings() {
         // Remember an explicit "Stop using" so the panel does not pick the model again.
         try { if (body.model) localStorage.removeItem(`${OFF_KEY}${body.kind}`); else localStorage.setItem(`${OFF_KEY}${body.kind}`, '1'); } catch { /* Storage unavailable. */ }
         window.dispatchEvent(new Event(LOCAL_MODEL_EVENT));
-        const name = comfyState?.recommendation.models.find(model => model.id === body.model)?.label;
+        const name = comfyState?.recommendation.models.find(model => model.id === body.model)?.label ?? comfyState?.custom.find(model => model.id === body.model)?.label;
         notifyLocal(body.model ? { type: 'success', title: `${name ?? 'Model'} selected`, message: `Choose “Local ${body.kind} (ComfyUI)” in the model menu.` } : { type: 'info', title: `Local ${body.kind} model turned off` });
       }
       if (body.action === 'download') {
@@ -175,6 +180,10 @@ export function LocalModelsSettings() {
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'The request failed.'); }
     finally { setBusy(''); }
   };
+  // The hub hands over models it installed or the user picked there.
+  const pickHubText = (model: string) => chooseText('ollama', model);
+  const pickHubImage = (model: string) => postComfy({ action: 'select', kind: 'image', model }, `use:${model}`);
+
 
   const ollama = system?.runtimes.ollama, lmstudio = system?.runtimes.lmstudio;
   const usable = new Set(ollama?.models.filter(model => !model.missing).map(model => model.id));
@@ -216,10 +225,37 @@ export function LocalModelsSettings() {
     return <button type="button" onClick={() => void postComfy({ action: 'download', model: model.id }, `dl:${model.id}`)} disabled={locked || downloading('comfy')}
       className={OUTLINE}><Download className="h-3.5 w-3.5" />Download {comfyGb(model)} GB</button>;
   };
-  const comfyProgress = (model: ComfyEntry) => {
+  const comfyProgress = (model: { id: string }) => {
     const download = job('comfy', model.id);
     return download && !(download.state === 'done') ? <DownloadProgress job={download} /> : null;
   };
+  const reprofile = async (model: CustomEntry) => {
+    setBusy(`card:${model.id}`); setError(''); setMessage('');
+    try {
+      const response = await fetch('/api/local-hub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reprofile', model: model.id }) });
+      if (!response.ok) throw new Error(await readError(response));
+      notifyLocal({ type: 'success', title: `${model.label}: model card read`, message: 'Prompts now follow its recommended style and settings.' });
+      window.dispatchEvent(new Event(LOCAL_MODEL_EVENT));
+      await loadComfy();
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'The model card could not be read.'); }
+    finally { setBusy(''); }
+  };
+  const customAction = (model: CustomEntry) => {
+    if (job('comfy', model.id)?.state === 'downloading') return null;
+    const inUse = comfyState?.config.image === model.id;
+    const remove = <button type="button" onClick={() => void removeModel('comfy', model.id, model.label, model.gb)} disabled={locked}
+      title={`Delete ${model.label}`} aria-label={`Delete ${model.label}`} className={DELETE}>
+      {busy === `delete:${model.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}</button>;
+    if (inUse) return <span className="flex items-center gap-1"><button type="button" onClick={() => void postComfy({ action: 'select', kind: 'image', model: null }, `off:${model.id}`)} disabled={locked}
+      className={OUTLINE}><Check className="h-3.5 w-3.5" />In use · Stop using</button>{remove}</span>;
+    if (model.installed) return <span className="flex items-center gap-1"><button type="button" onClick={() => void postComfy({ action: 'select', kind: 'image', model: model.id }, `use:${model.id}`)} disabled={locked}
+      className={PRIMARY}>{busy === `use:${model.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Use'}</button>{remove}</span>;
+    return comfy?.running ? <span className="flex items-center gap-1"><span className="text-xs text-amber-300">File missing</span>{remove}</span> : null;
+  };
+  const profileLine = (model: CustomEntry) => <p className="mt-1 text-xs text-gray-500">{model.summary}
+    {' · '}{model.profile.source === 'card' ? <span className="text-green-300/80">settings read from the model card</span>
+      : <><span className="text-amber-300/80">default settings</span>{system?.config && <button type="button" onClick={() => void reprofile(model)} disabled={locked}
+        className="ml-2 text-violet-300 hover:text-violet-200 disabled:opacity-50">{busy === `card:${model.id}` ? 'Reading…' : 'Read model card'}</button>}</>}</p>;
   const textProgress = (tag: string) => {
     const download = job('text', tag);
     return download && download.state !== 'done' ? <DownloadProgress job={download} /> : null;
@@ -229,6 +265,9 @@ export function LocalModelsSettings() {
   const suggestedText = system?.recommendation.models.find(model => model.tag === system.recommendation.recommended);
   const suggestedImage = comfyModels.find(model => model.id === comfyState?.recommendation.image);
   const suggestedVideo = comfyModels.find(model => model.id === comfyState?.recommendation.video);
+  const activeCustom = comfyState?.custom.find(model => model.id === comfyState.config.image);
+  // A text model chosen outside the suggestion (for example from Hugging Face) is shown as the one in use.
+  const otherText = system?.config && system.config.model !== suggestedText?.tag ? system.config : null;
   const textReady = !!suggestedText && usable.has(suggestedText.tag);
   const missingTextGb = suggestedText && !textReady ? suggestedText.downloadGb : 0;
   const missingComfyGb = [suggestedImage, suggestedVideo].reduce((sum, model) => sum + (model && !model.installed ? comfyGb(model) : 0), 0);
@@ -315,7 +354,7 @@ export function LocalModelsSettings() {
   const enginesReady = !!runtimes && runtimes.ollama.status === 'running' && runtimes.comfyui.status === 'running';
   const allSet = !!system?.config && !!comfyState?.config.image;
   const runningCount = runtimes ? Object.values(runtimes).filter(item => item.status === 'running').length : 0;
-  const readyJobs = [textReady && !!system?.config, !!comfyState?.config.image, !!comfyState?.config.video].filter(Boolean).length;
+  const readyJobs = [!!system?.config, !!comfyState?.config.image, !!comfyState?.config.video].filter(Boolean).length;
   const steps = [
     { title: 'Engines', text: `${runningCount} of 2 running`, done: enginesReady },
     { title: 'Models', text: `${readyJobs} of ${suggestedVideo ? 3 : 2} ready`, done: allSet },
@@ -363,10 +402,17 @@ export function LocalModelsSettings() {
                 : missingTextGb + missingComfyGb > 0 ? `${round(missingTextGb + missingComfyGb)} GB left to download` : 'All suggested models installed'}
               {freeGb.length > 0 ? ` · ${Math.min(...freeGb)} GB free` : ''}</p>} />
           <ul className="grid gap-3 md:grid-cols-3">
-            {jobCard('text', 'Prompts & Brainstorm', MessageSquareText, !!ollama?.running, 'text engine', false, suggestedText ? {
+            {otherText ? jobCard('text', 'Prompt director', MessageSquareText, !!ollama?.running || otherText.runtime === 'lmstudio', 'text engine', false, {
+              label: otherText.model.replace(/^hf\.co\//, ''), gb: system?.runtimes[otherText.runtime].models.find(model => model.id === otherText.model)?.sizeGb ?? 0,
+              description: 'Writes every prompt for your local image and video models, and reads the model cards of models you install.', fit: 'fast',
+              action: <InUse />, progress: null, ready: true })
+            : jobCard('text', 'Prompt director', MessageSquareText, !!ollama?.running, 'text engine', false, suggestedText ? {
               label: suggestedText.label, gb: suggestedText.downloadGb, description: suggestedText.description, fit: suggestedText.fit,
               action: textAction(suggestedText), progress: textProgress(suggestedText.tag), ready: textActive('ollama', suggestedText.tag) } : null)}
-            {jobCard('image', 'Images & area edits', ImageIcon, !!comfy?.running, 'image engine', false, suggestedImage ? {
+            {activeCustom ? jobCard('image', 'Images & area edits', ImageIcon, !!comfy?.running, 'image engine', false, {
+              label: activeCustom.label, gb: activeCustom.gb ?? 0, description: activeCustom.profile.notes, fit: activeCustom.fit,
+              action: customAction(activeCustom), progress: comfyProgress(activeCustom), ready: true })
+            : jobCard('image', 'Images & area edits', ImageIcon, !!comfy?.running, 'image engine', false, suggestedImage ? {
               label: suggestedImage.label, gb: comfyGb(suggestedImage), description: suggestedImage.description, fit: suggestedImage.fit,
               action: comfyAction(suggestedImage), progress: comfyProgress(suggestedImage), ready: comfyState?.config.image === suggestedImage.id } : null)}
             {jobCard('video', 'Short video clips', Clapperboard, !!comfy?.running, 'image engine', true, suggestedVideo ? {
@@ -375,6 +421,12 @@ export function LocalModelsSettings() {
           </ul>
           {tightSpace && <p className="mt-2 text-xs text-amber-300">Disk space is tight. Free some space first or skip video.</p>}
         </section>}
+
+        {system && <LocalModelHub textEngine={!!ollama?.running} imageEngine={!!comfy?.running}
+          installedText={(ollama?.models ?? []).filter(model => !model.missing).map(model => ({ id: model.id, label: model.id.replace(/^hf\.co\//, ''), gb: model.sizeGb ?? null }))}
+          installedImage={(comfyState?.custom ?? []).filter(model => model.installed).map(model => ({ id: model.id, label: model.label, gb: model.gb }))}
+          activeText={system.config?.runtime === 'ollama' ? system.config.model : null} activeImage={comfyState?.config.image ?? null}
+          onUseText={pickHubText} onUseImage={pickHubImage} />}
 
         {system && <section aria-label="Create" className={`flex flex-wrap items-center gap-4 rounded-2xl border p-4 ${allSet && enginesReady ? 'border-green-500/30 bg-green-500/[0.06]' : 'border-white/[0.08] bg-white/[0.02]'}`}>
           <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${allSet && enginesReady ? 'bg-green-500/15 text-green-300' : 'bg-white/5 text-gray-400'}`}><Sparkles className="h-5 w-5" /></span>
@@ -455,6 +507,24 @@ export function LocalModelsSettings() {
                   </li>
                 ))}
               </ul>
+              {comfyState.custom.length > 0 && <>
+                <p className="mb-2 mt-4 text-xs font-semibold text-gray-300">From Hugging Face</p>
+                <ul className="space-y-2">
+                  {comfyState.custom.map(model => (
+                    <li key={model.id} className={`rounded-xl border p-3 ${comfyState.config.image === model.id ? 'border-violet-500/50 bg-violet-600/10' : 'border-gray-800 bg-gray-900/40'}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-white">{model.label}<span className="ml-2 text-[11px] font-normal uppercase text-gray-500">image</span></p>
+                          <p className="mt-1 text-xs text-gray-400">{model.profile.notes}</p>
+                          {profileLine(model)}
+                          <p className="mt-1 break-all text-[11px] text-gray-600">{model.repo} · {model.filename}{model.gb ? ` · ${model.gb} GB` : ''}{model.license ? ` · ${model.license}` : ''}</p>
+                        </div>
+                        {customAction(model)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>}
             </>}
           </div>
         </details>}

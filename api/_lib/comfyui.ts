@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { comfyModel, localDiffusionPrompt, LOCAL_IMAGE_SIZES, type ComfyWorkflow } from '../../src/lib/localModels/catalog.js';
 import { localNegativePrompt, localPositivePrompt } from '../../src/lib/localModels/prompts.js';
+import { BUILTIN_PROFILES, sanitizeProfile, type DiffusionProfile } from '../../src/lib/localModels/profiles.js';
 
 /** ComfyUI on this computer: the manual/portable install (8188) or ComfyUI
  * Desktop (8000). A saved setting can only pick one of these loopback origins. */
@@ -11,6 +12,21 @@ export const comfyWorkflow = (kind: 'image' | 'video'): ComfyWorkflow | null => 
   const id = kind === 'image' ? process.env.LOCAL_IMAGE_WORKFLOW : process.env.LOCAL_VIDEO_WORKFLOW;
   return comfyModel(id)?.kind === kind ? id as ComfyWorkflow : null;
 };
+/** A checkpoint file name in ComfyUI's checkpoints folder: no folders, only safetensors. */
+export const isCheckpointName = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 200 && /^[\w.()+\- ]+\.safetensors$/.test(value) && !value.startsWith('.');
+/** The selected local image model: a catalog model, or a Hugging Face
+ * checkpoint of a supported family with the profile read from its card. */
+export function comfyImageTarget(): { workflow: ComfyWorkflow; checkpoint: string; profile: DiffusionProfile } | null {
+  const workflow = comfyWorkflow('image');
+  if (!workflow) return null;
+  const custom = isCheckpointName(process.env.LOCAL_IMAGE_CHECKPOINT) ? process.env.LOCAL_IMAGE_CHECKPOINT : null;
+  let profile = BUILTIN_PROFILES[workflow];
+  if (custom && process.env.LOCAL_IMAGE_PROFILE) {
+    try { profile = sanitizeProfile({ ...JSON.parse(process.env.LOCAL_IMAGE_PROFILE), family: workflow }, BUILTIN_PROFILES[workflow]); } catch { /* Built-in profile. */ }
+  }
+  return { workflow, checkpoint: custom ?? comfyModel(workflow)!.files[0].filename, profile };
+}
 
 type Node = { class_type: string; inputs: Record<string, unknown> };
 export type ComfyGraph = Record<string, Node>;
@@ -110,16 +126,17 @@ export async function readComfyFile(origin: string, file: ComfyFileRef, limit: n
 
 const seed = () => randomInt(0, 2 ** 47);
 
-export interface ImageGraphInput { workflow: ComfyWorkflow; prompt: string; aspectRatio: string; init?: { image: string; width: number; height: number; shrink?: number; blur?: number } }
-export function buildImageGraph({ workflow, prompt, aspectRatio, init }: ImageGraphInput): ComfyGraph {
+export interface ImageGraphInput { workflow: ComfyWorkflow; prompt: string; aspectRatio: string; init?: { image: string; width: number; height: number; shrink?: number; blur?: number };
+  checkpoint?: string; profile?: DiffusionProfile }
+export function buildImageGraph({ workflow, prompt, aspectRatio, init, checkpoint, profile = BUILTIN_PROFILES[workflow] }: ImageGraphInput): ComfyGraph {
   const spec = comfyModel(workflow);
   if (spec?.kind !== 'image') throw new ComfyError('Unsupported local image model.', 400);
   const flux = workflow === 'flux-schnell';
   const [width, height] = init ? [init.width, init.height] : LOCAL_IMAGE_SIZES[aspectRatio] ?? LOCAL_IMAGE_SIZES['1:1'];
   const graph: ComfyGraph = {
-    ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: spec.files[0].filename } },
-    positive: { class_type: 'CLIPTextEncode', inputs: { text: localPositivePrompt(workflow, localDiffusionPrompt(prompt), !!init), clip: ['ckpt', 1] } },
-    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt(workflow, !!init), clip: ['ckpt', 1] } },
+    ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: isCheckpointName(checkpoint) ? checkpoint : spec.files[0].filename } },
+    positive: { class_type: 'CLIPTextEncode', inputs: { text: localPositivePrompt(profile, localDiffusionPrompt(prompt), !!init), clip: ['ckpt', 1] } },
+    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt(profile, !!init), clip: ['ckpt', 1] } },
   };
   let latent: [string, number];
   if (init) {
@@ -142,7 +159,7 @@ export function buildImageGraph({ workflow, prompt, aspectRatio, init }: ImageGr
     latent = ['latent', 0];
   }
   graph.sampler = { class_type: 'KSampler', inputs: { model: init ? ['blend', 0] : ['ckpt', 0], positive: ['positive', 0], negative: ['negative', 0], latent_image: latent, seed: seed(),
-    ...(flux ? { steps: 4, cfg: 1, sampler_name: 'euler', scheduler: 'simple' } : { steps: 25, cfg: 6, sampler_name: 'dpmpp_2m', scheduler: 'karras' }),
+    steps: profile.steps, cfg: profile.cfg, sampler_name: profile.sampler, scheduler: profile.scheduler,
     denoise: init ? 0.9 : 1 } };
   graph.decoded = { class_type: 'VAEDecode', inputs: { samples: ['sampler', 0], vae: ['ckpt', 2] } };
   graph.save = { class_type: 'SaveImage', inputs: { images: ['decoded', 0], filename_prefix: 'banana-studio/image' } };
@@ -159,7 +176,7 @@ export function buildVideoGraph({ prompt, width, height, frames, fps, startImage
     vae: { class_type: 'VAELoader', inputs: { vae_name: file('vae') } },
     sampling: { class_type: 'ModelSamplingSD3', inputs: { model: ['unet', 0], shift: 8 } },
     positive: { class_type: 'CLIPTextEncode', inputs: { text: localDiffusionPrompt(prompt), clip: ['clip', 0] } },
-    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt('wan22-5b'), clip: ['clip', 0] } },
+    negative: { class_type: 'CLIPTextEncode', inputs: { text: localNegativePrompt(BUILTIN_PROFILES['wan22-5b']), clip: ['clip', 0] } },
     ...(startImage ? { start: { class_type: 'LoadImage', inputs: { image: startImage } } } : {}),
     latent: { class_type: 'Wan22ImageToVideoLatent', inputs: { vae: ['vae', 0], width, height, length: frames, batch_size: 1, ...(startImage ? { start_image: ['start', 0] } : {}) } },
     sampler: { class_type: 'KSampler', inputs: { model: ['sampling', 0], positive: ['positive', 0], negative: ['negative', 0], latent_image: ['latent', 0],

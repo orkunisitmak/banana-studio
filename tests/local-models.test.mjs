@@ -18,20 +18,20 @@ const nvidia = (vramGb) => [{ name: 'NVIDIA GeForce RTX', vendor: 'nvidia', vram
 
 test('recommendation follows the memory this computer can give a model', () => {
   const cases = [
-    [machine({ gpus: nvidia(8) }), 'qwen2.5vl:7b'],
-    [machine({ gpus: nvidia(12), ramGb: 32 }), 'gemma3:12b'],
-    [machine({ gpus: nvidia(24), ramGb: 64 }), 'gemma3:27b'],
-    [machine({ platform: 'darwin', arch: 'arm64', ramGb: 16 }), 'qwen2.5vl:7b'],
-    [machine({ platform: 'darwin', arch: 'arm64', ramGb: 128 }), 'qwen2.5vl:72b'],
-    [machine({ ramGb: 16 }), 'gemma3:4b'],
-    [machine({ ramGb: 4 }), 'gemma3:1b'],
+    [machine({ gpus: nvidia(8) }), 'qwen3-vl:8b'],
+    [machine({ gpus: nvidia(12), ramGb: 32 }), 'qwen3.5:9b'],
+    [machine({ gpus: nvidia(24), ramGb: 64 }), 'qwen3.5:27b'],
+    [machine({ platform: 'darwin', arch: 'arm64', ramGb: 16 }), 'qwen3.5:9b'],
+    [machine({ platform: 'darwin', arch: 'arm64', ramGb: 128 }), 'qwen3.5:27b'],
+    [machine({ ramGb: 16 }), 'qwen3.5:4b'],
+    [machine({ ramGb: 8 }), 'qwen3.5:2b'],
   ];
   for (const [hardware, expected] of cases) {
     const result = recommendTextModels(hardware);
     assert.equal(result.recommended, expected, JSON.stringify(hardware));
     assert.equal(result.models.filter(model => model.fit === 'recommended').length, 1);
   }
-  assert.equal(recommendTextModels(machine({ ramGb: 1 })).recommended, null);
+  assert.equal(recommendTextModels(machine({ ramGb: 4 })).recommended, null, 'too little memory for a useful director');
 });
 
 test('integrated graphics do not count as model memory', () => {
@@ -46,9 +46,9 @@ test('integrated graphics do not count as model memory', () => {
 test('a model that only fits with CPU offload is marked slow, never recommended over a fast one', () => {
   const result = recommendTextModels(machine({ gpus: nvidia(8), ramGb: 32 }));
   const fits = Object.fromEntries(result.models.map(model => [model.tag, model.fit]));
-  assert.equal(fits['gemma3:12b'], 'slow');
-  assert.equal(fits['qwen2.5vl:72b'], 'too-large');
-  assert.ok(LOCAL_TEXT_CATALOG.every(model => /^[a-z0-9.]+:[a-z0-9]+$/.test(model.tag)));
+  assert.equal(fits['gemma4:12b'], 'slow');
+  assert.equal(fits['qwen3.5:122b'], 'too-large');
+  assert.ok(LOCAL_TEXT_CATALOG.every(model => /^[a-z0-9.-]+:[a-z0-9]+$/.test(model.tag)));
 });
 
 test('reasoning tags and code fences are removed from local answers', () => {
@@ -141,6 +141,29 @@ test('local text requests go only to the loopback runtime, free and with schema-
   await route(textRequest(), res);
   assert.equal(res.body.text, 'Done');
   assert.equal(calls[0].url, 'http://127.0.0.1:1234/v1/chat/completions');
+  assert.equal(calls[0].body.max_tokens, undefined);
+
+  // Director steps are exact and capped; an answer cut at the cap is still returned for the app to trim.
+  store.setting('localModels', { runtime: 'ollama', model: 'qwen3.5:4b', vision: true });
+  replies = [{ message: { content: 'cat, cafe, cat, cafe' }, done_reason: 'length' }];
+  calls.length = 0; res = response();
+  await route(textRequest({ localStep: 'prompt' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(calls[0].body.options.num_predict, 700);
+  replies = [{ message: { content: '{"english":"A cat"}' }, done_reason: 'stop' }];
+  calls.length = 0; res = response();
+  await route(textRequest({ localStep: 'brief' }), res);
+  assert.equal(calls[0].body.options.temperature, 0);
+  for (const bad of [{ localStep: 'run' }, { localStep: 'brief', usageContext: { action: 'brainstorm', prompt: 'x' } }]) {
+    calls.length = 0; res = response();
+    await route(textRequest(bad), res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(calls.length, 0);
+  }
+  replies = [{ message: { content: 'cut' }, done_reason: 'length' }];
+  res = response();
+  await route(textRequest(), res);
+  assert.equal(res.statusCode, 502, 'ordinary requests still refuse a cut answer');
 });
 
 test('only catalog models can be downloaded and a saved model must be installed', async t => {
@@ -221,7 +244,7 @@ test('a text download runs in the background, reports progress, can be cancelled
           controller.error(new DOMException('aborted', 'AbortError'));
           return;
         }
-        installed = ['gemma3:4b'];
+        installed = ['qwen3.5:4b'];
         controller.enqueue(new TextEncoder().encode(JSON.stringify({ status: 'success' }) + '\n'));
         controller.close();
       } });
@@ -235,25 +258,25 @@ test('a text download runs in the background, reports progress, can be cancelled
   const settle = async state => { for (let i = 0; i < 100; i++) { const job = (await list())[0]; if (job?.state === state) return job; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(`never reached ${state}`); };
 
   let res = response();
-  await localPullRoute(request({ model: 'gemma3:4b' }), res);
+  await localPullRoute(request({ model: 'qwen3.5:4b' }), res);
   assert.equal(res.statusCode, 202, 'the request returns at once; the download continues on the server');
   const done = await settle('done');
-  assert.deepEqual([done.key, done.completed, done.total], ['text:gemma3:4b', 400, 400]);
-  assert.deepEqual(readLocalConfig(), { runtime: 'ollama', model: 'gemma3:4b', vision: true }, 'the first text model is selected when it finishes');
+  assert.deepEqual([done.key, done.completed, done.total], ['text:qwen3.5:4b', 400, 400]);
+  assert.deepEqual(readLocalConfig(), { runtime: 'ollama', model: 'qwen3.5:4b', vision: true }, 'the first text model is selected when it finishes');
 
   res = response();
-  await localDownloadsRoute(request({ action: 'delete', type: 'text', model: 'gemma3:4b' }), res);
+  await localDownloadsRoute(request({ action: 'delete', type: 'text', model: 'qwen3.5:4b' }), res);
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(deleted, ['gemma3:4b']);
+  assert.deepEqual(deleted, ['qwen3.5:4b']);
   assert.equal(readLocalConfig(), null, 'deleting the model in use clears the selection');
 
   hang = true;
   res = response();
-  await localPullRoute(request({ model: 'gemma3:4b' }), res);
+  await localPullRoute(request({ model: 'qwen3.5:4b' }), res);
   const running = await settle('downloading');
   for (let i = 0; i < 100 && !release; i++) await new Promise(resolve => setTimeout(resolve, 10));
   res = response();
-  await localPullRoute(request({ model: 'gemma3:12b' }), res);
+  await localPullRoute(request({ model: 'gemma4:12b' }), res);
   assert.equal(res.statusCode, 409, 'one text download at a time');
   res = response();
   await localDownloadsRoute(request({ action: 'cancel', key: running.key }), res);

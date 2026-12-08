@@ -7,7 +7,8 @@ import { execFile } from 'node:child_process';
 import { getWorkspace } from './context.mjs';
 import { requireUser } from './auth.mjs';
 import { COMFY_CATALOG, LOCAL_TEXT_CATALOG, comfyModel, isCatalogTag, recommendComfyModels, recommendTextModels, vendorFromName } from '../../src/lib/localModels/catalog.ts';
-import { COMFY_ORIGINS } from '../../api/_lib/comfyui.ts';
+import { COMFY_ORIGINS, isCheckpointName } from '../../api/_lib/comfyui.ts';
+import { BUILTIN_PROFILES, describeProfile, sanitizeProfile } from '../../src/lib/localModels/profiles.ts';
 import { TOOLS } from './systemTools.mjs';
 import { busyJob, downloadList, finishJob, jobKey, jobs, progress, startJob } from './downloadJobs.mjs';
 
@@ -72,15 +73,15 @@ async function ollamaModels() {
   const data = await getJson(`${RUNTIMES.ollama.origin}/api/tags`);
   const models = Array.isArray(data?.models) ? data.models.slice(0, 50) : [];
   return Promise.all(models.filter(model => typeof model?.name === 'string').map(async model => {
-    let vision = LOCAL_TEXT_CATALOG.find(item => item.tag === model.name)?.vision ?? false, missing = false;
+    let vision = LOCAL_TEXT_CATALOG.find(item => item.tag === model.name)?.vision ?? false, thinking = false, missing = false;
     try {
       const info = await getJson(`${RUNTIMES.ollama.origin}/api/show`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: model.name }) });
-      if (Array.isArray(info?.capabilities)) vision = info.capabilities.includes('vision');
+      if (Array.isArray(info?.capabilities)) { vision = info.capabilities.includes('vision'); thinking = info.capabilities.includes('thinking'); }
     } catch (error) {
       // Listed by /api/tags but unreadable: its files were deleted or never finished.
       missing = error?.message === '404';
     }
-    return { id: model.name, sizeGb: Number.isFinite(model.size) ? gb(model.size) : null, vision, ...(missing && { missing: true }) };
+    return { id: model.name, sizeGb: Number.isFinite(model.size) ? gb(model.size) : null, vision, thinking, ...(missing && { missing: true }) };
   }));
 }
 async function lmStudioModels() {
@@ -105,7 +106,7 @@ const validConfig = value => value && Object.hasOwn(RUNTIMES, value.runtime) && 
   && value.model.length > 0 && value.model.length <= 200 && !/[\r\n\0]/.test(value.model) && typeof value.vision === 'boolean';
 export const readLocalConfig = (workspace = getWorkspace()) => {
   const value = workspace.setting(SETTING);
-  return validConfig(value) ? { runtime: value.runtime, model: value.model, vision: value.vision } : null;
+  return validConfig(value) ? { runtime: value.runtime, model: value.model, vision: value.vision, ...(value.thinking === true && { thinking: true }) } : null;
 };
 /** Provider availability reads this variable, as it does provider keys. */
 export function applyLocalConfig(workspace = getWorkspace()) {
@@ -142,17 +143,18 @@ export async function localConfigRoute(req, res) {
   let installed;
   try { installed = (await probeRuntimes())[runtime]; } catch { installed = null; }
   if (!installed?.running) return json(res, 503, { error: `${RUNTIMES[runtime].label} is not running on this computer. Start it and try again.` });
-  const found = installed.models.find(item => item.id === model);
+  // Hugging Face names can come back from Ollama in another case.
+  const found = installed.models.find(item => item.id === model) ?? installed.models.find(item => item.id.toLowerCase() === model.toLowerCase());
   if (!found) return json(res, 404, { error: 'This model is not installed. Download it first.' });
   if (found.missing) return json(res, 409, { error: `${model} is listed by Ollama but its files are missing. Download it again.` });
-  const config = { runtime, model, vision: !!found.vision };
+  const config = { runtime, model: found.id, vision: !!found.vision, ...(found.thinking && { thinking: true }) };
   workspace.setting(SETTING, config); applyLocalConfig(workspace);
   return json(res, 200, { config });
 }
 
 /* ---------- Downloads: text and ComfyUI share one list ---------- */
 
-async function pullText(job) {
+export async function pullText(job) {
   try {
     const upstream = await fetch(`${RUNTIMES.ollama.origin}/api/pull`, { method: 'POST', redirect: 'error', signal: job.controller.signal,
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: job.id, stream: true }) });
@@ -185,7 +187,7 @@ async function pullText(job) {
     const workspace = getWorkspace();
     if (!readLocalConfig(workspace)) {
       const found = (await ollamaModels().catch(() => [])).find(model => model.id === job.id && !model.missing);
-      if (found) { workspace.setting(SETTING, { runtime: 'ollama', model: job.id, vision: !!found.vision }); applyLocalConfig(workspace); }
+      if (found) { workspace.setting(SETTING, { runtime: 'ollama', model: job.id, vision: !!found.vision, ...(found.thinking && { thinking: true }) }); applyLocalConfig(workspace); }
     }
   } catch (error) { finishJob(job, error); }
 }
@@ -225,13 +227,35 @@ export async function probeComfy() {
   }
   return { running: false, origin: null, version: '', device: null, installed: Object.fromEntries(FOLDERS.map(folder => [folder, []])) };
 }
-const hasFiles = (spec, installed) => spec.files.every(file => installed[file.folder]?.some(name => name === file.filename || name.endsWith(`/${file.filename}`) || name.endsWith(`\\${file.filename}`)));
+export const hasFiles = (spec, installed) => spec.files.every(file => installed[file.folder]?.some(name => name === file.filename || name.endsWith(`/${file.filename}`) || name.endsWith(`\\${file.filename}`)));
+
+/* Image models installed from Hugging Face. Each keeps the profile read from
+ * its model card; ComfyUI loads it through the workflow of its family. */
+const CUSTOM_SETTING = 'localCustomModels';
+export const CUSTOM_ID = /^hf:[A-Za-z0-9][\w.-]{0,95}\/[\w.-]{1,96}\/[\w.()+\- ]{1,200}$/;
+const validCustom = item => item && typeof item === 'object' && typeof item.id === 'string' && CUSTOM_ID.test(item.id) && item.kind === 'image'
+  && comfyModel(item.family)?.kind === 'image' && isCheckpointName(item.filename) && typeof item.repo === 'string' && typeof item.label === 'string';
+export const readCustomModels = (workspace = getWorkspace()) => {
+  const value = workspace.setting(CUSTOM_SETTING);
+  return (Array.isArray(value) ? value : []).filter(validCustom).slice(0, 100).map(item => ({
+    id: item.id, kind: 'image', family: item.family, repo: item.repo.slice(0, 200), filename: item.filename, label: item.label.slice(0, 120),
+    gb: Number.isFinite(item.gb) ? item.gb : null, license: typeof item.license === 'string' ? item.license.slice(0, 60) : '',
+    profile: sanitizeProfile({ ...item.profile, family: item.family }, BUILTIN_PROFILES[item.family]),
+  }));
+};
+export const customModel = (id, workspace = getWorkspace()) => typeof id === 'string' ? readCustomModels(workspace).find(item => item.id === id) : undefined;
+export function saveCustomModel(entry, workspace = getWorkspace()) {
+  const list = readCustomModels(workspace).filter(item => item.id !== entry.id);
+  workspace.setting(CUSTOM_SETTING, [...list, entry].filter(validCustom));
+  applyComfyConfig(workspace);
+}
+const customFiles = item => ({ id: item.id, kind: item.kind, label: item.label, files: [{ folder: 'checkpoints', filename: item.filename, gb: item.gb ?? 0 }] });
 
 export const readComfyConfig = (workspace = getWorkspace()) => {
   const value = workspace.setting(COMFY_SETTING) || {};
   return {
     origin: COMFY_ORIGINS.includes(value.origin) ? value.origin : null,
-    image: comfyModel(value.image)?.kind === 'image' ? value.image : null,
+    image: comfyModel(value.image)?.kind === 'image' || customModel(value.image, workspace) ? value.image : null,
     video: comfyModel(value.video)?.kind === 'video' ? value.video : null,
   };
 };
@@ -240,14 +264,17 @@ export function applyComfyConfig(workspace = getWorkspace()) {
   const config = readComfyConfig(workspace);
   const set = (name, value) => { if (value) process.env[name] = value; else delete process.env[name]; };
   set('LOCAL_COMFY_ORIGIN', config.origin && (config.image || config.video) ? config.origin : null);
-  set('LOCAL_IMAGE_WORKFLOW', config.image);
+  const custom = customModel(config.image, workspace);
+  set('LOCAL_IMAGE_WORKFLOW', custom ? custom.family : config.image);
+  set('LOCAL_IMAGE_CHECKPOINT', custom?.filename);
+  set('LOCAL_IMAGE_PROFILE', custom && JSON.stringify(custom.profile));
   set('LOCAL_VIDEO_WORKFLOW', config.video);
   return config;
 }
 
 const comfyDownloads = () => Object.fromEntries(downloadList().filter(job => job.type === 'comfy').map(job => [job.id, job]));
 
-async function comfyFolder(origin, folder) {
+export async function comfyFolder(origin, folder) {
   const data = await getJson(`${origin}/internal/folder_paths`);
   const flat = value => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(flat) : [];
   // Prefer the folder named after the kind (diffusion_models over its legacy unet alias).
@@ -259,7 +286,7 @@ async function comfyFolder(origin, folder) {
   return directory;
 }
 
-async function downloadModel(job, spec, origin) {
+export async function downloadModel(job, spec, origin) {
   try {
     const comfy = await probeComfy();
     let done = 0;
@@ -280,6 +307,8 @@ async function downloadModel(job, spec, origin) {
       } catch (error) { fs.rmSync(part, { force: true }); throw error; }
       done = base + fs.statSync(target).size; progress(job, done);
     }
+    // A Hugging Face model is saved with the profile read from its card first.
+    if (spec.afterDownload) { job.status = 'Reading the model card'; await spec.afterDownload(); }
     finishJob(job);
     // Like a downloaded text model, a first image or video model is ready to use at once.
     const workspace = getWorkspace(), current = readComfyConfig(workspace);
@@ -296,8 +325,8 @@ async function comfyFolders(origin, folder) {
 }
 
 /** Removes only the listed files of a catalog model, never other files. */
-async function deleteComfyModel(spec, origin) {
-  const shared = new Set(COMFY_CATALOG.filter(other => other.id !== spec.id).flatMap(other => other.files.map(file => file.filename)));
+async function deleteComfyModel(spec, origin, workspace = getWorkspace()) {
+  const shared = new Set([...COMFY_CATALOG, ...readCustomModels(workspace).map(customFiles)].filter(other => other.id !== spec.id).flatMap(other => other.files.map(file => file.filename)));
   // ComfyUI keeps loaded weights open; ask it to let go first.
   await fetch(`${origin}/free`, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10_000) }).catch(() => {});
   let removed = 0;
@@ -316,16 +345,27 @@ async function deleteComfyModel(spec, origin) {
   return removed;
 }
 
+/** The profiles the prompt director writes for: the selected image and video models. */
+export function activeProfiles(workspace = getWorkspace()) {
+  const config = readComfyConfig(workspace), custom = customModel(config.image, workspace);
+  const image = custom ? custom.profile : config.image ? BUILTIN_PROFILES[config.image] : null;
+  return { image: image && { ...image, label: custom?.label ?? image.label }, video: config.video ? BUILTIN_PROFILES[config.video] : null };
+}
+
 export async function localComfyRoute(req, res) {
   if (!await requireUser(req, res)) return;
   const workspace = getWorkspace();
+  if (req.method === 'GET' && req.query?.profiles === '1') return json(res, 200, { profiles: activeProfiles(workspace) });
   if (req.method === 'GET') {
     const [machine, comfy] = await Promise.all([detectHardware(), probeComfy()]);
     const recommendation = recommendComfyModels(machine);
     const models = recommendation.models.map(model => ({ ...model, installed: comfy.running && hasFiles(model, comfy.installed) }));
     let diskFreeGb = null;
     if (comfy.running) try { diskFreeGb = freeGb(await comfyFolder(comfy.origin, 'checkpoints')); } catch { /* Older ComfyUI: no folder report. */ }
-    return json(res, 200, { comfy, recommendation: { ...recommendation, models }, config: readComfyConfig(workspace), downloads: comfyDownloads(), diskFreeGb });
+    const sdxlFit = recommendation.models.find(model => model.id === 'sdxl')?.fit ?? 'slow';
+    const custom = readCustomModels(workspace).map(item => ({ ...item, fit: sdxlFit === 'recommended' ? 'fast' : sdxlFit, summary: describeProfile(item.profile),
+      installed: comfy.running && hasFiles(customFiles(item), comfy.installed) }));
+    return json(res, 200, { comfy, recommendation: { ...recommendation, models }, custom, config: readComfyConfig(workspace), downloads: comfyDownloads(), diskFreeGb });
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
   const { action, model: id, kind } = req.body || {};
@@ -343,7 +383,7 @@ export async function localComfyRoute(req, res) {
     if (kind !== 'image' && kind !== 'video') return json(res, 400, { error: 'Choose image or video.' });
     const current = readComfyConfig(workspace);
     if (id == null) { workspace.setting(COMFY_SETTING, { ...current, [kind]: null }); return json(res, 200, { config: applyComfyConfig(workspace) }); }
-    const spec = comfyModel(id);
+    const custom = customModel(id, workspace), spec = custom ? customFiles(custom) : comfyModel(id);
     if (spec?.kind !== kind) return json(res, 400, { error: 'This model does not match the selected kind.' });
     if (!comfy.running) return json(res, 503, { error: 'Start ComfyUI and try again.' });
     if (!hasFiles(spec, comfy.installed)) return json(res, 404, { error: `${spec.label} is not installed in ComfyUI. Download it first.` });
@@ -381,6 +421,20 @@ export async function localDownloadsRoute(req, res) {
     if (config?.runtime === 'ollama' && config.model === model) { workspace.setting(SETTING, {}); applyLocalConfig(workspace); }
     jobs.delete(jobKey('text', model));
     return json(res, 200, { deleted: model });
+  }
+  if (type === 'comfy' && customModel(model, workspace)) {
+    const custom = customModel(model, workspace), spec = customFiles(custom);
+    if (jobs.get(jobKey('comfy', spec.id))?.state === 'downloading') return json(res, 409, { error: 'Cancel the download first.' });
+    const comfy = await probeComfy();
+    if (!comfy.running) return json(res, 503, { error: 'Start ComfyUI and try again.' });
+    const current = readComfyConfig(workspace);
+    if (current.image === spec.id) workspace.setting(COMFY_SETTING, { ...current, image: null });
+    // A file another listed model also uses stays; only this entry goes.
+    try { await deleteComfyModel(spec, comfy.origin, workspace); } catch (error) { return json(res, 409, { error: error?.message || 'The model files could not be deleted.' }); }
+    workspace.setting(CUSTOM_SETTING, readCustomModels(workspace).filter(item => item.id !== spec.id));
+    applyComfyConfig(workspace);
+    jobs.delete(jobKey('comfy', spec.id));
+    return json(res, 200, { deleted: spec.id });
   }
   if (type === 'comfy') {
     const spec = comfyModel(model);

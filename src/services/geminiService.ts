@@ -32,7 +32,9 @@ import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH
 import { getProviderAvailability, getProviderPreferences, selectProvider } from './providerRouting';
 import { LOCAL_IMAGE_MODEL_ID, LOCAL_TEXT_MODEL_ID, LOCAL_VIDEO_MODEL_ID, pickTextModel } from '../lib/providers';
 import { showsLocalModels } from '../lib/config/runtimeConfig';
-import { buildLocalImagePromptGuide, buildLocalVideoPromptGuide } from '../lib/localModels/prompts';
+import { buildImageDirectorGuide, buildSceneBriefGuide, buildVideoDirectorGuide, cleanDirectorPrompt, directorRetryNote, fitDirectorPrompt, parseSceneBrief, reviewDirectorPrompt, sameAsOriginal, sceneBriefBlock, VARIATION_PROBLEM } from '../lib/localModels/director';
+import { getLocalProfiles } from '../lib/localModels/localProfiles';
+import type { DiffusionProfile } from '../lib/localModels/profiles';
 import type { TextFeature } from '../lib/prompts/textModels';
 import { OPENAI_TEXT_MODEL, OPENROUTER_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, resolveTextModelPreferences } from "../lib/prompts/textModels";
 export { getTextModel, setTextModel } from "../lib/prompts/textModels";
@@ -219,6 +221,7 @@ const generateTextContent = async (
   options: TextTaskOptions = {},
   brainstormFormat?: 'wardrobe',
   brainstormCount?: number,
+  localStep?: 'brief' | 'prompt',
 ) => {
   const model = options.model || getTextModel();
   const reasoningEffort = options.reasoningEffort || getOpenAIReasoningEffort();
@@ -236,6 +239,7 @@ const generateTextContent = async (
   const response = await ai.models.generateContent({
     model, contents: { parts: productionParts },
     usageContext: { action, prompt }, ...(brainstormFormat ? { brainstormFormat } : {}), ...(brainstormCount != null ? { brainstormCount } : {}),
+    ...(localStep && model === LOCAL_TEXT_MODEL_ID ? { localStep } : {}),
     config: { thinkingConfig: { thinkingLevel } },
   }, options);
   return { ...response, model };
@@ -254,21 +258,83 @@ const buildImageGenerationConfig = (
   ...(includeThinking ? { thinkingConfig: { thinkingLevel: DEFAULT_IMAGE_THINKING_LEVEL } } : {}),
 });
 
-/** Local diffusion models read a short English description, so they get their
- * own compact guide instead of the long production briefs written for hosted models. */
-const cleanLocalPrompt = (text: string) => text.trim().replace(/^```\w*\s*|```$/g, '').replace(/^["'“”]+|["'“”]+$/g, '').trim();
+/** The prompt director: the local text model writes for the selected local
+ * model's profile, and an answer that misses the form is rewritten once.
+ * Local requests are free, so the one retry costs only time. */
+const cleanLocalPrompt = cleanDirectorPrompt;
+/** Step one: the draft restated as an English scene brief, retried once when a
+ * small model answers in the draft's language. Null keeps the draft itself. */
+const readSceneBrief = async (kind: 'image' | 'video', draft: string, edit: boolean, action: 'enhance' | 'video_enhance' | 'variation', prompt: string, options: TextTaskOptions) => {
+  if (draft.trim().length < 3) return null;
+  const parts = [{ text: buildSceneBriefGuide(kind, edit) }, { text: `USER DRAFT:\n${draft}` }];
+  for (const extra of [[], [{ text: 'Your previous answer was not valid English JSON. Write every value except "text" in English.' }]]) {
+    try {
+      const brief = parseSceneBrief((await generateTextContent(getGeminiClient(), [...parts, ...extra], action, prompt, options, undefined, undefined, 'brief')).text || '', draft);
+      if (brief) return brief;
+    } catch (error) { if (options.signal?.aborted) throw error; return null; }
+  }
+  return null;
+};
+/** Step two writes for the active model's profile; an answer that misses the
+ * form is rewritten once, and tag prompts are trimmed without the model. */
+const directLocalPrompt = async (
+  guide: any[], draft: string, kind: 'image' | 'video', action: 'enhance' | 'video_enhance' | 'variation', prompt: string, profile: DiffusionProfile, edit: boolean, options: TextTaskOptions,
+) => {
+  const brief = await readSceneBrief(kind, draft, edit, action, prompt, options);
+  options.signal?.throwIfAborted();
+  const variation = action === 'variation';
+  const parts = [...guide, { text: brief ? sceneBriefBlock(brief) : `USER DRAFT:\n${draft}` },
+    // A variation must not come back as the same prompt; show what to move away from.
+    ...(variation ? [{ text: `PREVIOUS VERSION (write a clearly different one):\n${draft}` }] : [])];
+  const check = (value: string) => reviewDirectorPrompt(value, profile, edit, brief?.subject) ?? (variation && sameAsOriginal(value, draft) ? VARIATION_PROBLEM : null);
+  const first = await generateTextContent(getGeminiClient(), parts, action, prompt, options, undefined, undefined, 'prompt');
+  let text = cleanDirectorPrompt(first.text || '');
+  const problem = check(text);
+  if (problem && !options.signal?.aborted) {
+    try {
+      const second = await generateTextContent(getGeminiClient(), [...parts, { text: directorRetryNote(text, problem) }], action, prompt, options, undefined, undefined, 'prompt');
+      const retried = cleanDirectorPrompt(second.text || '');
+      if (retried && (!check(retried) || !text)) text = retried;
+    } catch (error) { if (options.signal?.aborted || !text) throw error; }
+  }
+  return { text: fitDirectorPrompt(text, profile, edit), response: first };
+};
+const readIdeas = (text: string): string[] => {
+  try {
+    const value: unknown = JSON.parse(text.match(/\[[\s\S]*\]/)?.[0] ?? '');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').map(cleanDirectorPrompt) : [];
+  } catch { return []; }
+};
+/** Brainstorm ideas that miss the form are rewritten together in one more request. */
+const directLocalIdeas = async (parts: any[], prompt: string, profile: DiffusionProfile, count: number, options: TextTaskOptions) => {
+  const first = await generateTextContent(getGeminiClient(), parts, 'brainstorm', prompt, options, undefined, count);
+  let ideas = readIdeas(first.text || '');
+  const problems = ideas.map((idea, index) => [index, reviewDirectorPrompt(idea, profile)] as const).filter(([, problem]) => problem);
+  if (ideas.length && problems.length && !options.signal?.aborted) {
+    try {
+      const note = `YOUR PREVIOUS IDEAS:\n${JSON.stringify(ideas).slice(0, 4000)}\n\nPROBLEMS:\n${problems.map(([index, problem]) => `Idea ${index + 1}: ${problem}`).join('\n')}\nReturn all ${count} ideas again as a JSON array, with these fixed.`;
+      const retried = readIdeas((await generateTextContent(getGeminiClient(), [...parts, { text: note }], 'brainstorm', prompt, options, undefined, count)).text || '');
+      ideas = ideas.map((idea, index) => reviewDirectorPrompt(idea, profile) && retried[index] && !reviewDirectorPrompt(retried[index], profile) ? retried[index] : idea);
+    } catch (error) { if (options.signal?.aborted) throw error; }
+  }
+  return { text: ideas.length ? JSON.stringify(ideas.map(idea => fitDirectorPrompt(idea, profile))) : first.text || '[]', response: first };
+};
 const runLocalImagePromptTask = async (
   task: 'enhance' | 'brainstorm' | 'variation', prompt: string, references: ReferenceImage[], settings: ImagePromptSettings,
   count = 1, customInstructions: string | undefined, options: TextTaskOptions,
 ): Promise<string> => {
   const edit = Boolean(getSunburstEditIntent(prompt, references, settings));
+  const { image: profile } = await getLocalProfiles();
   const brief = prepareTextStagePrompt(prompt, references).replace(/@\w+/g, '').trim();
-  const parts = [{ text: buildLocalImagePromptGuide(task, count, edit) },
-    { text: `${customInstructions ? `USER CREATIVE DIRECTION:\n${customInstructions}\n\n` : ''}USER DRAFT:\n${brief || 'A striking, well-composed image.'}` }];
-  const response = await generateTextContent(getGeminiClient(), parts, task, prompt, options, undefined, task === 'brainstorm' ? count : undefined);
+  const draft = brief || 'A striking, well-composed image.';
+  const direction = customInstructions ? `USER CREATIVE DIRECTION:\n${customInstructions}` : '';
+  const guide = [{ text: buildImageDirectorGuide(task, profile, count, edit) }, ...(direction ? [{ text: direction }] : [])];
+  const { text, response } = task === 'brainstorm'
+    ? await directLocalIdeas([...guide, { text: `USER DRAFT:\n${draft}` }], prompt, profile, count, options)
+    : await directLocalPrompt(guide, draft, 'image', task, prompt, profile, edit, options);
   options.onStage?.('finishing');
   await finishTextUsage(logUsage(task, response.model, prompt || `[${task}-empty-prompt]`, 0, { usageMetadata: response.usageMetadata as any, targetImageModel: settings.imageModel }));
-  return task === 'brainstorm' ? response.text || '[]' : cleanLocalPrompt(response.text || '') || prompt;
+  return task === 'brainstorm' ? text || '[]' : text || prompt;
 };
 
 const runImagePromptTask = async (
@@ -459,10 +525,12 @@ export const enhanceVideoPrompt = async (
       const data = await resolveReferenceImageData(start, options.signal);
       if (data) parts.push({ text: '=== FIRST FRAME ===' }, { inlineData: { data, mimeType: 'image/jpeg' } });
     }
-    parts.push({ text: `${buildLocalVideoPromptGuide(seconds, Boolean(start))}\n\nUser Draft: ${prompt.replace(/@\w+/g, '').trim() || 'Describe a short, calm shot.'}` });
-    const response = await generateTextContent(getGeminiClient(), parts, 'video_enhance', prompt, options);
+    const { video: profile } = await getLocalProfiles();
+    parts.push({ text: buildVideoDirectorGuide(profile, seconds, Boolean(start)) });
+    const draft = prompt.replace(/@\w+/g, '').trim() || 'Describe a short, calm shot.';
+    const { text, response } = await directLocalPrompt(parts, draft, 'video', 'video_enhance', prompt, profile, false, options);
     await finishTextUsage(logUsage('video_enhance', response.model, prompt || '[video-enhance-empty]', 0, { usageMetadata: response.usageMetadata, referenceImageCount: start ? 1 : 0, targetVideoModel: videoModel }));
-    return cleanLocalPrompt(response.text || '') || prompt;
+    return text || prompt;
   }
   duration ??= videoModel === MAGI2_MODEL || videoModel === HAPPY_WAN_MODEL ? 5 : 10;
   const assets = { referenceImages, referenceVideos, referenceAudios };

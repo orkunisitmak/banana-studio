@@ -8,23 +8,32 @@ import { extractJson, stripThinking } from '../../src/lib/localModels/catalog.ts
 
 const ACTIONS = ['enhance', 'video_enhance', 'brainstorm', 'variation'];
 const DEADLINE_MS = 270_000;
+/** Steady rewrites, livelier ideas. */
+const TEMPERATURE = { enhance: 0.4, video_enhance: 0.4, variation: 0.85, brainstorm: 0.9 };
+/** The prompt director's two steps. "brief" restates the draft in English, so
+ * it is exact; "prompt" writes one prompt. Both have a hard output limit,
+ * since a small model can otherwise repeat tags for minutes. */
+const DIRECTOR_STEPS = { brief: { temperature: 0, limit: 600 }, prompt: { limit: 700 } };
 
 /** One request to the local runtime. Ollama uses its native API so the
  * context window and JSON schema can be set; LM Studio uses its OpenAI API. */
-export async function postLocalChat(config, { system, content, schema }, signal) {
+export async function postLocalChat(config, { system, content, schema, options = {} }, signal) {
   const origin = RUNTIMES[config.runtime].origin;
   const parts = config.vision ? content : content.filter(part => part.type === 'text');
   if (config.runtime === 'ollama') {
     const images = parts.filter(part => part.type === 'image_url').map(part => part.image_url.url.split(',', 2)[1]);
     const response = await fetch(`${origin}/api/chat`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, stream: false, ...(schema && { format: schema }), options: { num_ctx: 16384 },
+      body: JSON.stringify({ model: config.model, stream: false, ...(schema && { format: schema }), options: { num_ctx: 16384, ...options },
+        // Thinking slows prompt writing several times over and the rules already guide the answer.
+        ...(config.thinking && { think: false }),
         messages: [{ role: 'system', content: system }, { role: 'user', content: parts.filter(part => part.type === 'text').map(part => part.text).join('\n\n'), ...(images.length && { images }) }] }) });
     if (!response.ok) throw Object.assign(new Error('local'), { status: response.status, reason: await runtimeReason(response) });
     const data = await response.json();
     return { text: typeof data?.message?.content === 'string' ? data.message.content : '', complete: data?.done_reason !== 'length', usage: { promptTokens: data?.prompt_eval_count ?? null, outputTokens: data?.eval_count ?? null } };
   }
   const response = await fetch(`${origin}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: config.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: parts }],
+    body: JSON.stringify({ model: config.model, stream: false, ...(Number.isFinite(options.temperature) && { temperature: options.temperature }),
+      ...(Number.isFinite(options.num_predict) && { max_tokens: options.num_predict }), messages: [{ role: 'system', content: system }, { role: 'user', content: parts }],
       ...(schema && { response_format: { type: 'json_schema', json_schema: { name: 'output', strict: true, schema } } }) }) });
   if (!response.ok) throw Object.assign(new Error('local'), { status: response.status, reason: await runtimeReason(response) });
   const data = await response.json(), choice = data?.choices?.[0];
@@ -56,6 +65,9 @@ export default async function localTextGenerate(req, res) {
   if (body.brainstormFormat != null && (body.brainstormFormat !== 'wardrobe' || usageContext.action !== 'brainstorm')) return res.status(400).json({ error: 'Invalid Brainstorm output format.' });
   if (body.brainstormCount != null && (usageContext.action !== 'brainstorm' || !isBrainstormCount(body.brainstormCount))) return res.status(400).json({ error: 'Invalid Brainstorm idea count.' });
   if (body.outputFormat != null && (body.outputFormat !== 'youtube_analysis' || usageContext.action !== 'enhance' || body.brainstormFormat != null)) return res.status(400).json({ error: 'Invalid analysis output format.' });
+  if (body.localStep != null && (!Object.hasOwn(DIRECTOR_STEPS, body.localStep) || usageContext.action === 'brainstorm' || body.outputFormat != null))
+    return res.status(400).json({ error: 'Invalid local director step.' });
+  const step = body.localStep ? DIRECTOR_STEPS[body.localStep] : null;
   const content = chatContent(parts);
   if (!content) return res.status(400).json({ error: 'Local models accept text and image references. YouTube footage requires native Gemini.' });
   const provider = await admitProvider(req, res, LOCAL_TEXT_MODEL_ID, body.provider);
@@ -80,7 +92,7 @@ export default async function localTextGenerate(req, res) {
   const format = analysis ? YOUTUBE_ANALYSIS_FORMAT : usageContext.action === 'brainstorm' ? buildBrainstormOutputFormat(wardrobe, body.brainstormCount) : undefined;
   const system = analysis
     ? 'Prepare the requested factual episode analysis using only the verified observations. Never invent events, identities, prices, outcomes or timestamps. Return exactly the requested JSON object.'
-    : 'Complete the requested prompt-writing task using the supplied brief and references. Make reasonable creative decisions without follow-up questions. Return only the finished deliverable.'
+    : 'You are the prompt director of Banana Studio. You write the prompts that image and video models on this computer receive, so follow the form in the brief exactly: its language, length, order and output shape. Understand what the user wants in any language, keep every requirement they stated, and make reasonable creative decisions without follow-up questions. Return only the finished deliverable.'
       + (usageContext.action === 'brainstorm' ? brainstormOutputInstruction(wardrobe, body.brainstormCount) : '')
       + (!config.vision && content.some(part => part.type === 'image_url') ? ' Reference images could not be shown to you; rely on the written description of each reference.' : '');
   const signal = AbortSignal.timeout(DEADLINE_MS);
@@ -89,9 +101,11 @@ export default async function localTextGenerate(req, res) {
     // Local requests are free, so one retry is safe when a small model breaks
     // the requested JSON shape. Paid routes never retry.
     for (let attempt = 0; attempt < (format ? 2 : 1); attempt++) {
-      const result = await postLocalChat(config, { system, content, schema: format?.schema }, signal);
+      const result = await postLocalChat(config, { system, content, schema: format?.schema,
+        options: { temperature: step?.temperature ?? TEMPERATURE[usageContext.action], ...(step && { num_predict: step.limit }) } }, signal);
       usage = result.usage;
-      if (!result.complete) return fail(502, 'The local model stopped before finishing. Try a shorter request or a larger context.');
+      // A director answer cut at its limit is still usable: the app checks and trims it.
+      if (!result.complete && !step) return fail(502, 'The local model stopped before finishing. Try a shorter request or a larger context.');
       text = stripThinking(result.text);
       if (!format) break;
       text = extractJson(text);

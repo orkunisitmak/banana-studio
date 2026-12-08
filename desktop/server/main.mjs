@@ -30,6 +30,7 @@ import { applyComfyConfig, applyLocalConfig, localComfyRoute, localConfigRoute, 
 import localTextGenerate from './localText.mjs';
 import localVideoRoute from './localVideo.mjs';
 import { autoStartRuntimes, localRuntimesRoute, stopAllRuntimes } from './localRuntimes.mjs';
+import { localHubRoute } from './huggingFace.mjs';
 
 const KEY_NAMES=new Set(['OPENAI_API_KEY','OPENROUTER_API_KEY','ANTHROPIC_API_KEY','GEMINI_API_KEY','YOUTUBE_API_KEY','FAL_KEY','EVOLINK_API_KEY']);
 const io=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -60,7 +61,7 @@ const routes = {
  'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
  // Free models on this computer (Ollama / LM Studio). Desktop only.
  'local-system':localSystemRoute, 'local-config':localConfigRoute, 'local-pull':localPullRoute, 'local-text-generate':localTextGenerate,
- 'local-comfy':localComfyRoute, 'local-downloads':localDownloadsRoute, 'local-runtimes':localRuntimesRoute, 'local-video':localVideoRoute,
+ 'local-comfy':localComfyRoute, 'local-downloads':localDownloadsRoute, 'local-hub':localHubRoute, 'local-runtimes':localRuntimesRoute, 'local-video':localVideoRoute,
 };
 const prepareMedia=createMediaUploader(workspace);
 // Local references must reach only the provider selected for this model. Read

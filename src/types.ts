@@ -4,9 +4,9 @@ import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib
 import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
 export { MAGI2_MODEL, type Magi2Mode };
 export { MAGI2_ENDPOINTS } from './lib/video/magi2.ts';
-import { HAPPY_WAN_MODEL, type HappyWanOptions } from './lib/video/happyWan.ts';
-export { HAPPY_WAN_MODEL, type HappyWanOptions };
-export { HAPPY_WAN_ENDPOINTS } from './lib/video/happyWan.ts';
+import { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier } from './lib/video/happyWan.ts';
+export { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier };
+export { HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_PRIME_ENDPOINTS } from './lib/video/happyWan.ts';
 export { EVO_H3_MODEL } from './lib/video/evoH3Max.ts';
 export { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_20_MODEL, isFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.ts';
 import { resolveH3MaxMode, type H3MaxMode, type H3MaxOptions, type H3MaxSelection } from './lib/video/h3Max.ts';

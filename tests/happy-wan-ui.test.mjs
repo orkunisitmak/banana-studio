@@ -242,11 +242,27 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   assert.equal(view.config.videoAspectRatio, '16:9');
   assert.equal(view.config.videoDuration, 20);
   assert.equal(view.config.happyWanOptions.enableSafetyChecker, true);
+  assert.equal(view.config.happyWanOptions.tier, 'standard');
   assert.deepEqual(view.dropdown('Action').props.options.map(o => o.value), ['generate', 'edit', 'extend']);
   assert.match(textOf(view.generate()), /\$4\.00/, '20 s at 1080p = $4.00');
   assert.match(textOf(view.label('Generation messages')), /Text to video/);
+  assert.doesNotMatch(textOf(view.label('Generation messages')), /Prime ·/);
 
   const panel = mountSettings(view.config);
+  const settingsDropdowns = panel.all(n => n.type === 'Dropdown').map(n => n.props.label);
+  assert.equal(settingsDropdowns[0], 'Tier');
+  assert.deepEqual(panel.dropdown('Tier').props.options, [
+    { label: 'Standard', value: 'standard' },
+    { label: 'Prime', value: 'prime' },
+  ]);
+  assert.equal(panel.dropdown('Tier').props.value, 'standard');
+  panel.dropdown('Tier').props.onSelect('prime');
+  panel.render();
+  assert.equal(panel.config.happyWanOptions.tier, 'prime');
+  assert.equal(panel.dropdown('Tier').props.value, 'prime');
+  panel.dropdown('Tier').props.onSelect('standard');
+  panel.render();
+  assert.equal(panel.config.happyWanOptions.tier, 'standard');
   assert.deepEqual(panel.dropdown('Ratio').props.options.map(o => o.value), ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
   assert.deepEqual(panel.dropdown('Quality').props.options.map(o => o.value), ['480p', '720p', '1080p']);
   assert.deepEqual(panel.dropdown('Duration').props.options.map(o => o.value), ['-1', ...Array.from({ length: 44 }, (_, i) => String(i + 2))]);
@@ -257,7 +273,6 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   safety.props.onChange({ target: { checked: false } });
   panel.render();
   assert.equal(panel.config.happyWanOptions.enableSafetyChecker, false);
-
   // Auto duration shows Price unavailable
   panel.dropdown('Duration').props.onSelect('-1');
   const autoView = mountControls(panel.config);
@@ -307,6 +322,30 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   assert.equal(extendWithSource.generate().props.disabled, false);
   assert.match(textOf(extendWithSource.label('Generation messages')), /Extend/);
   assert.match(textOf(extendWithSource.generate()), /\$3\.00/);
+
+  // Prime cost previews and hint prefix across text, edit and extend
+  const primeText = mountControls({
+    ...view.config, videoOperation: 'generate', videoDuration: 5, videoQuality: '1080p',
+    happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+  });
+  assert.match(textOf(primeText.generate()), /~\$1\.40/);
+  assert.match(textOf(primeText.label('Generation messages')), /Prime · Text to video/);
+
+  const primeEdit = mountControls({
+    ...view.config, videoOperation: 'edit', videoDuration: -1, videoQuality: '1080p',
+    happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+    referenceVideos: [video('src', 10)],
+  });
+  assert.match(textOf(primeEdit.generate()), /~\$4\.48/);
+  assert.match(textOf(primeEdit.label('Generation messages')), /Prime · Video edit/);
+
+  const primeExtend = mountControls({
+    ...view.config, videoOperation: 'extend', videoDuration: 5, videoQuality: '1080p',
+    happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+    referenceVideos: [video('src', 10)],
+  });
+  assert.match(textOf(primeExtend.generate()), /~\$3\.08/);
+  assert.match(textOf(primeExtend.label('Generation messages')), /Prime · Extend/);
 });
 
 test('selectHappyWan is pure, trims attachments, and Controls releases every trimmed blob URL on model switch', () => {
@@ -336,8 +375,10 @@ test('selectHappyWan is pure, trims attachments, and Controls releases every tri
     assert.equal(switched.referenceVideos.length, 10);
     assert.equal(switched.referenceVideos[0].isContinuation, false);
     assert.equal(switched.referenceAudios.length, 10);
+    assert.equal(switched.happyWanOptions.tier, 'standard');
+    assert.equal(selectHappyWan({ ...draft, happyWanOptions: { enableSafetyChecker: false, tier: 'prime' } }).happyWanOptions.tier, 'prime');
+    assert.equal(selectHappyWan({ ...draft, happyWanOptions: { enableSafetyChecker: false, tier: 'invalid' } }).happyWanOptions.tier, 'standard');
     assert.deepEqual(revoked, [], 'selectHappyWan must stay pure and not revoke URLs');
-
     const view = mountControls(draft);
     view.dropdown('Model').props.onSelect('happy-wan');
     assert.equal(view.config.videoModel, 'happy-wan');
@@ -364,11 +405,17 @@ test('Happy Wan Enhance passes audio/ratio/quality context and marks subsequent 
   assert.equal(enhanceRequests.length, 1);
   assert.equal(enhanceRequests[0].kind, 'video');
   assert.deepEqual(enhanceRequests[0].args[10], { audioEnabled: false, aspectRatio: '16:9', quality: '1080p' });
+  // Changing only the tier after Enhance must not mark the prompt stale
+  view.config = { ...view.config, happyWanOptions: { ...view.config.happyWanOptions, tier: 'prime' } };
+  view.render();
+  assert.equal(view.generate().props.disabled, false);
+  assert.equal(view.find(node => node.props?.role === 'alert' && textOf(node).includes('yeniden Enhance gerekli')), undefined);
   view.config = { ...view.config, audioEnabled: true };
   view.render();
   assert.equal(view.generate().props.disabled, true);
   const staleBanner = textOf(view.find(node => node.props?.role === 'alert' && textOf(node).includes('yeniden Enhance gerekli')));
   assert.match(staleBanner, /Happy Wan · Generate/);
+  assert.doesNotMatch(staleBanner, /Prime/);
   assert.doesNotMatch(staleBanner, /→/);
   assert.doesNotMatch(staleBanner, /Text to video/);
 });
@@ -395,7 +442,7 @@ const appBundle = await build({
       import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, isEnhancedPromptStale } from './src/types';
       import { videoDraftError } from './src/lib/video/videoDraftValidation';
       import { isFalSeedanceModel } from './src/lib/video/falSeedance25';
-      import { DEFAULT_HAPPY_WAN_OPTIONS, HAPPY_WAN_MODEL } from './src/lib/video/happyWan';
+      import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanTier, HAPPY_WAN_MODEL } from './src/lib/video/happyWan';
       import { getEvoH3DraftMode } from './src/lib/video/evoH3MaxConfig';
       import { H3_MAX_CAPABILITIES } from './src/lib/video/h3Max';
       import { getH3MaxMode } from './src/lib/video/h3MaxConfig';
@@ -524,19 +571,46 @@ test('App handleGenerate runs Happy Wan lifecycle: pending snapshot, prepared re
     },
     persistCompletedVideo: async item => {
       assert.equal(item.videoModel, 'happy-wan');
-      assert.deepEqual(item.happyWanOptions, { enableSafetyChecker: false });
+      assert.deepEqual(item.happyWanOptions, { enableSafetyChecker: false, tier: 'standard' });
       return { publicUrl: 'https://example.test/durable-happy-wan.mp4' };
     },
   });
   await app.generate();
   assert.deepEqual(app.events, ['pending', 'create-task', 'prepared-refs', 'processing', 'usage', 'poll', 'persist', 'completed']);
-  assert.deepEqual(pendingSettings.happyWanOptions, { enableSafetyChecker: false });
+  assert.deepEqual(pendingSettings.happyWanOptions, { enableSafetyChecker: false, tier: 'standard' });
   assert.equal(pendingSettings.audioEnabled, false);
   assert.equal(pendingSettings.videoPromptExpansionMode, undefined);
   assert.deepEqual(usageCall, { prompt: 'A potter shapes clay.', count: 1, model: 'happy-wan', mode: 'reference_to_video' });
   assert.equal(app.media[0].status, 'completed');
   assert.equal(app.media[0].url, 'https://example.test/durable-happy-wan.mp4');
   assert.equal(app.active, 0);
+});
+
+test('App handleGenerate persists Happy Wan Prime tier in pending snapshot, processing update and completed video', async () => {
+  let pendingSettings, persistedOptions;
+  const app = mountApp(base({
+    videoModel: 'happy-wan', videoOperation: 'generate', prompt: 'A potter shapes clay.',
+    videoDuration: 5, videoQuality: '1080p', videoAspectRatio: '16:9', audioEnabled: true,
+    happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+  }), {
+    createPendingVideo: async (_id, _task, _prompt, settings) => { pendingSettings = settings; return true; },
+    createVideoTask: async () => ({
+      taskId: 'hw-prime-1', provider: 'fal',
+      endpoint: 'alibaba/happy-wan/prime/text-to-video', queueEndpoint: 'alibaba/happy-wan',
+      mode: 'text_to_video', cost: { usd: 1.4, source: 'published_estimate' },
+      referenceImages: [], referenceVideos: [], referenceAudios: [],
+    }),
+    pollVideoTask: async () => ({ urls: ['https://example.test/happy-wan-prime.mp4'], duration: 5, actualCostUsd: 1.4 }),
+    persistCompletedVideo: async item => {
+      persistedOptions = item.happyWanOptions;
+      return { publicUrl: 'https://example.test/durable-happy-wan-prime.mp4' };
+    },
+  });
+  await app.generate();
+  assert.deepEqual(pendingSettings.happyWanOptions, { enableSafetyChecker: true, tier: 'prime' });
+  assert.deepEqual(app.statusUpdates[0].updates.metadata.happyWanOptions, { enableSafetyChecker: true, tier: 'prime' });
+  assert.deepEqual(persistedOptions, { enableSafetyChecker: true, tier: 'prime' });
+  assert.equal(app.media[0].falEndpoint, 'alibaba/happy-wan/prime/text-to-video');
 });
 
 test('stuck-pending watchdog protects in-flight Happy Wan submissions via videoStage or fresh heartbeat and fails expired orphans', async () => {

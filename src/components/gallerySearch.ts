@@ -1,6 +1,7 @@
 import { getImageModelLabel, VIDEO_MODEL_OPTIONS, type Folder, type GeneratedMedia } from '../types';
 import { normalizeSearch } from '../lib/normalizeSearch';
 import { cleanPersonName, getPersonId } from '../lib/references/personReferences';
+import { getHappyWanLabel, HAPPY_WAN_MODEL, resolveHappyWanTier } from '../lib/video/happyWan';
 
 export type SearchPeople = Record<string, string[]>;
 export type SearchFilters = {
@@ -66,7 +67,10 @@ export const buildGallerySearchIndex = (folders: Folder[], media: GeneratedMedia
   return [...folderEntries, ...media.map((item): GallerySearchEntry => {
     const type = item.mediaType === 'video' ? 'video' : 'image';
     const model = (type === 'video' ? item.videoModel : item.imageModel) || '';
-    const modelLabel = type === 'video' ? VIDEO_MODEL_OPTIONS.find(option => option.value === model)?.label || model
+    const modelLabel = type === 'video'
+      ? model === HAPPY_WAN_MODEL
+        ? getHappyWanLabel(resolveHappyWanTier(item.happyWanOptions, item.falEndpoint))
+        : VIDEO_MODEL_OPTIONS.find(option => option.value === model)?.label || model
       : model ? getImageModelLabel(model) : '';
     const location = locate(item.folderId);
     const names = getSearchPeople(item);
@@ -120,7 +124,12 @@ export const getSearchFacets = (index: GallerySearchEntry[]) => {
   const models = new Map<string, string>();
   for (const entry of index) {
     entry.people.forEach(name => people.set(normalizeSearch(name), name));
-    if (entry.model) models.set(entry.model, entry.modelLabel);
+    if (entry.model) {
+      const facetLabel = entry.type === 'video'
+        ? VIDEO_MODEL_OPTIONS.find(option => option.value === entry.model)?.label || entry.modelLabel
+        : entry.modelLabel;
+      models.set(entry.model, facetLabel);
+    }
   }
   const options = (map: Map<string, string>) => [...map].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return { people: options(people), models: options(models), folders: index.filter(entry => entry.type === 'folder').map(entry => ({ value: entry.id, label: entry.path })).sort((a, b) => a.label.localeCompare(b.label)) };

@@ -133,16 +133,17 @@ try {
   const status=await(await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId),{headers:{Cookie:cookie}})).json();assert.equal(status.status,'SUCCEEDED');
   const foreign=await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId.replace('synthetic-video','unowned-task')),{headers:{Cookie:cookie}});assert.equal(foreign.status,404);
  }
- for(const [model,provider,endpoint,mode,settings] of [
+ for(const [model,provider,endpoint,mode,settings,idSuffix] of [
   ['gemini-omni-1.2-flash','fal','fal-h3-video','text_to_video',{resolution:'720p',duration:5,aspectRatio:'16:9'}],
   ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true}],
+  ['happy-wan','fal','fal-h3-video','text_to_video',{tier:'prime',resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true},'prime'],
   ['minimax-h3','evolink','evolink-generate','text_only',{quality:'768p'}],
   ['magi-2','evolink','evolink-generate','text_only',{quality:'1080p'}],
  ]){
   await setKeys(provider);await setRoute(model,provider);
   const request={videoModel:model,mode,prompt:'Synthetic video scene.',...settings};
   if(provider==='fal'){
-   request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-');
+   request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-')+(idSuffix?'-'+idSuffix:'');
    const saved=await post('/local/query',{table:'generations',operation:'insert',value:{id:request.generationId,type:'video',status:'pending',metadata:{videoModel:model,generationProvider:provider}}});
    assert.equal(saved.body.error,null,JSON.stringify(saved.body));
   }
@@ -177,7 +178,8 @@ try {
  assert.ok(textCalls.every(call=>call.input.provider.allow_fallbacks===false));
  const footageCalls=calls.filter(call=>call.kind==='footage');assert.equal(footageCalls.length,1);
  assert.equal(footageCalls[0].input.contents[0].parts[0].fileData.fileUri,footage);
- const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,7);
+ const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,8);
+ assert.ok(videos.some(call=>call.target==='https://queue.fal.run/alibaba/happy-wan/prime/text-to-video'&&!Object.hasOwn(call.input,'tier')));
  assert.deepEqual(videos.filter(call=>new URL(call.target).hostname==='api.evolink.ai').map(call=>call.input.model),['minimax-h3-max-text-to-video','magi-2-text-to-video']);
  console.log('Local model defaults, explicit provider choices, exact brainstorm batches, native footage analysis, owned recovery and no paid fallback passed.');
  console.log('Packaged app → local queue → mock provider → local gallery flow passed. No paid provider was contacted.');

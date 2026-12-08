@@ -10,7 +10,7 @@ import { estimateH3MaxCost } from '../src/lib/video/h3MaxPricing.js';
 import type { GenerationConfig } from '../src/types.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { buildOmniInput, OMNI_ENDPOINTS, OMNI_MODEL, OMNI_QUEUE_APP } from '../src/lib/video/omniFlash.js';
-import { buildHappyWanInput, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP } from '../src/lib/video/happyWan.js';
+import { buildHappyWanInput, HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP } from '../src/lib/video/happyWan.js';
 import type { H3MaxMode } from '../src/lib/video/h3Max.js';
 
 const FAL_QUEUE_BASE = 'https://queue.fal.run';
@@ -25,7 +25,7 @@ const RETRYABLE_LOOKUP_STATUSES = new Set([401, 402, 403, 404, 408, 409, 425, 42
 const ALLOWED_QUEUE_ENDPOINTS = new Set<string>([
   H3_MAX_QUEUE_APP, ...Object.values(H3_MAX_ENDPOINTS),
   OMNI_QUEUE_APP, ...Object.values(OMNI_ENDPOINTS),
-  HAPPY_WAN_QUEUE_APP, ...Object.values(HAPPY_WAN_ENDPOINTS),
+  HAPPY_WAN_QUEUE_APP, ...HAPPY_WAN_ALL_ENDPOINTS,
   // Polling-only compatibility for generations submitted before Max-only routing.
   LEGACY_H3_QUEUE_APP, LEGACY_H3_REFERENCE_ENDPOINT,
 ]);
@@ -126,7 +126,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
   let guard: PaidRequest = null;
   try {
     if (req.method === 'POST') {
-      let prepared: { endpoint: string; mode: string; input: Record<string, unknown> };
+      let prepared: { endpoint: string; mode: string; tier?: string; input: Record<string, unknown> };
       let body: any;
       try {
         body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
@@ -171,7 +171,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       } catch (error) {
         return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid fal video request' });
       }
-      const { endpoint, input, mode } = prepared;
+      const { endpoint, input, mode, tier } = prepared;
       const estimatedCostUsd = !isH3 ? undefined : estimateH3MaxCost({
         h3MaxMode: mode as H3MaxMode, h3MaxOptions: body.options,
         videoAspectRatio: input.aspect_ratio,
@@ -188,7 +188,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       if (!guard) return;
       if (pending) {
         const { metadata } = pending;
-        const modeMetadata = isOmni ? { omniMode: mode } : isHappyWan ? { happyWanMode: mode } : { h3MaxMode: mode };
+        const modeMetadata = isOmni ? { omniMode: mode } : isHappyWan ? { happyWanMode: mode, ...(tier ? { happyWanTier: tier } : {}) } : { h3MaxMode: mode };
         const claimedMetadata = { ...metadata, h3SubmissionStartedAt: Date.now(), generationProvider: 'fal', videoModel: model, providerModel: endpoint, ...modeMetadata, falEndpoint: endpoint };
         let claim = registry.from('generations').update({ status:'processing', metadata:claimedMetadata })
           .eq('id',body.generationId).eq('user_id',user.id).eq('type','video').eq('status','pending');

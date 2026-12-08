@@ -9,7 +9,7 @@ import { getEvoH3DraftMode, getEvoH3MaxError, normalizeEvoH3Prompt, toEvoH3Mode,
 import { buildMagi2Input, isMagi2PublicUrl, MAGI2_MODEL, MAGI2_ENDPOINTS, MAGI2_LIMITS } from '../lib/video/magi2';
 import { getMagi2Error, getMagi2Images, getMagi2Prompt, isWorkspaceMediaUrl } from '../lib/video/magi2Config';
 import { buildOmniInput, estimateOmniCost, getOmniConfigError, getOmniFrames, getOmniMode, normalizeOmniPrompt, OMNI_MODEL, OMNI_QUEUE_APP, toOmniResolution, type OmniMode, type OmniRequestBody } from '../lib/video/omniFlash';
-import { buildHappyWanInput, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
+import { buildHappyWanInput, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
 import { getPersonGroups, buildPersonIdentityContract } from '../lib/references/personReferences';
 import { getMultilineQuotedPromptPattern } from '../lib/references/referenceTokens';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, DEFAULT_VIDEO_MODEL, VideoAspectRatio, VideoQuality, VideoCost, VideoModelId, VideoOperation, H3GenerationMode, estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../types';
@@ -1019,9 +1019,11 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
   const frames = getHappyWanFrames(referenceImages);
   const isGenerate = mode === 'text_to_video' || mode === 'image_to_video' || mode === 'reference_to_video';
   const extraVideoUrls = mode === 'edit' || mode === 'extend' ? referenceVideos.slice(1).map(video => video.url) : [];
+  const tier = getHappyWanTier(config.happyWanOptions);
   const body: HappyWanRequestBody & { videoModel: typeof HAPPY_WAN_MODEL } = {
     videoModel: HAPPY_WAN_MODEL,
     mode,
+    ...(tier === 'prime' ? { tier: 'prime' as const } : {}),
     prompt: normalizeHappyWanPrompt(config.prompt, mode, referenceImages, referenceVideos, referenceAudios),
     resolution: config.videoQuality,
     ...(isGenerate ? { aspectRatio: config.videoAspectRatio } : {}),
@@ -1661,7 +1663,9 @@ export const logVideoUsage = (prompt: string, count: number, config: GenerationC
     ? MAGI2_ENDPOINTS[mode]
     : evoH3 && (mode === 'text_to_video' || mode === 'image_to_video' || mode === 'reference_to_video')
       ? EVO_H3_ENDPOINTS[toEvoH3Mode(mode)]
-      : videoModel + '-' + mode.replace(/_/g, '-');
+      : videoModel === HAPPY_WAN_MODEL && getHappyWanTier(config.happyWanOptions) === 'prime'
+        ? `${HAPPY_WAN_MODEL}-prime-${mode.replace(/_/g, '-')}`
+        : videoModel + '-' + mode.replace(/_/g, '-');
   logUsage('video_generate', usageModel, prompt, count, {
     videoProvider: config.videoProvider,
     estimatedCost: cost?.usd ?? null,

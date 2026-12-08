@@ -245,3 +245,27 @@ test('Happy Wan in-memory row with all references already present does not trigg
   assert.equal(state.config.audioEnabled, false);
   assert.deepEqual(state.toasts, ['info:Settings Loaded']);
 });
+
+test('Happy Wan Prime History "Use Settings" restores tier from saved options or Prime falEndpoint fallback', async () => {
+  const fromEndpoint = {
+    ...listRow,
+    mediaType: 'video',
+    videoModel: 'happy-wan',
+    generationProvider: 'fal',
+    videoOperation: 'generate',
+    videoQuality: '1080p',
+    videoAspectRatio: '16:9',
+    videoDuration: 5,
+    audioEnabled: true,
+    happyWanOptions: undefined,
+    falEndpoint: 'alibaba/happy-wan/prime/text-to-video',
+    imageGenerationReferenceIds: undefined,
+    referenceImages: [],
+    referenceVideos: [],
+    referenceAudios: [],
+  };
+  const { state, select } = session(async () => fromEndpoint);
+  await select(fromEndpoint);
+  assert.equal(state.config.videoModel, 'happy-wan');
+  assert.deepEqual(state.config.happyWanOptions, { tier: 'prime' });
+});

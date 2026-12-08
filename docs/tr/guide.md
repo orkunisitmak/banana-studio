@@ -93,7 +93,7 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 | MiniMax H3 Max | fal.ai veya EvoLink üzerinden metin, kare ve referanslarla üret. Extend, Lip Sync ve Recast için fal.ai kullan. |
 | Gemini Omni 1.2 Flash | fal.ai üzerinden metin, kare veya referanslarla üret; kaynak videoyu düzenle, uzat veya çözünürlüğünü yükselt. |
 | MAGI-2 | EvoLink üzerinden metin, ilk/son kare veya referanslarla üret. Referans modu tek başına ses de kabul eder. |
-| Happy Wan | fal.ai üzerinden metin, ilk/son kare veya en fazla 70 referansla 45 saniyeye kadar doğal sesli video üret; kaynak videoyu düzenle veya uzat. |
+| Happy Wan | fal.ai üzerinde (**Standard** ve **Prime** katmanlarıyla) metin, ilk/son kare veya en fazla 70 referansla 45 saniyeye kadar doğal sesli video üret; kaynak videoyu düzenle veya uzat. |
 
 **MAGI-2 prompt örnekleri**
 

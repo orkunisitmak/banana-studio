@@ -39,6 +39,13 @@ test('Help Center includes Happy Wan card, prompting guide and copyable examples
   assert.match(html, /480p \$0\.05\/s/);
   assert.match(html, /720p \$0\.10\/s/);
   assert.match(html, /1080p \$0\.20\/s/);
+  assert.match(html, /Prime/);
+  assert.match(html, /480p \$0\.068\/s/);
+  assert.match(html, /720p \$0\.14\/s/);
+  assert.match(html, /1080p \$0\.28\/s/);
+  assert.match(html, /\$0\.0408\/s/);
+  assert.match(html, /\$0\.084\/s/);
+  assert.match(html, /\$0\.168\/s/);
   assert.match(html, /Happy Wan prompt rehberi/);
   assert.match(html, /Extend Video 1:/);
   assert.match(html, /aria-label="Copy Happy Wan · Text to video/);

@@ -14,6 +14,7 @@ import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
 import { isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from '../lib/images/openaiImage';
 import { MAGI2_ENDPOINTS, type Magi2Mode } from '../lib/video/magi2';
 import { videoTaskProvider } from '../lib/video/videoProviderName';
+import { resolveHappyWanTier } from '../lib/video/happyWan';
 
 const DB_NAME = 'NanoGenDB';
 const STORE_NAME = 'images';
@@ -843,7 +844,14 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     mediaType: isVideo ? 'video' : 'image',
     videoModel,
     magi2Mode,
-    happyWanOptions: videoModel === HAPPY_WAN_MODEL ? meta.happyWanOptions : undefined,
+    happyWanOptions: videoModel === HAPPY_WAN_MODEL
+      ? (() => {
+          const tier = resolveHappyWanTier(meta.happyWanOptions, meta.falEndpoint);
+          return meta.happyWanOptions?.tier != null || tier === 'prime'
+            ? { ...meta.happyWanOptions, tier }
+            : meta.happyWanOptions;
+        })()
+      : undefined,
     videoReferenceImageIds: Array.isArray(meta.videoReferenceImageIds) ? meta.videoReferenceImageIds : undefined,
     falSeedanceOptions: meta.falSeedanceOptions,
     falSeedanceResult: meta.falSeedanceResult && { ...meta.falSeedanceResult, lastFrameUrl: resolveMediaReference(meta.falSeedanceResult.lastFrameUrl) },
@@ -935,6 +943,12 @@ const readImagesFromIndexedDb = async (): Promise<GeneratedMedia[]> => {
                  ref.data = createLocalMediaObjectUrl(blob);
                } catch (e) {}
             }
+          }
+        }
+        if (media.videoModel === HAPPY_WAN_MODEL) {
+          const tier = resolveHappyWanTier(media.happyWanOptions, media.falEndpoint);
+          if (media.happyWanOptions?.tier != null || tier === 'prime') {
+            media.happyWanOptions = { ...media.happyWanOptions, tier };
           }
         }
         images.push(media);

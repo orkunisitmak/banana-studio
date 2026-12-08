@@ -41,7 +41,7 @@ const render = (Controls, config) => {
   const dd = globalThis.__dd;
   return { dd, select: (label, value) => { next = null; dd[label].onSelect(value); return next; } };
 };
-const invalid = (dd) => Object.entries(dd).filter(([l, p]) => ['Ratio', 'Quality', 'Duration', 'Added duration', 'Action', 'Model', 'Resolution', 'Aspect Ratio'].includes(l) && p.options && !p.options.some(o => o.value === p.value)).map(([l, p]) => `${l}=${p.value} not in [${p.options.map(o => o.value)}]`);
+const invalid = (dd) => Object.entries(dd).filter(([l, p]) => ['Tier', 'Ratio', 'Quality', 'Duration', 'Added duration', 'Action', 'Model', 'Resolution', 'Aspect Ratio'].includes(l) && p.options && !p.options.some(o => o.value === p.value)).map(([l, p]) => `${l}=${p.value} not in [${p.options.map(o => o.value)}]`);
 
 test('video model/action walks never leave a dropdown holding a value it does not offer', async () => {
   const Controls = await load();
@@ -89,6 +89,8 @@ test('the six logical video models appear only once and controls follow the sele
   assert.equal(omni.Duration.value,'-1');
   assert.ok(omni.Action.options.some(option=>option.value==='upscale'));
   const happyWan = render(fal, { ...base, videoModel: 'happy-wan', videoProvider: 'fal', videoOperation: 'generate', videoQuality: '1080p', videoAspectRatio: 'adaptive', videoDuration: 5 }).dd;
+  assert.deepEqual(happyWan.Tier.options.map(option => option.value), ['standard', 'prime']);
+  assert.equal(happyWan.Tier.value, 'standard');
   assert.deepEqual(happyWan.Action.options.map(option => option.value), ['generate', 'edit', 'extend']);
   assert.deepEqual(happyWan.Ratio.options.map(option => option.value), ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
   assert.deepEqual(happyWan.Quality.options.map(option => option.value), ['480p', '720p', '1080p']);

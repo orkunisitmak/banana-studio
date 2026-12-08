@@ -250,6 +250,39 @@ test('Happy Wan prepares exact request bodies for all five modes and polls its f
   assert.equal(polled.actualCostUsd, 1.5);
 });
 
+test('Happy Wan Prime sends tier: "prime" on all five modes, keeps standard byte-identical, and logs prime usage model', async () => {
+  const start = refImage('start', { isFirstFrame: true });
+  const cases = [
+    ['text_to_video', { videoQuality: '1080p', videoDuration: 5 }, 'alibaba/happy-wan/prime/text-to-video', 1.4],
+    ['image_to_video', { videoQuality: '1080p', videoDuration: 5, referenceImages: [start] }, 'alibaba/happy-wan/prime/image-to-video', 1.4],
+    ['reference_to_video', { videoQuality: '720p', videoDuration: 5, referenceVideos: [refVideo('v1', 5)] }, 'alibaba/happy-wan/prime/reference-to-video', 1.12],
+    ['edit', { videoOperation: 'edit', videoQuality: '1080p', videoDuration: -1, referenceVideos: [refVideo('src', 10)] }, 'alibaba/happy-wan/prime/edit-video', 4.48],
+    ['extend', { videoOperation: 'extend', videoQuality: '1080p', videoDuration: 5, referenceVideos: [refVideo('src', 10)] }, 'alibaba/happy-wan/prime/extend-video', 3.08],
+  ];
+  for (const [mode, overrides, endpoint, expectedUsd] of cases) {
+    reset({ taskId: `hw-prime-${mode}`, endpoint, queueEndpoint: 'alibaba/happy-wan' });
+    const primeDraft = draft({ ...overrides, happyWanOptions: { enableSafetyChecker: true, tier: 'prime' } });
+    const accepted = await runway.createVideoTask(primeDraft);
+    const sent = JSON.parse(fixture.requests[0].options.body);
+    assert.equal(sent.tier, 'prime');
+    assert.equal(sent.mode, mode);
+    assert.equal(accepted.queueEndpoint, 'alibaba/happy-wan');
+    assert.equal(Math.round(accepted.cost.usd * 100) / 100, expectedUsd);
+
+    runway.logVideoUsage(primeDraft.prompt, 1, primeDraft, mode, accepted.cost);
+    assert.equal(fixture.usageLogs.at(-1)[1], `happy-wan-prime-${mode.replace(/_/g, '-')}`);
+
+    // Standard tier must omit the tier key and keep the standard usage model string
+    reset({ taskId: `hw-std-${mode}`, endpoint: endpoint.replace('/prime/', '/'), queueEndpoint: 'alibaba/happy-wan' });
+    const stdDraft = draft({ ...overrides, happyWanOptions: { enableSafetyChecker: true, tier: 'standard' } });
+    await runway.createVideoTask(stdDraft);
+    const stdSent = JSON.parse(fixture.requests[0].options.body);
+    assert.equal('tier' in stdSent, false);
+    runway.logVideoUsage(stdDraft.prompt, 1, stdDraft, mode, undefined);
+    assert.equal(fixture.usageLogs.at(-1)[1], `happy-wan-${mode.replace(/_/g, '-')}`);
+  }
+});
+
 test('Happy Wan rejects invalid drafts before uploading or refreshing references', async () => {
   for (const patch of [
     { videoOperation: 'upscale' },
@@ -450,7 +483,22 @@ test('Happy Wan submits desktop-local workspace media URLs so the local sidecar 
   const t2v = await runway.createVideoTask(draft({ prompt: 'A calm mountain lake at dawn.' }));
   assert.equal(t2v.taskId, 'hw-local-t2v');
   assert.equal(fixture.requests[0].url, '/api/fal-h3-video');
+  assert.equal('tier' in JSON.parse(fixture.requests[0].options.body), false);
 
+  // Desktop-local Prime submit sends tier: 'prime' across all five modes
+  for (const [mode, overrides, endpoint] of [
+    ['text_to_video', { prompt: 'Lake at dawn.' }, 'alibaba/happy-wan/prime/text-to-video'],
+    ['image_to_video', { prompt: 'Move from @FIRST_FRAME.', referenceImages: [{ id: 'start', data: startUrl, mimeType: 'image/png', isFirstFrame: true }] }, 'alibaba/happy-wan/prime/image-to-video'],
+    ['reference_to_video', { prompt: 'Use @VIDEO_1.', referenceVideos: [{ id: 'v1', url: refVidUrl, mimeType: 'video/mp4', duration: 6 }] }, 'alibaba/happy-wan/prime/reference-to-video'],
+    ['edit', { videoOperation: 'edit', prompt: 'Edit @VIDEO_1.', referenceVideos: [{ id: 'src', url: srcVidUrl, mimeType: 'video/mp4', duration: 10 }] }, 'alibaba/happy-wan/prime/edit-video'],
+    ['extend', { videoOperation: 'extend', prompt: 'Extend @VIDEO_1.', referenceVideos: [{ id: 'src', url: srcVidUrl, mimeType: 'video/mp4', duration: 10 }] }, 'alibaba/happy-wan/prime/extend-video'],
+  ]) {
+    reset({ taskId: `hw-local-prime-${mode}`, endpoint, queueEndpoint: 'alibaba/happy-wan' });
+    await runway.createVideoTask(draft({ ...overrides, happyWanOptions: { enableSafetyChecker: true, tier: 'prime' } }));
+    const body = JSON.parse(fixture.requests[0].options.body);
+    assert.equal(body.tier, 'prime');
+    assert.equal(body.mode, mode);
+  }
   // Hosted mode must still pre-validate with buildHappyWanInput and reject non-HTTPS URLs before POST
   delete globalThis.window;
   reset();
@@ -514,6 +562,37 @@ test('Happy Wan pending and stored rows preserve model, options, Auto duration, 
   assert.equal(bare.videoAspectRatio, 'adaptive');
   assert.equal(bare.videoDuration, 5);
   assert.equal(bare.audioEnabled, true);
+
+  // Prime tier round-trips through pending + saved rows and falls back to the saved Prime endpoint
+  reset();
+  assert.equal(await storage.createPendingVideo('hw-prime-job', 'hw-prime-req', 'Prime shot.', {
+    videoModel: 'happy-wan',
+    videoOperation: 'generate',
+    videoAspectRatio: '16:9',
+    videoQuality: '1080p',
+    videoDuration: 5,
+    audioEnabled: true,
+    happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+  }), true);
+  fixture.readRow = fixture.insertedRow;
+  const savedPrime = await storage.getImageById('hw-prime-job', 'user-a');
+  assert.deepEqual(savedPrime.happyWanOptions, { enableSafetyChecker: true, tier: 'prime' });
+
+  fixture.readRow = {
+    id: 'hw-prime-fallback', user_id: 'user-a', type: 'video', prompt: 'Prime without options.tier',
+    url: 'https://storage.example/hw-prime.mp4', image_model: 'happy-wan', created_at: 2, status: 'completed',
+    metadata: { videoModel: 'happy-wan', falEndpoint: 'alibaba/happy-wan/prime/edit-video', happyWanOptions: { enableSafetyChecker: false } },
+  };
+  const fallbackPrime = await storage.getImageById('hw-prime-fallback', 'user-a');
+  assert.deepEqual(fallbackPrime.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
+
+  fixture.readRow = {
+    id: 'hw-prime-malformed', user_id: 'user-a', type: 'video', prompt: 'Prime with malformed options.tier',
+    url: 'https://storage.example/hw-prime-malformed.mp4', image_model: 'happy-wan', created_at: 3, status: 'completed',
+    metadata: { videoModel: 'happy-wan', falEndpoint: 'alibaba/happy-wan/prime/edit-video', happyWanOptions: { enableSafetyChecker: false, tier: 'Prime' } },
+  };
+  const malformedPrime = await storage.getImageById('hw-prime-malformed', 'user-a');
+  assert.deepEqual(malformedPrime.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
 });
 
 test('Happy Wan Enhance selects the Wan 4.0 plain-text guide, passes stills, normalizes tags, and marks audio/ratio changes stale', async t => {
@@ -585,10 +664,31 @@ test('Happy Wan Enhance selects the Wan 4.0 plain-text guide, passes stills, nor
   };
   const recreated = enhance.createRecreateConfig(media, 'gpt-image-2.6-sunburst');
   assert.equal(enhance.isEnhancedPromptStale(recreated), false);
+  assert.equal(enhance.isEnhancedPromptStale({ ...recreated, happyWanOptions: { ...recreated.happyWanOptions, tier: 'prime' } }), false);
   assert.equal(enhance.isEnhancedPromptStale({ ...recreated, audioEnabled: true }), true);
   assert.equal(enhance.isEnhancedPromptStale({ ...recreated, videoAspectRatio: '9:16' }), true);
   assert.equal(enhance.getReferenceImageLimit(recreated), 50);
   assert.equal(enhance.getReferenceImageLimit({ ...recreated, videoOperation: 'edit' }), 50);
+
+  // Recreate preserves saved tier and falls back to Prime when only falEndpoint indicates Prime
+  const recreatedPrime = enhance.createRecreateConfig({
+    ...media,
+    happyWanOptions: { enableSafetyChecker: false, tier: 'prime' },
+    falEndpoint: 'alibaba/happy-wan/prime/text-to-video',
+  }, 'gpt-image-2.6-sunburst');
+  assert.deepEqual(recreatedPrime.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
+  const recreatedFromEndpoint = enhance.createRecreateConfig({
+    ...media,
+    happyWanOptions: undefined,
+    falEndpoint: 'alibaba/happy-wan/prime/extend-video',
+  }, 'gpt-image-2.6-sunburst');
+  assert.deepEqual(recreatedFromEndpoint.happyWanOptions, { tier: 'prime' });
+  const recreatedFromMalformedTier = enhance.createRecreateConfig({
+    ...media,
+    happyWanOptions: { enableSafetyChecker: false, tier: 'Prime' },
+    falEndpoint: 'alibaba/happy-wan/prime/text-to-video',
+  }, 'gpt-image-2.6-sunburst');
+  assert.deepEqual(recreatedFromMalformedTier.happyWanOptions, { enableSafetyChecker: false, tier: 'prime' });
 });
 
 test('Happy Wan Enhance rejects invalid drafts without calling the text model', async t => {

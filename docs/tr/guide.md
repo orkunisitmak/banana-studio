@@ -41,7 +41,7 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
-**AI settings** bölümünde Claude Opus 5.5, GPT-6.2 Sol veya Gemini 4 Hydrogen seç ve düşünme seviyesini ayarla. Başlangıç ayarı Opus 5.5 / Medium'dur. Her modelin desteklediği rotalar [sağlayıcı tablosunda](models.md) yer alır.
+**AI settings** bölümünde Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen veya Gemini 4 Neon seç ve düşünme seviyesini ayarla. Başlangıç ayarı Opus 5.5 / Medium'dur. Her modelin desteklediği rotalar [sağlayıcı tablosunda](models.md) yer alır.
 
 Üretim açıklamaları Türkçe yazsan da İngilizce hazırlanır. Görselde görünmesini istediğin yazılar, özel isimler ve alıntılanan diyaloglar istenen dilde korunur. Tam ifade önemliyse geliştirilmiş promptu gözden geçir.
 
@@ -89,11 +89,11 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 | Aile | Akış |
 | --- | --- |
-| Seedance 2.0 / 2.5 | Metin, kare ve referanslarla üret. Geçişi yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle. Seedance 2.5 Edit/Extend için fal.ai (US) veya EvoLink (Relaxed) gerekir. |
+| Seedance 2.5 | Metin, kare ve referanslarla üret. Geçişi yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle. Edit ve Extend için fal.ai (US) veya EvoLink (Relaxed) gerekir. |
 | MiniMax H3 Max | fal.ai veya EvoLink üzerinden metin, kare ve referanslarla üret. Extend, Lip Sync ve Recast için fal.ai kullan. |
 | Gemini Omni 1.2 Flash | fal.ai üzerinden metin, kare veya referanslarla üret; kaynak videoyu düzenle, uzat veya çözünürlüğünü yükselt. |
 | MAGI-2 | EvoLink üzerinden metin, ilk/son kare veya referanslarla üret. Referans modu tek başına ses de kabul eder. |
-| Happy Wan | fal.ai üzerinden metin, ilk/son kare veya en fazla 70 referansla 45 saniyeye kadar doğal sesli video üret; kaynak videoyu düzenle veya uzat. |
+| Happy Wan | fal.ai üzerinde (**Standard** ve **Prime** katmanlarıyla) metin, ilk/son kare veya en fazla 70 referansla 45 saniyeye kadar doğal sesli video üret; kaynak videoyu düzenle veya uzat. |
 
 **MAGI-2 prompt örnekleri**
 

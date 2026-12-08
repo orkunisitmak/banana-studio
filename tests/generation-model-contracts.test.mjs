@@ -4,14 +4,14 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const bundle = await build({ stdin: { contents: `
-  export { buildFalSeedanceInput as prepare, estimateFalSeedance20Usd } from './src/lib/video/falSeedance25.ts';
+  export { buildFalSeedanceInput as prepare } from './src/lib/video/falSeedance25.ts';
   export { buildEvoH3MaxInput } from './src/lib/video/evoH3Max.ts';
   export { estimateSeedreamCost, getSeedreamCostBounds } from './src/lib/images/seedreamPricing.ts';
   export { buildNanoBananaRequest, getNanoBananaInputError } from './src/lib/images/nanoBanana21.ts';
   export { createRecreateConfig } from './src/lib/gallery/recreateDraft.ts';
   export { VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL } from './src/types.ts';
 `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'esm' });
-const { prepare, estimateFalSeedance20Usd, buildEvoH3MaxInput, estimateSeedreamCost, getSeedreamCostBounds,
+const { prepare, buildEvoH3MaxInput, estimateSeedreamCost, getSeedreamCostBounds,
   buildNanoBananaRequest, getNanoBananaInputError, createRecreateConfig, VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const prompt = 'Walk down the beach.', image = 'https://media.example/start.png', video = 'https://media.example/source.mp4', audio = 'https://media.example/sound.wav';
@@ -27,13 +27,8 @@ test('schema controls and optional prompt semantics are mode-specific', () => {
   assert.equal(max.input.image_urls.length + max.input.video_urls.length + max.input.audio_urls.length, 50);
 });
 
-test('fal 2.0 uses nominal token estimates, never EvoLink rates or a guessed auto duration', () => {
-  const config = { videoDuration: 10, videoQuality: '720p' };
-  const tokens = 1280 * 720 * 24 / 1024;
-  assert.equal(estimateFalSeedance20Usd(config), tokens * 10 * 0.014 / 1000);
-  assert.equal(estimateFalSeedance20Usd({ ...config, referenceVideos: [{ duration: 6 }] }), tokens * 16 * 0.0086016 / 1000);
-  assert.equal(estimateFalSeedance20Usd({ ...config, videoDuration: -1 }), undefined);
-  assert.equal(estimateFalSeedance20Usd({ ...config, referenceVideos: [{}] }), undefined);
+test('retired Seedance 2.0 requests are rejected by fal input preparation', () => {
+  assert.throws(() => prepare(request('text_only', { videoModel: 'seedance-2.0' })), /valid fal Seedance model/i);
 });
 
 test('public pickers have one logical ID per model, not an entry for each provider', () => {
@@ -41,7 +36,7 @@ test('public pickers have one logical ID per model, not an entry for each provid
   assert.deepEqual(IMAGE_MODEL_OPTIONS.filter(option => !hosted(option)).map(({ value }) => value), ['local-image'], 'the desktop-only ComfyUI image model');
   assert.deepEqual(VIDEO_MODEL_OPTIONS.filter(option => !hosted(option)).map(({ value }) => value), ['local-video'], 'the desktop-only ComfyUI video model');
   assert.deepEqual(IMAGE_MODEL_OPTIONS.filter(hosted).map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
-  assert.deepEqual(VIDEO_MODEL_OPTIONS.filter(hosted).map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.0', 'seedance-2.5']);
+  assert.deepEqual(VIDEO_MODEL_OPTIONS.filter(hosted).map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.5']);
 });
 
 test('EvoLink H3 maps its own endpoint, limits and supported fields', () => {
@@ -71,9 +66,11 @@ test('Nano 2.1 requests high thinking; Pro does not override its default', () =>
 
 test('recreate keeps provider-specific controls without changing the logical model', () => {
   const row = { id: 'item', mediaType: 'video', prompt, referenceImages: [], videoOperation: 'generate' };
-  const seedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.0', videoDuration: -1, falSeedanceOptions: { returnLastFrame: true }, generationProvider: 'fal' }, DEFAULT_IMAGE_MODEL);
-  assert.equal(seedance.videoDuration, -1); assert.equal(seedance.videoProvider, 'fal');
-  assert.deepEqual(seedance.falSeedanceOptions, { returnLastFrame: true });
+  const seedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.5', videoDuration: -1, audioEnabled: false, falSeedanceOptions: { returnLastFrame: true, draft: true, codec: 'H265', outputFormat: 'mov', seed: 7 }, generationProvider: 'fal' }, DEFAULT_IMAGE_MODEL);
+  assert.equal(seedance.videoDuration, -1); assert.equal(seedance.videoProvider, 'fal'); assert.equal(seedance.audioEnabled, true);
+  assert.deepEqual(seedance.falSeedanceOptions, { draft: true, outputFormat: 'mov' });
+  const retiredSeedance = createRecreateConfig({ ...row, videoModel: 'seedance-2.0', videoOperation: 'reference_edit', referenceVideos: [{ id: 'v1', url: video, mimeType: 'video/mp4' }], generationProvider: 'evolink' }, DEFAULT_IMAGE_MODEL);
+  assert.equal(retiredSeedance.videoModel, 'seedance-2.5'); assert.equal(retiredSeedance.videoProvider, undefined); assert.equal(retiredSeedance.videoOperation, 'edit');
   const h3 = createRecreateConfig({ ...row, videoModel: 'minimax-h3', generationProvider: 'evolink', h3MaxMode: 'text_to_video', h3MaxOptions: { seed: 0 } }, DEFAULT_IMAGE_MODEL);
   assert.equal(h3.videoProvider, 'evolink'); assert.equal(h3.videoModel, 'minimax-h3'); assert.equal(h3.h3MaxOptions, undefined); assert.equal(h3.videoQuality, '768p');
   const magi = createRecreateConfig({ ...row, videoModel: 'magi-2', generationProvider: 'evolink', magi2Mode: 'image_to_video' }, DEFAULT_IMAGE_MODEL);

@@ -71,4 +71,33 @@ test('gallery details label Happy Wan model, provider, route action and generate
   assert.match(html, />Happy Wan</);
   assert.match(html, />fal\.ai</);
   assert.match(html, />Generated audio<\/div><span[^>]*>Off</);
+
+  const primeFromOptions = video('hw-prime-1', {
+    videoModel: 'happy-wan', generationProvider: 'fal', videoOperation: 'extend', videoQuality: '1080p',
+    videoDuration: 5, audioEnabled: true, happyWanOptions: { enableSafetyChecker: true, tier: 'prime' },
+    falEndpoint: 'alibaba/happy-wan/prime/extend-video',
+  });
+  const primeHtml = renderToStaticMarkup(React.createElement(Gallery, { images: [primeFromOptions], currentFolderId: null, onFolderSelect() {}, selectedImageId: primeFromOptions.id, onImageSelect() {},
+    onClear() {}, onUseAsReference() {}, onRecreate() {}, onDelete() {}, onDeleteMultiple() {}, onMove() {}, onToggleFavorite() {} }));
+  assert.equal(details(primeFromOptions).action, 'Extend');
+  assert.match(primeHtml, />Happy Wan Prime</);
+
+  const primeFromEndpoint = video('hw-prime-2', {
+    videoModel: 'happy-wan', generationProvider: 'fal', videoOperation: 'generate', videoQuality: '1080p',
+    videoDuration: 5, falEndpoint: 'alibaba/happy-wan/prime/reference-to-video',
+  });
+  const primeEndpointHtml = renderToStaticMarkup(React.createElement(Gallery, { images: [primeFromEndpoint], currentFolderId: null, onFolderSelect() {}, selectedImageId: primeFromEndpoint.id, onImageSelect() {},
+    onClear() {}, onUseAsReference() {}, onRecreate() {}, onDelete() {}, onDeleteMultiple() {}, onMove() {}, onToggleFavorite() {} }));
+  assert.equal(details(primeFromEndpoint).action, 'Reference to video');
+  assert.match(primeEndpointHtml, />Happy Wan Prime</);
+
+  const primeFromMalformedTier = video('hw-prime-3', {
+    videoModel: 'happy-wan', generationProvider: 'fal', videoOperation: 'generate', videoQuality: '1080p',
+    videoDuration: 5, happyWanOptions: { enableSafetyChecker: true, tier: 'Prime' },
+    falEndpoint: 'alibaba/happy-wan/prime/text-to-video',
+  });
+  const primeMalformedHtml = renderToStaticMarkup(React.createElement(Gallery, { images: [primeFromMalformedTier], currentFolderId: null, onFolderSelect() {}, selectedImageId: primeFromMalformedTier.id, onImageSelect() {},
+    onClear() {}, onUseAsReference() {}, onRecreate() {}, onDelete() {}, onDeleteMultiple() {}, onMove() {}, onToggleFavorite() {} }));
+  assert.equal(details(primeFromMalformedTier).action, 'Text to video');
+  assert.match(primeMalformedHtml, />Happy Wan Prime</);
 });

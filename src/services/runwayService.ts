@@ -3,13 +3,13 @@ import { videoProviderName } from '../lib/video/videoProviderName';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
 import type { AIProvider, StoredAIProvider } from '../lib/providers';
 import { isSeedanceModel, isSeedanceQuality, seedanceConfigError, seedanceMode, seedanceReferenceDurationError, type SeedanceModel, type SeedanceMode } from '../lib/video/seedance';
-import { buildFalSeedanceInput, estimateFalSeedance20Usd, falSeedanceLimits, falSeedanceReferenceError, falSeedanceReferenceDurationError, FAL_SEEDANCE_20_MODEL, type FalSeedanceModel } from '../lib/video/falSeedance25';
+import { buildFalSeedanceInput, estimateFalSeedance25Usd, falSeedanceLimits, falSeedanceReferenceError, falSeedanceReferenceDurationError, type FalSeedanceModel } from '../lib/video/falSeedance25';
 import { buildEvoH3MaxInput, EVO_H3_ENDPOINTS, EVO_H3_MODEL } from '../lib/video/evoH3Max';
 import { getEvoH3DraftMode, getEvoH3MaxError, normalizeEvoH3Prompt, toEvoH3Mode, EVO_H3_CLIP_MIME } from '../lib/video/evoH3MaxConfig';
 import { buildMagi2Input, isMagi2PublicUrl, MAGI2_MODEL, MAGI2_ENDPOINTS, MAGI2_LIMITS } from '../lib/video/magi2';
 import { getMagi2Error, getMagi2Images, getMagi2Prompt, isWorkspaceMediaUrl } from '../lib/video/magi2Config';
 import { buildOmniInput, estimateOmniCost, getOmniConfigError, getOmniFrames, getOmniMode, normalizeOmniPrompt, OMNI_MODEL, OMNI_QUEUE_APP, toOmniResolution, type OmniMode, type OmniRequestBody } from '../lib/video/omniFlash';
-import { buildHappyWanInput, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
+import { buildHappyWanInput, DEFAULT_HAPPY_WAN_OPTIONS, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
 import { getPersonGroups, buildPersonIdentityContract } from '../lib/references/personReferences';
 import { getMultilineQuotedPromptPattern } from '../lib/references/referenceTokens';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, DEFAULT_VIDEO_MODEL, VideoAspectRatio, VideoQuality, VideoCost, VideoModelId, VideoOperation, H3GenerationMode, estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../types';
@@ -831,23 +831,8 @@ const cleanPromptForVideoModel = (
   });
   if (getPersonGroups(refs).some(group => group.id > 2)) cleaned += `\n${buildPersonIdentityContract(refs, index => `@image${index + 1}`)}`;
 
-  if (videoModel === 'seedance-2.0' && videoOperation === 'reference_edit') {
-    // The July 2026 source-anchored Seedance 2.0 result that users approved
-    // passed a single reference video as the bare @VIDEO token. Preserve that
-    // empirically successful contract for Ref Edit instead of rewriting it to
-    // Seedance 2.5's stricter @video1 syntax.
-    cleaned = cleaned.replace(/@MAIN[_ ]?PERSON/gi, () => personBinding(1, 'the first person'));
-    cleaned = cleaned.replace(/@SECOND[_ ]?PERSON/gi, () => personBinding(2, 'the second person'));
-    cleaned = cleaned.replace(/@REF_IMAGE_(\d+)/gi, (_m, n) => `@image${n}`);
-    cleaned = cleaned.replace(/@VIDEO_(\d+)/gi, (_m, n) => Number(n) === 1 ? '@VIDEO' : `reference video ${n}`);
-    cleaned = cleaned.replace(/@AUDIO_(\d+)/gi, (_m, n) => `@audio${n}`);
-    cleaned = cleaned.replace(/@AUDIO\b/gi, '@audio1');
-    return restoreLiterals(normalizeVideoPromptWhitespace(cleaned));
-  }
-
-  // Seedance 2.5 is stricter than 2.0 here: a bare @VIDEO can be interpreted
-  // as an edit or extension request, while the provider expects @video1,
-  // @video2, and so on.
+  // Seedance 2.5 expects @video1, @video2, and so on; a bare @VIDEO can be
+  // interpreted as an edit or extension request.
   // Keep the stable identity-to-input binding all the way to Seedance. A
   // generic "first/second person" lets the provider average two people when
   // several identity photos are attached; explicit @imageN tags preserve the
@@ -1022,15 +1007,17 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
   const frames = getHappyWanFrames(referenceImages);
   const isGenerate = mode === 'text_to_video' || mode === 'image_to_video' || mode === 'reference_to_video';
   const extraVideoUrls = mode === 'edit' || mode === 'extend' ? referenceVideos.slice(1).map(video => video.url) : [];
+  const tier = getHappyWanTier(config.happyWanOptions);
   const body: HappyWanRequestBody & { videoModel: typeof HAPPY_WAN_MODEL } = {
     videoModel: HAPPY_WAN_MODEL,
     mode,
+    ...(tier === 'prime' ? { tier: 'prime' as const } : {}),
     prompt: normalizeHappyWanPrompt(config.prompt, mode, referenceImages, referenceVideos, referenceAudios),
     resolution: config.videoQuality,
     ...(isGenerate ? { aspectRatio: config.videoAspectRatio } : {}),
     ...(mode !== 'edit' ? { duration: config.videoDuration === -1 ? null : Number(config.videoDuration) } : {}),
     audio: config.audioEnabled !== false,
-    enableSafetyChecker: config.happyWanOptions?.enableSafetyChecker ?? true,
+    enableSafetyChecker: DEFAULT_HAPPY_WAN_OPTIONS.enableSafetyChecker,
     ...(mode === 'image_to_video' ? {
       ...(frames.start ? { startImageUrl: frames.start.data } : {}),
       ...(frames.end ? { endImageUrl: frames.end.data } : {}),
@@ -1187,19 +1174,18 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
   if (!owner) throw new Error('Sign in before submitting a fal video.');
   const { referenceImages: images, referenceVideos: videos = [], referenceAudios: audios = [], videoOperation: operation } = config;
   if (operation === 'upscale') throw new Error('Seedance does not support Upscale.');
+  if (operation === 'reference_edit') throw new Error('Ref Edit is no longer supported. Use Video Edit with Seedance 2.5.');
   const mode = seedanceMode(images, videos, audios, operation);
   const setupError = getSeedanceFrameError(images, videos.length, audios.length, operation)
     || falSeedanceReferenceError(mode, images.length, videos.length, audios.length, model)
     || falSeedanceReferenceDurationError(mode, 'video', videos.map(ref => getKnownVideoDuration(ref.duration)), model)
     || falSeedanceReferenceDurationError(mode, 'audio', audios.map(ref => getKnownVideoDuration(ref.duration)), model);
   if (setupError) throw new Error(setupError);
-  if (operation === 'reference_edit' && (model !== 'seedance-2.0' || !videos.length)) throw new Error('Ref Edit needs Seedance 2.0 and a source video.');
   // Validate person bindings before uploading reference files.
   const continuations = operation === 'generate' ? videos.flatMap((video,i) => video.isContinuation ? ['@Video'+(i+1)] : []) : [];
-  const intent = operation === 'reference_edit' ? 'Edit @Video1 as the source footage; preserve anything not requested to change. '
-    : continuations.length ? 'Continue seamlessly from '+continuations.join(' and ')+' (the previous shot). ' : '';
+  const intent = continuations.length ? 'Continue seamlessly from '+continuations.join(' and ')+' (the previous shot). ' : '';
   const prompt = mode === 'image_to_video' ? config.prompt.trim() && prepareSeedanceFramePrompt(config.prompt, images)
-    : intent + cleanPromptForVideoModel(config.prompt, model, images, operation === 'reference_edit' ? 'generate' : operation);
+    : intent + cleanPromptForVideoModel(config.prompt, model, images, operation);
   const referenceImages = await Promise.all(images.map(async (ref, i) => {
     if (!ref.data) throw new Error(`Restore Image ${i + 1} before generating.`);
     if (!isHttpUrl(ref.data) && ref.data.length - (ref.data.indexOf(',') + 1) > 4 * Math.ceil(limits.imageMB * 1024 * 1024 / 3))
@@ -1218,7 +1204,7 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
       const source = await fetch(url);
       if (!source.ok) throw new Error(`Could not read ${label}.`);
       let blob = await source.blob();
-      if (kind === 'audio') blob = await prepareReferenceAudio(blob, label, model === FAL_SEEDANCE_20_MODEL ? 0 : 1.8, limits.referenceSeconds);
+      if (kind === 'audio') blob = await prepareReferenceAudio(blob, label, 1.8, limits.referenceSeconds);
       size = blob.size;
       mimeType = blob.type || mimeType;
       const maxMB = kind === 'video' ? limits.videoMB : limits.audioMB;
@@ -1246,14 +1232,12 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
   const orderedImages = mode === 'image_to_video'
     ? [referenceImages.find(ref => ref.isFirstFrame)!, ...referenceImages.filter(ref => ref.isLastFrame)]
     : referenceImages;
-  const { seed, task, draft, outputFormat, ...options } = config.falSeedanceOptions || {};
+  const { draft, outputFormat } = config.falSeedanceOptions || {};
   const body = {
-    ...options, provider: 'fal', videoModel: model, mode, prompt, duration: mode === 'video_edit' ? -1 : config.videoDuration,
-    quality: config.videoQuality, aspectRatio: config.videoAspectRatio, generateAudio: config.audioEnabled !== false,
-    ...(model !== FAL_SEEDANCE_20_MODEL ? { draft, outputFormat,
-      ...(mode === 'reference_to_video' ? { task } : {}),
-      ...(mode !== 'text_only' && mode !== 'image_to_video' ? { seed } : {}),
-    } : {}),
+    provider: 'fal', videoModel: model, mode, prompt, duration: mode === 'video_edit' ? -1 : config.videoDuration,
+    quality: config.videoQuality, aspectRatio: config.videoAspectRatio, generateAudio: true,
+    bitrateMode: 'high' as const, codec: 'H264' as const, returnLastFrame: false,
+    draft, outputFormat,
     imageUrls: orderedImages.map(ref => ref.data), videoUrls: referenceVideos.map(ref => ref.url), audioUrls: referenceAudios.map(ref => ref.url),
     videoDurations: referenceVideos.map(ref => ref.duration), audioDurations: referenceAudios.map(ref => ref.duration),
     mediaMetadata: {
@@ -1266,8 +1250,16 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
   const refs = { referenceImages, referenceVideos, referenceAudios };
   if (!usesDesktopMedia(refs)) buildFalSeedanceInput(body);
   const accepted = await submitVideo('/api/seedance-video', body, refs, owner, context);
-  const usd = model === FAL_SEEDANCE_20_MODEL ? estimateFalSeedance20Usd({ videoQuality: body.quality, videoDuration: body.duration, referenceVideos }) : undefined;
-  return { ...accepted, provider: 'fal' as const, cost: usd === undefined ? undefined : {usd, source:'published_estimate' as const}, mode, ...refs };
+  const estimatedUsd = estimateFalSeedance25Usd({
+    videoQuality: config.videoQuality,
+    videoDuration: mode === 'video_edit' ? -1 : config.videoDuration,
+    videoOperation: operation,
+    falSeedanceOptions: { draft },
+    referenceVideos,
+  });
+  return { ...accepted, provider: 'fal' as const,
+    cost: estimatedUsd != null ? { usd: estimatedUsd, source: 'published_estimate' as const } : undefined,
+    mode, ...refs };
 }
 
 /** Every Max route uses its own media contract; no Seedance extraction or
@@ -1356,18 +1348,11 @@ export const createVideoTask = async (
     const error = getSeedanceFrameError(referenceImages, refVids.length, refAudios.length, videoOperation);
     if (error) throw new Error(error);
   }
-  if (videoOperation === 'reference_edit' && videoModel !== 'seedance-2.0') {
-    throw new Error('Ref Edit is available only for Seedance 2.0. Use Video Edit with Seedance 2.5.');
-  }
-  if ((videoOperation === 'edit' || videoOperation === 'extend') && videoModel !== 'seedance-2.5') {
-    throw new Error('Video Edit and Video Extend require Seedance 2.5.');
+  if (videoOperation === 'reference_edit') {
+    throw new Error('Ref Edit is no longer supported. Use Video Edit with Seedance 2.5.');
   }
   if (videoOperation !== 'generate' && refVids.length === 0) {
-    const operationLabel = videoOperation === 'reference_edit'
-      ? 'Ref Edit'
-      : videoOperation === 'edit'
-        ? 'Edit'
-        : 'Extend';
+    const operationLabel = videoOperation === 'edit' ? 'Edit' : 'Extend';
     throw new Error(`Video ${operationLabel} requires at least one source video.`);
   }
 
@@ -1377,7 +1362,6 @@ export const createVideoTask = async (
     videoModel, mode: determineMode(referenceImages, refVids, refAudios, videoOperation),
     duration: videoOperation === 'edit' ? -1 : videoDuration, quality: videoQuality, aspectRatio: videoAspectRatio,
     imageUrls: referenceImages.map(() => ''), videoUrls: refVids.map(() => ''), audioUrls: refAudios.map(() => ''),
-    referenceEditMode: videoOperation === 'reference_edit',
   });
   if (routeError) throw new Error(routeError);
 
@@ -1389,7 +1373,7 @@ export const createVideoTask = async (
 
   // Audio size, format and length checks are cheap; run them before the paid
   // fal.ai source-video scaling that prepareReferenceVideos can submit.
-  const maximumReferenceDuration = videoModel === 'seedance-2.5' ? 30 : 15;
+  const maximumReferenceDuration = 30;
   const audioUrls = await Promise.all(refAudios.map((a, i) =>
     resolveReferenceMediaUrl(a.url, a.mimeType, `reference audio ${i + 1}`, 'vref_audio', 'mp3', 'audio', 2, maximumReferenceDuration)
   ));
@@ -1468,8 +1452,6 @@ export const createVideoTask = async (
     : 'forward';
   const operationPrefix = videoOperation === 'edit'
     ? 'Edit @video1 as follows: '
-    : videoOperation === 'reference_edit'
-      ? `Use @VIDEO_1 as the primary source footage and visual source of truth for a source-anchored edit in ${videoAspectRatio === 'adaptive' ? 'a composition faithful to the source' : `${videoAspectRatio} framing`}. Preserve the source action, sequence, visible people and identity, clothing, environment, lighting, and camera language unless the requested change explicitly says otherwise. Apply only the requested changes to the source footage. `
     : videoOperation === 'extend'
       ? `Extend @video1 ${extendDirection} seamlessly: `
       : '';
@@ -1508,7 +1490,6 @@ export const createVideoTask = async (
         quality: videoQuality,
         aspectRatio: videoAspectRatio,
         generateAudio: audioEnabled !== false,
-        ...(videoOperation === 'reference_edit' ? { referenceEditMode: true } : {}),
         ...(videoOperation === 'edit' ? { editSourcePreparationVersion: 1 } : {}),
         ...(context?.id ? { generationId: context.id } : {}),
       };
@@ -1686,7 +1667,9 @@ export const logVideoUsage = (prompt: string, count: number, config: GenerationC
     ? MAGI2_ENDPOINTS[mode]
     : evoH3 && (mode === 'text_to_video' || mode === 'image_to_video' || mode === 'reference_to_video')
       ? EVO_H3_ENDPOINTS[toEvoH3Mode(mode)]
-      : videoModel + '-' + mode.replace(/_/g, '-');
+      : videoModel === HAPPY_WAN_MODEL && getHappyWanTier(config.happyWanOptions) === 'prime'
+        ? `${HAPPY_WAN_MODEL}-prime-${mode.replace(/_/g, '-')}`
+        : videoModel + '-' + mode.replace(/_/g, '-');
   logUsage('video_generate', usageModel, prompt, count, {
     videoProvider: config.videoProvider,
     estimatedCost: cost?.usd ?? null,

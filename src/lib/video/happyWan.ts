@@ -1,10 +1,15 @@
 /**
- * Happy Wan (Alibaba Wan 4.0) on fal. Contracts verified 2026-12-07 against:
+ * Happy Wan (Alibaba Wan 4.0) on fal (Standard & Prime tiers). Contracts verified 2026-12-08 against:
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/text-to-video
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/image-to-video
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/reference-to-video
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/edit-video
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/extend-video
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/text-to-video
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/image-to-video
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/reference-to-video
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/edit-video
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/extend-video
  */
 import type { GenerationConfig, ReferenceAudio, ReferenceImage, ReferenceVideo, VideoCost, VideoOperation, VideoQuality } from '../../types.js';
 import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.ts';
@@ -12,10 +17,18 @@ import { exceedsCharacterLimit } from './providerTextLimits.ts';
 
 export const HAPPY_WAN_MODEL = 'happy-wan' as const;
 export const HAPPY_WAN_LABEL = 'Happy Wan';
+export const HAPPY_WAN_PRIME_LABEL = 'Happy Wan Prime';
 /** fal serves status/result for every route from the parent queue app. */
 export const HAPPY_WAN_QUEUE_APP = 'alibaba/happy-wan';
 
 export type HappyWanMode = 'text_to_video' | 'image_to_video' | 'reference_to_video' | 'edit' | 'extend';
+export type HappyWanTier = 'standard' | 'prime';
+
+/** Composer options, Standard first (default). */
+export const HAPPY_WAN_TIERS: { label: string; value: HappyWanTier }[] = [
+  { label: 'Standard', value: 'standard' },
+  { label: 'Prime', value: 'prime' },
+];
 
 export const HAPPY_WAN_ENDPOINTS: Record<HappyWanMode, string> = {
   text_to_video: 'alibaba/happy-wan/text-to-video',
@@ -23,6 +36,39 @@ export const HAPPY_WAN_ENDPOINTS: Record<HappyWanMode, string> = {
   reference_to_video: 'alibaba/happy-wan/reference-to-video',
   edit: 'alibaba/happy-wan/edit-video',
   extend: 'alibaba/happy-wan/extend-video',
+};
+
+export const HAPPY_WAN_PRIME_ENDPOINTS: Record<HappyWanMode, string> = {
+  text_to_video: 'alibaba/happy-wan/prime/text-to-video',
+  image_to_video: 'alibaba/happy-wan/prime/image-to-video',
+  reference_to_video: 'alibaba/happy-wan/prime/reference-to-video',
+  edit: 'alibaba/happy-wan/prime/edit-video',
+  extend: 'alibaba/happy-wan/prime/extend-video',
+};
+
+/** All ten endpoint ids (standard then Prime) for allow-lists. */
+export const HAPPY_WAN_ALL_ENDPOINTS: readonly string[] = [
+  ...Object.values(HAPPY_WAN_ENDPOINTS),
+  ...Object.values(HAPPY_WAN_PRIME_ENDPOINTS),
+];
+
+export const getHappyWanEndpoint = (mode: HappyWanMode, tier: HappyWanTier = 'standard'): string =>
+  tier === 'prime' ? HAPPY_WAN_PRIME_ENDPOINTS[mode] : HAPPY_WAN_ENDPOINTS[mode];
+
+const ENDPOINT_LOOKUP = new Map<string, { mode: HappyWanMode; tier: HappyWanTier }>([
+  ...(Object.entries(HAPPY_WAN_ENDPOINTS) as [HappyWanMode, string][]).map(
+    ([mode, endpoint]): [string, { mode: HappyWanMode; tier: HappyWanTier }] => [endpoint, { mode, tier: 'standard' }],
+  ),
+  ...(Object.entries(HAPPY_WAN_PRIME_ENDPOINTS) as [HappyWanMode, string][]).map(
+    ([mode, endpoint]): [string, { mode: HappyWanMode; tier: HappyWanTier }] => [endpoint, { mode, tier: 'prime' }],
+  ),
+]);
+
+/** Mode and tier of a saved fal endpoint id; undefined for anything that is not one of the ten. */
+export const parseHappyWanEndpoint = (endpoint: unknown): { mode: HappyWanMode; tier: HappyWanTier } | undefined => {
+  if (typeof endpoint !== 'string') return undefined;
+  const match = ENDPOINT_LOOKUP.get(endpoint);
+  return match ? { ...match } : undefined;
 };
 
 export const HAPPY_WAN_MODE_LABELS: Record<HappyWanMode, string> = {
@@ -60,18 +106,43 @@ export const HAPPY_WAN_LIMITS = {
   prompt: 20000,
 } as const;
 
-// fal per-second pricing, charged at the output resolution (output + billed input video seconds).
-// Audio, frames and reference images incur no additional charge.
-export const HAPPY_WAN_PRICE_PER_SECOND: Record<'480p' | '720p' | '1080p', number> = {
-  '480p': 0.05,
-  '720p': 0.10,
-  '1080p': 0.20,
+// fal list prices per second, charged at the output resolution (output + billed input video seconds).
+// Prime input video is billed at 60% of the output rate. Audio, frames and reference images are free.
+export const HAPPY_WAN_PRICING: Record<HappyWanTier, {
+  output: Record<'480p' | '720p' | '1080p', number>;
+  inputVideo: Record<'480p' | '720p' | '1080p', number>;
+}> = {
+  standard: {
+    output: { '480p': 0.05, '720p': 0.10, '1080p': 0.20 },
+    inputVideo: { '480p': 0.05, '720p': 0.10, '1080p': 0.20 },
+  },
+  prime: {
+    output: { '480p': 0.068, '720p': 0.14, '1080p': 0.28 },
+    inputVideo: { '480p': 0.0408, '720p': 0.084, '1080p': 0.168 },
+  },
 };
 
 export interface HappyWanOptions {
   enableSafetyChecker: boolean;
+  tier: HappyWanTier;
 }
-export const DEFAULT_HAPPY_WAN_OPTIONS: HappyWanOptions = { enableSafetyChecker: true };
+export const DEFAULT_HAPPY_WAN_OPTIONS: HappyWanOptions = { enableSafetyChecker: false, tier: 'standard' };
+
+/** 'prime' only for the exact string 'prime'; anything else (undefined, unknown) is 'standard'. */
+export const getHappyWanTier = (options?: Partial<HappyWanOptions> | null): HappyWanTier =>
+  options?.tier === 'prime' ? 'prime' : 'standard';
+
+/** Tier of a saved Happy Wan item: a valid saved tier wins, then the tier of its fal endpoint, then Standard. */
+export const resolveHappyWanTier = (
+  options: { tier?: unknown } | null | undefined,
+  falEndpoint?: string | null,
+): HappyWanTier =>
+  options?.tier === 'prime' || options?.tier === 'standard'
+    ? options.tier
+    : parseHappyWanEndpoint(falEndpoint)?.tier ?? 'standard';
+
+export const getHappyWanLabel = (tier: HappyWanTier = 'standard'): string =>
+  tier === 'prime' ? HAPPY_WAN_PRIME_LABEL : HAPPY_WAN_LABEL;
 
 /** WAV/MP3 audio and MP4/MOV video MIME checks for attachments. */
 export const HAPPY_WAN_CLIP_MIME = {
@@ -136,6 +207,10 @@ const clipMimeMatches = (mime: string | undefined, pattern: RegExp): boolean =>
 export const getHappyWanConfigError = (config: HappyWanConfig): string | null => {
   if (config.videoOperation && !['generate', 'edit', 'extend'].includes(config.videoOperation)) {
     return 'Happy Wan supports Generate, Edit, and Extend.';
+  }
+  const rawTier = config.happyWanOptions?.tier;
+  if (rawTier !== undefined && rawTier !== 'standard' && rawTier !== 'prime') {
+    return 'Choose Standard or Prime for Happy Wan.';
   }
   const mode = getHappyWanMode(config);
   const images = config.referenceImages || [];
@@ -259,7 +334,8 @@ export const getHappyWanConfigError = (config: HappyWanConfig): string | null =>
 export const estimateHappyWanCost = (config: HappyWanConfig): VideoCost | null => {
   if (!isHappyWanQuality(config.videoQuality)) return null;
   const mode = getHappyWanMode(config);
-  const rate = HAPPY_WAN_PRICE_PER_SECOND[config.videoQuality];
+  const tier = getHappyWanTier(config.happyWanOptions);
+  const pricing = HAPPY_WAN_PRICING[tier];
   const videos = config.referenceVideos || [];
 
   const positiveDuration = (value?: number): number | null =>
@@ -284,7 +360,8 @@ export const estimateHappyWanCost = (config: HappyWanConfig): VideoCost | null =
     }
   }
 
-  return { usd: rate * (outputSeconds + billedInputSeconds), source: 'published_estimate' };
+  const usd = pricing.output[config.videoQuality] * outputSeconds + pricing.inputVideo[config.videoQuality] * billedInputSeconds;
+  return { usd: Math.round(usd * 1e4) / 1e4, source: 'published_estimate' };
 };
 
 const imagePersonId = (ref: ReferenceImage): number | undefined => {
@@ -351,6 +428,7 @@ export const normalizeHappyWanPrompt = (
 /** Client → server body (camelCase). The server never trusts it: buildHappyWanInput whitelists every field. */
 export type HappyWanRequestBody = {
   mode: HappyWanMode;
+  tier?: HappyWanTier;
   prompt: string;
   resolution: string;
   aspectRatio?: string;
@@ -396,11 +474,15 @@ const parseDuration = (value: unknown): number | null => {
 /** Server admission: map the whitelisted body onto the exact fal schema; throws Error with a user-facing message. */
 export const buildHappyWanInput = (
   body: HappyWanRequestBody,
-): { endpoint: string; mode: HappyWanMode; input: Record<string, unknown> } => {
+): { endpoint: string; mode: HappyWanMode; tier: HappyWanTier; input: Record<string, unknown> } => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid Happy Wan request.');
   const mode = body.mode;
   if (!Object.prototype.hasOwnProperty.call(HAPPY_WAN_ENDPOINTS, mode)) throw new Error('Unsupported Happy Wan action.');
-
+  const rawTier: unknown = body.tier;
+  if (rawTier !== undefined && rawTier !== 'standard' && rawTier !== 'prime') {
+    throw new Error('Choose Standard or Prime for Happy Wan.');
+  }
+  const tier: HappyWanTier = rawTier === 'prime' ? 'prime' : 'standard';
   if (typeof body.prompt !== 'string' || !body.prompt.trim() || exceedsCharacterLimit(body.prompt, HAPPY_WAN_LIMITS.prompt)) {
     throw new Error('Prompt must contain 1–20,000 characters.');
   }
@@ -481,5 +563,5 @@ export const buildHappyWanInput = (
     }
   }
 
-  return { endpoint: HAPPY_WAN_ENDPOINTS[mode], mode, input };
+  return { endpoint: getHappyWanEndpoint(mode, tier), mode, tier, input };
 };

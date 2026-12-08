@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const state = { userId: 'user-1', local: false, rpc: [] };
 globalThis.__providerPreferences = state;
-const bundle = await build({ stdin: { contents: "export { saveProviderPreference, getProviderPreferences, saveWorkspaceProviderPolicy, readProviderSettings } from './src/services/providerRouting'; export { admitProvider } from './api/_lib/providerConfiguration';",
+const bundle = await build({ stdin: { contents: "export { saveProviderPreference, getProviderPreferences, saveWorkspaceProviderPolicy, readProviderSettings } from './src/services/providerRouting'; export { admitProvider } from './api/_lib/providerConfiguration'; export { isProviderChoice } from './src/lib/providers';",
   resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'preferences', setup(b) {
     b.onResolve({ filter: /\/authService$|\/config\/runtimeConfig$|\/auth\.js$/ }, args => ({ path: args.path, namespace: 'fixture' }));
@@ -16,7 +16,7 @@ const bundle = await build({ stdin: { contents: "export { saveProviderPreference
         rpc: (name, args) => ({abortSignal: async () => f.query(name, args)})
       }; export const createUserScopedClient = () => supabase;` }));
   } }] });
-const { saveProviderPreference, getProviderPreferences, saveWorkspaceProviderPolicy, readProviderSettings, admitProvider } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const { saveProviderPreference, getProviderPreferences, saveWorkspaceProviderPolicy, readProviderSettings, admitProvider, isProviderChoice } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
 function setup(t) {
   Object.assign(state, { userId: 'user-1', local: false, rpc: [] });
@@ -136,6 +136,13 @@ test('paid admission fails closed on Off, changed routes or unreadable account s
   state.accounts['user-1']['gemini-4-hydrogen'] = 'gemini';
   state.policy['gemini-4-hydrogen'] = 'fal';
   assert.equal(await admitProvider({},res,'gemini-4-hydrogen','gemini','youtube'),null); assert.equal(res.code,409);
+  for (const route of ['fal', 'evolink', 'gemini', 'openrouter']) {
+    state.accounts['user-1']['gemini-4-neon'] = route;
+    assert.equal(isProviderChoice('gemini-4-neon', route), true);
+  }
+  assert.equal(isProviderChoice('gemini-4-neon', 'auto'), true);
+  assert.equal(isProviderChoice('gemini-4-neon', 'off'), true);
+  assert.equal(isProviderChoice('gemini-4-neon', 'openai'), false);
   process.env.FAL_ENABLED = 'false';
   assert.equal(await admitProvider({},res,'seedance-2.5','fal'),null); assert.equal(res.code,503);
   assert.equal(res.body.code,'PROVIDER_ADMISSION_REJECTED'); assert.equal(res.body.providerRequestSent,false);

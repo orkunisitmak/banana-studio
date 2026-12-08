@@ -11,7 +11,7 @@ import { startTextPreferencesSync } from './services/textPreferencesService';
 import { AdminPanel } from './components/AdminPanel';
 import { useToast } from './components/Toast';
 import { LOCAL_NOTIFY_EVENT, type LocalNotice } from './lib/localModels/localActivity';
-import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, isEnhancedPromptStale } from './types';
+import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
 import { resumeOpenAIImage, recoverOpenAIImage } from './services/openaiImageService';
@@ -27,7 +27,7 @@ import { videoDraftError } from './lib/video/videoDraftValidation';
 import { isFalSeedanceModel, falSeedanceLimits } from './lib/video/falSeedance25';
 import { getMagi2Limits } from './lib/video/magi2Config';
 import { OMNI_MODEL, OMNI_LIMITS } from './lib/video/omniFlash';
-import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, HAPPY_WAN_MODEL } from './lib/video/happyWan';
+import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, getHappyWanTier, HAPPY_WAN_MODEL } from './lib/video/happyWan';
 import { EVO_H3_CAPABILITIES } from './lib/video/evoH3Max';
 import { getEvoH3DraftMode } from './lib/video/evoH3MaxConfig';
 import { isSeedreamEndpoint, SEEDREAM_MODEL } from './lib/images/seedream55';
@@ -38,7 +38,7 @@ import { H3_MAX_CAPABILITIES } from './lib/video/h3Max';
 import { getH3MaxMode } from './lib/video/h3MaxConfig';
 import { parseErrorMessage } from './services/generationErrors';
 import { mergePersonReferenceInputs } from './lib/references/personReferences';
-import { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences } from './lib/gallery/recreateDraft';
+import { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences, sanitizeFalSeedanceOptions } from './lib/gallery/recreateDraft';
 import { resolveImageDraft } from './lib/images/imageDraftValidation';
 import { prepareProtectedImageSource, finishProtectedImageEdit } from './services/imageEditService';
 import { getGalleryEditSourceId } from './lib/gallery/galleryEditJobs';
@@ -351,13 +351,19 @@ const AuthorizedWorkspace: React.FC<{
 
         const normalizedTemplates = (savedTemplates || []).map(template => {
           const imageModel = resolveImageModel(template.config?.imageModel);
+          const videoModel = template.config?.videoModel ? getActiveVideoModel(template.config.videoModel) : template.config?.videoModel;
+          const videoOperation = template.config?.videoOperation === 'reference_edit'
+            ? ((template.config.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+            : (template.config?.videoOperation || 'generate');
           return {
             ...template,
             config: {
               ...template.config,
               imageModel,
               imageProvider: imageModel === template.config?.imageModel ? template.config?.imageProvider : undefined,
-              videoOperation: template.config?.videoOperation || 'generate',
+              videoModel,
+              videoProvider: videoModel === template.config?.videoModel ? template.config?.videoProvider : undefined,
+              videoOperation,
               videoPromptExpansionMode: template.config?.videoPromptExpansionMode || 'balanced',
             },
           };
@@ -953,8 +959,8 @@ const AuthorizedWorkspace: React.FC<{
       const magi2Mode = config.videoModel === 'magi-2' ? config.magi2Mode || 'text_only' : undefined;
       const h3MaxMode = isEvoH3 ? getEvoH3DraftMode(config) : isH3 ? getH3MaxMode(config) : undefined;
       const h3MaxOptions = isH3 && !isEvoH3 ? config.h3MaxOptions : undefined;
-      const falSeedanceOptions = isFalSeedance ? config.falSeedanceOptions : undefined;
-      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions } : undefined;
+      const falSeedanceOptions = isFalSeedance ? sanitizeFalSeedanceOptions(config.falSeedanceOptions) : undefined;
+      const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, enableSafetyChecker: false, tier: getHappyWanTier(config.happyWanOptions) } : undefined;
       const requestedVideoDuration = !isH3 && (config.videoOperation === 'edit' || config.videoOperation === 'upscale') ? -1 : config.videoDuration;
       const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
       const requestedVideoAspectRatio = isEvoH3 ? h3MaxMode === 'image_to_video' ? 'adaptive' : config.videoAspectRatio : h3MaxMode
@@ -985,7 +991,7 @@ const AuthorizedWorkspace: React.FC<{
         videoAspectRatio: requestedVideoAspectRatio,
         videoQuality: config.videoQuality,
         videoDuration: requestedVideoDuration,
-        audioEnabled: isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
+        audioEnabled: isFalSeedance ? true : isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
         videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
         h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
         generationStartedAt: genStart,
@@ -1940,8 +1946,13 @@ const AuthorizedWorkspace: React.FC<{
   const handleSelectTemplate = (template: Template) => {
     try {
       const imageModel = resolveImageModel(template.config.imageModel ?? config.imageModel);
+      const videoModel = getActiveVideoModel(template.config.videoModel ?? config.videoModel);
+      const videoProvider = videoModel === (template.config.videoModel ?? config.videoModel) ? template.config.videoProvider : undefined;
+      const videoOperation = template.config.videoOperation === 'reference_edit'
+        ? ((template.config.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+        : template.config.videoOperation;
       const merged = mergePersonReferenceInputs(template.config.referenceImages || [], config.referenceImages || [], template.config.prompt, config.prompt, template.config.personGroups, config.personGroups);
-      const target = { ...template.config, imageModel, referenceImages: merged.references };
+      const target = { ...template.config, imageModel, videoModel, videoProvider, videoOperation, referenceImages: merged.references };
       const limit = getReferenceImageLimit(target);
       if (merged.references.length > limit) throw new Error(`Bu şablonla toplam ${merged.references.length} referans oluyor. Önce referans sayısını ${limit} veya altına indir.`);
       recreateLoadIdRef.current += 1;
@@ -1962,6 +1973,9 @@ const AuthorizedWorkspace: React.FC<{
         referenceImages: merged.references,
         personGroups: merged.personGroups,
         imageModel,
+        videoModel,
+        videoProvider,
+        videoOperation,
         count: config.count
       });
       setPromptLoadVersion(version => version + 1);

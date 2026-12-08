@@ -72,9 +72,9 @@ test('fal receives selected Seedance schema and authenticated owner, never clien
   assert.equal(result.status, 200);
   const [[url, input]] = result.requests;
   assert.equal(url, 'https://queue.fal.run/bytedance/seedance-2.5/us/reference-to-video');
-  assert.deepEqual(input, { prompt: 'a fox', resolution: '4k', duration: '5', aspect_ratio: '16:9', generate_audio: true, draft: false, return_last_frame: true, codec: 'H265', output_format: 'mov', end_user_id: 'u1', task: 'reference', image_urls: body.imageUrls, seed: 0 });
+  assert.deepEqual(input, { prompt: 'a fox', resolution: '4k', duration: '5', aspect_ratio: '16:9', generate_audio: true, bitrate_mode: 'high', draft: false, return_last_frame: true, codec: 'H265', output_format: 'mov', end_user_id: 'u1', task: 'reference', image_urls: body.imageUrls, seed: 0 });
   assert.equal(result.usage.value.estimated_cost, null);
-  const invalid = await submit({ ...body, provider: 'fal', videoModel: 'seedance-2.0', draft: true });
+  const invalid = await submit({ ...body, provider: 'fal', videoModel: 'seedance-2.0', draft: false });
   assert.deepEqual([invalid.status, invalid.billed], [400, 0]);
 });
 
@@ -113,7 +113,7 @@ test('logical video IDs dispatch to their selected native routes only after refe
   try {
     for (const [videoModel,provider,opts,route,mode] of [
       ['seedance-2.5','fal',{},'/api/seedance-video','text_only'],
-      ['seedance-2.0','openrouter',{},'/api/seedance-video','text_only'],
+      ['seedance-2.5','openrouter',{},'/api/seedance-video','text_only'],
       ['minimax-h3','fal',{h3MaxMode:'text_to_video',videoQuality:'768p'},'/api/fal-h3-video','text_to_video'],
       ['minimax-h3','evolink',{h3MaxMode:'text_to_video',videoQuality:'768p'},'/api/evolink-generate','text_only'],
       ['magi-2','evolink',{magi2Mode:'text_only',videoQuality:'1080p'},'/api/evolink-generate','text_only'],
@@ -133,4 +133,53 @@ test('logical video IDs dispatch to their selected native routes only after refe
       assert.deepEqual(events,['save','post']);
     }
   } finally { globalThis.fetch=realFetch; delete globalThis.__route; }
+});
+
+test('fal Seedance 2.5 computes official US token estimates, omits removed controls from client payloads, and returns estimated cost', async () => {
+  const { estimateFalSeedance25Usd, estimateFalSeedance25RangeUsd } = await import('../src/lib/video/falSeedance25.ts');
+  const t480 = (864 * 496 * 24) / 1024;
+  const t720 = (1280 * 720 * 24) / 1024;
+  const t1080 = (1920 * 1080 * 24) / 1024;
+  const t4k = (3840 * 2160 * 24) / 1024;
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '480p', videoDuration: 5 }), Math.round(((t480 * 5 * 0.0214) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: 10 }), Math.round(((t720 * 10 * 0.0214) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '1080p', videoDuration: 5, referenceVideos: [{ duration: 5 }] }), Math.round(((t1080 * 10 * 0.0140) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '4K', videoDuration: 5 }), Math.round(((t4k * 5 * 0.0094) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '4K', videoDuration: 5, falSeedanceOptions: { draft: true } }), Math.round(((t480 * 5 * 0.0214) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: 5, videoOperation: 'extend', referenceVideos: [{ duration: 60 }] }), Math.round(((t720 * (30.2 + 5) * 0.0128) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: -1, videoOperation: 'edit', referenceVideos: [{ duration: 8 }] }), Math.round(((t720 * 16 * 0.0128) / 1000) * 1e4) / 1e4);
+  assert.equal(estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: -1 }), undefined);
+  assert.deepEqual(estimateFalSeedance25RangeUsd({ videoQuality: '720p', videoDuration: -1 }), {
+    min: estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: 4 }),
+    max: estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: 30 }),
+  });
+  assert.equal(estimateFalSeedance25RangeUsd({ videoQuality: '720p', videoDuration: -1, videoOperation: 'edit', referenceVideos: [{ duration: 8 }] }), undefined);
+
+  const { createVideoTask } = await bundle('src/services/runwayService.ts', {
+    '/authService': 'export const logUsage=()=>{};export const supabase={auth:{getSession:async()=>({data:{session:{access_token:"t",user:{id:"u1"}}}})}};',
+    '/providerRouting': 'export const selectProvider=()=>"fal";',
+    '/storageService': 'export const refreshMediaAccessUrl=async u=>u; export const uploadBlobToPublicUrl=async()=>""; export const uploadVideoBlobToPublicUrl=async()=>""; export const uploadBase64ToPublicUrl=async()=>"";',
+  });
+  const realFetch = globalThis.fetch;
+  let sent;
+  try {
+    globalThis.fetch = async (_url, init) => { sent = JSON.parse(init.body); return respond({ taskId: 'fal-cost-1', endpoint: 'bytedance/seedance-2.5/us/reference-to-video' }); };
+    const result = await createVideoTask({
+      mode: 'video', videoModel: 'seedance-2.5', videoProvider: 'fal', prompt: 'A fox walks in snow.',
+      referenceImages: [{ id: 'r1', data: 'https://media.example/ref.png', mimeType: 'image/png' }],
+      referenceVideos: [], referenceAudios: [],
+      videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: false,
+      falSeedanceOptions: { codec: 'H265', bitrateMode: 'standard', returnLastFrame: true, task: 'auto', seed: 42, draft: false, outputFormat: 'mov' },
+      videoOperation: 'generate', count: 1,
+    }, { id: 'gen-1', userId: 'u1' });
+    assert.equal(sent.generateAudio, true);
+    assert.equal(sent.bitrateMode, 'high');
+    assert.equal(sent.codec, 'H264');
+    assert.equal(sent.returnLastFrame, false);
+    assert.equal(sent.draft, false);
+    assert.equal(sent.outputFormat, 'mov');
+    assert.equal('task' in sent, false);
+    assert.equal('seed' in sent, false);
+    assert.deepEqual(result.cost, { usd: estimateFalSeedance25Usd({ videoQuality: '720p', videoDuration: 5, falSeedanceOptions: { draft: false } }), source: 'published_estimate' });
+  } finally { globalThis.fetch = realFetch; }
 });

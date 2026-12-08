@@ -112,7 +112,7 @@ try {
  // Both SQLite and PostgreSQL acknowledge the owner's existing job; neither replaces its payload.
  assert.equal(duplicate.status,202,JSON.stringify(duplicate.body));assert.deepEqual(duplicate.body,failed.body);
  assert.deepEqual(await readRow('synthetic-uncertain'),original);
- const textModels=['claude-opus-5.5','gpt-6.2-sol','gemini-4-hydrogen'];
+ const textModels=['claude-opus-5.5','gpt-6.2-sol','gemini-4-hydrogen','gemini-4-neon'];
  for(const provider of ['fal','openrouter']){
   await setKeys(provider);
   for(const model of textModels){
@@ -126,23 +126,27 @@ try {
  const footage='https://www.youtube.com/watch?v=abcdefghijk';
  const analysis=await post('/api/gemini-generate',{model:'gemini-4-hydrogen',contents:{parts:[{fileData:{fileUri:footage}},{text:'Describe a visible event.'}]},config:{thinkingConfig:{thinkingLevel:'HIGH'},mediaResolution:'MEDIA_RESOLUTION_LOW'}});
  assert.equal(analysis.status,200,JSON.stringify(analysis.body));assert.equal(analysis.body.text,'Synthetic footage observation.');
- for(const [model,provider] of [['seedance-2.0','fal'],['seedance-2.5','fal'],['seedance-2.5','openrouter']]){
+ for(const [model,provider] of [['seedance-2.5','fal'],['seedance-2.5','openrouter']]){
   await setKeys(provider);await setRoute(model,provider);
   const result=await post('/api/seedance-video',{videoModel:model,mode:'image_to_video',prompt:'A transition between first and last frames.',duration:8,quality:'720p',aspectRatio:provider==='openrouter'?'16:9':'adaptive',imageUrls:['https://example.invalid/first.png','https://example.invalid/last.png']});assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(result.body.provider,provider);
   await setRoute(model,'off'); // Switching off stops new work, not recovery.
   const status=await(await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId),{headers:{Cookie:cookie}})).json();assert.equal(status.status,'SUCCEEDED');
   const foreign=await fetch(origin+'/api/seedance-video?taskId='+encodeURIComponent(result.body.taskId.replace('synthetic-video','unowned-task')),{headers:{Cookie:cookie}});assert.equal(foreign.status,404);
  }
- for(const [model,provider,endpoint,mode,settings] of [
+ await setKeys('fal');
+ const retiredVideo=await post('/api/seedance-video',{videoModel:'seedance-2.0',provider:'fal',mode:'text_only',prompt:'Retired model request.',duration:5,quality:'720p',aspectRatio:'16:9'});
+ assert.equal(retiredVideo.status,400,JSON.stringify(retiredVideo.body));
+ for(const [model,provider,endpoint,mode,settings,idSuffix] of [
   ['gemini-omni-1.2-flash','fal','fal-h3-video','text_to_video',{resolution:'720p',duration:5,aspectRatio:'16:9'}],
-  ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:true}],
+  ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false}],
+  ['happy-wan','fal','fal-h3-video','text_to_video',{tier:'prime',resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false},'prime'],
   ['minimax-h3','evolink','evolink-generate','text_only',{quality:'768p'}],
   ['magi-2','evolink','evolink-generate','text_only',{quality:'1080p'}],
  ]){
   await setKeys(provider);await setRoute(model,provider);
   const request={videoModel:model,mode,prompt:'Synthetic video scene.',...settings};
   if(provider==='fal'){
-   request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-');
+   request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-')+(idSuffix?'-'+idSuffix:'');
    const saved=await post('/local/query',{table:'generations',operation:'insert',value:{id:request.generationId,type:'video',status:'pending',metadata:{videoModel:model,generationProvider:provider}}});
    assert.equal(saved.body.error,null,JSON.stringify(saved.body));
   }
@@ -172,12 +176,13 @@ try {
  assert.ok(imageCalls.filter(call=>!call.uncertain).every(call=>call.hasDataURL));assert.ok(calls.every(call=>!call.hasCookie));
  const submits=calls.filter(call=>call.kind==='seedream'&&call.method==='POST');
  assert.equal(submits.length,1);assert.equal(submits[0].target,'/bytedance/seedream/v5.5/edit');assert.equal(submits[0].numImages,2);assert.ok(submits[0].hasDataURL);
- const textCalls=calls.filter(call=>call.kind==='text'),upstreamModels=['anthropic/'+textModels[0],'openai/'+textModels[1],'google/'+textModels[2]];
- assert.deepEqual(textCalls.map(call=>call.input.model),[...upstreamModels,...upstreamModels]);assert.deepEqual(textCalls.map(call=>new URL(call.target).hostname),['fal.run','fal.run','fal.run','openrouter.ai','openrouter.ai','openrouter.ai']);
+ const textCalls=calls.filter(call=>call.kind==='text'),upstreamModels=['anthropic/'+textModels[0],'openai/'+textModels[1],'google/'+textModels[2],'google/'+textModels[3]];
+ assert.deepEqual(textCalls.map(call=>call.input.model),[...upstreamModels,...upstreamModels]);assert.deepEqual(textCalls.map(call=>new URL(call.target).hostname),[...textModels.map(()=>'fal.run'),...textModels.map(()=>'openrouter.ai')]);
  assert.ok(textCalls.every(call=>call.input.provider.allow_fallbacks===false));
  const footageCalls=calls.filter(call=>call.kind==='footage');assert.equal(footageCalls.length,1);
  assert.equal(footageCalls[0].input.contents[0].parts[0].fileData.fileUri,footage);
  const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,7);
+ assert.ok(videos.some(call=>call.target==='https://queue.fal.run/alibaba/happy-wan/prime/text-to-video'&&!Object.hasOwn(call.input,'tier')));
  assert.deepEqual(videos.filter(call=>new URL(call.target).hostname==='api.evolink.ai').map(call=>call.input.model),['minimax-h3-max-text-to-video','magi-2-text-to-video']);
  console.log('Local model defaults, explicit provider choices, exact brainstorm batches, native footage analysis, owned recovery and no paid fallback passed.');
  console.log('Packaged app → local queue → mock provider → local gallery flow passed. No paid provider was contacted.');

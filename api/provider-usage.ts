@@ -4,8 +4,8 @@ import { H3_MAX_ENDPOINTS } from '../src/lib/video/h3Max.js';
 import { reconcileH3Usage } from './_lib/h3Usage.js';
 import { SEEDREAM_ENDPOINTS } from '../src/lib/images/seedream55.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
-import { HAPPY_WAN_ENDPOINTS } from '../src/lib/video/happyWan.js';
-import { FAL_SEEDANCE_20_ENDPOINTS, FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
+import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
+import { FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
 
 const EVOLINK_BASE = 'https://api.evolink.ai';
 const FAL_PLATFORM_BASE = 'https://api.fal.ai';
@@ -33,8 +33,11 @@ const FAL_IMAGE_ENDPOINTS = new Set([
 const FAL_VIDEO_ENDPOINTS = new Set([
   ...Object.values(H3_MAX_ENDPOINTS),
   ...Object.values(OMNI_ENDPOINTS),
-  ...Object.values(HAPPY_WAN_ENDPOINTS),
-  ...Object.values(FAL_SEEDANCE_20_ENDPOINTS),
+  ...HAPPY_WAN_ALL_ENDPOINTS,
+  // Historical billing reconciliation for retired Seedance 2.0 routes.
+  'bytedance/seedance-2.0/text-to-video',
+  'bytedance/seedance-2.0/image-to-video',
+  'bytedance/seedance-2.0/reference-to-video',
   ...Object.values(FAL_SEEDANCE_ENDPOINTS),
   'fal-ai/workflow-utilities/scale-video',
   // Historical billing reconciliation only. Active H3 submissions are
@@ -50,6 +53,8 @@ const FAL_VIDEO_ENDPOINTS = new Set([
 // fal bills all routed text models through its single chat endpoint.
 const FAL_TEXT_ENDPOINT = 'openrouter/router/openai/v1/chat/completions';
 const FAL_BILLING_ENDPOINTS = new Set([...FAL_IMAGE_ENDPOINTS, ...FAL_VIDEO_ENDPOINTS, FAL_TEXT_ENDPOINT]);
+// fal's usage API accepts at most 50 endpoint IDs per request.
+const FAL_USAGE_ENDPOINT_BATCH_SIZE = 50;
 export const config = { maxDuration: 60 };
 
 const numberOrNull = (value: unknown): number | null => {
@@ -103,58 +108,66 @@ const loadFalUsage = async () => {
   const adminKey = explicitAdminKey || normalizeKey(process.env.FAL_KEY);
   if (!adminKey) throw new UsageError('needs_admin_key', 'fal.ai billing is unavailable. Add a BILLING preset key from fal.ai/dashboard/keys as the server-only FAL_ADMIN_KEY environment variable, then redeploy.');
   const { usageStart, usageEnd } = usagePeriod('fal.ai');
-  const params = new URLSearchParams({
-    start: usageStart,
-    end: usageEnd,
-    expand: 'summary',
-    timeframe: 'month',
-    bound_to_timeframe: 'false',
-    endpoint_id: [...FAL_BILLING_ENDPOINTS].join(','),
-    limit: '100',
-  });
+  const endpointList = [...FAL_BILLING_ENDPOINTS];
+  const batches: string[][] = [];
+  for (let offset = 0; offset < endpointList.length; offset += FAL_USAGE_ENDPOINT_BATCH_SIZE) {
+    batches.push(endpointList.slice(offset, offset + FAL_USAGE_ENDPOINT_BATCH_SIZE));
+  }
 
   const rows: FalUsageRow[] = [];
-  const cursors = new Set<string>();
   const deadline = Date.now() + 45_000;
-  // Keep a fixed end across pages. Never present a truncated result as a total.
+  // Keep a fixed end across batches and pages. Never present a truncated result as a total.
   // https://fal.ai/docs/platform-apis/v1/models/usage
-  for (let page = 0; ; page++) {
-    const remainingMs = deadline - Date.now();
-    if (page >= 100 || remainingMs <= 0) throw new UsageError('unavailable', 'fal.ai usage could not be loaded completely. Totals are unavailable; retry shortly.');
-    const response = await fetch(`${FAL_PLATFORM_BASE}/v1/models/usage?${params}`, {
-      headers: { Authorization: `Key ${adminKey}` },
-      signal: AbortSignal.timeout(Math.min(15_000, remainingMs)),
-    }).catch(() => { throw new UsageError('unavailable', 'fal.ai usage could not be loaded. Totals are unavailable; retry shortly.'); });
-    if (response.status === 403) {
-      throw new UsageError(explicitAdminKey ? 'forbidden' : 'needs_admin_key', explicitAdminKey
-        ? 'fal.ai denied billing access (403). FAL_ADMIN_KEY needs billing:usage:read, auth:keys:read and account:users:read in the intended workspace. Use the BILLING preset or these custom permissions.'
-        : 'fal.ai denied billing access (403). Retain FAL_KEY for inference and add a separate BILLING preset key as the server-only FAL_ADMIN_KEY, then redeploy.');
+  for (const batch of batches) {
+    const batchSet = new Set(batch);
+    const params = new URLSearchParams({
+      start: usageStart,
+      end: usageEnd,
+      expand: 'summary',
+      timeframe: 'month',
+      bound_to_timeframe: 'false',
+      endpoint_id: batch.join(','),
+      limit: '100',
+    });
+    const cursors = new Set<string>();
+    for (let page = 0; ; page++) {
+      const remainingMs = deadline - Date.now();
+      if (page >= 100 || remainingMs <= 0) throw new UsageError('unavailable', 'fal.ai usage could not be loaded completely. Totals are unavailable; retry shortly.');
+      const response = await fetch(`${FAL_PLATFORM_BASE}/v1/models/usage?${params}`, {
+        headers: { Authorization: `Key ${adminKey}` },
+        signal: AbortSignal.timeout(Math.min(15_000, remainingMs)),
+      }).catch(() => { throw new UsageError('unavailable', 'fal.ai usage could not be loaded. Totals are unavailable; retry shortly.'); });
+      if (response.status === 403) {
+        throw new UsageError(explicitAdminKey ? 'forbidden' : 'needs_admin_key', explicitAdminKey
+          ? 'fal.ai denied billing access (403). FAL_ADMIN_KEY needs billing:usage:read, auth:keys:read and account:users:read in the intended workspace. Use the BILLING preset or these custom permissions.'
+          : 'fal.ai denied billing access (403). Retain FAL_KEY for inference and add a separate BILLING preset key as the server-only FAL_ADMIN_KEY, then redeploy.');
+      }
+      if (response.status === 401) throw new UsageError('invalid_key', 'fal.ai rejected the billing key (401). Check that the configured server key is valid and has not been revoked.');
+      if (!response.ok) throw new UsageError('unavailable', `fal.ai usage request failed (${response.status}). Totals are unavailable; retry shortly.`);
+      const data = await response.json().catch(() => null);
+      const payload = Array.isArray(data?.summary) ? data : data?.data;
+      if (!Array.isArray(payload?.summary) || typeof payload.has_more !== 'boolean'
+        || !(payload.next_cursor === null || (typeof payload.next_cursor === 'string' && payload.next_cursor.length > 0))
+        || payload.has_more !== (payload.next_cursor !== null)) {
+        throw new UsageError('unavailable', 'fal.ai returned incomplete usage data. Totals are unavailable; retry shortly.');
+      }
+      for (const row of payload.summary) {
+        if (!row || typeof row.endpoint_id !== 'string') throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
+        if (!batchSet.has(row.endpoint_id)) continue;
+        // cost_total is after discounts. `cost` is its legacy alias; never use
+        // pre-discount cost_subtotal or coerce null/empty/missing costs to zero.
+        const cost = numberOrNull(Object.hasOwn(row, 'cost_total') ? row.cost_total : row.cost);
+        if (cost == null || cost < 0 || row.currency !== 'USD') throw new UsageError('unavailable', 'fal.ai returned usage without complete USD costs. Totals are unavailable.');
+        const quantity = numberOrNull(row.quantity);
+        rows.push({ endpoint: row.endpoint_id, costUsd: cost,
+          quantity: quantity != null && quantity >= 0 ? quantity : null,
+          unit: typeof row.unit === 'string' && row.unit.trim() ? row.unit.trim() : null });
+      }
+      if (!payload.has_more) break;
+      if (cursors.has(payload.next_cursor)) throw new UsageError('unavailable', 'fal.ai usage pagination repeated a page. Totals are unavailable; retry shortly.');
+      cursors.add(payload.next_cursor);
+      params.set('cursor', payload.next_cursor);
     }
-    if (response.status === 401) throw new UsageError('invalid_key', 'fal.ai rejected the billing key (401). Check that the configured server key is valid and has not been revoked.');
-    if (!response.ok) throw new UsageError('unavailable', `fal.ai usage request failed (${response.status}). Totals are unavailable; retry shortly.`);
-    const data = await response.json().catch(() => null);
-    const payload = Array.isArray(data?.summary) ? data : data?.data;
-    if (!Array.isArray(payload?.summary) || typeof payload.has_more !== 'boolean'
-      || !(payload.next_cursor === null || (typeof payload.next_cursor === 'string' && payload.next_cursor.length > 0))
-      || payload.has_more !== (payload.next_cursor !== null)) {
-      throw new UsageError('unavailable', 'fal.ai returned incomplete usage data. Totals are unavailable; retry shortly.');
-    }
-    for (const row of payload.summary) {
-      if (!row || typeof row.endpoint_id !== 'string') throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
-      if (!FAL_BILLING_ENDPOINTS.has(row.endpoint_id)) continue;
-      // cost_total is after discounts. `cost` is its legacy alias; never use
-      // pre-discount cost_subtotal or coerce null/empty/missing costs to zero.
-      const cost = numberOrNull(Object.hasOwn(row, 'cost_total') ? row.cost_total : row.cost);
-      if (cost == null || cost < 0 || row.currency !== 'USD') throw new UsageError('unavailable', 'fal.ai returned usage without complete USD costs. Totals are unavailable.');
-      const quantity = numberOrNull(row.quantity);
-      rows.push({ endpoint: row.endpoint_id, costUsd: cost,
-        quantity: quantity != null && quantity >= 0 ? quantity : null,
-        unit: typeof row.unit === 'string' && row.unit.trim() ? row.unit.trim() : null });
-    }
-    if (!payload.has_more) break;
-    if (cursors.has(payload.next_cursor)) throw new UsageError('unavailable', 'fal.ai usage pagination repeated a page. Totals are unavailable; retry shortly.');
-    cursors.add(payload.next_cursor);
-    params.set('cursor', payload.next_cursor);
   }
   const grouped = new Map<string, FalUsageRow>();
   for (const row of rows) {

@@ -64,9 +64,9 @@ Videoyu okuma ve yaratıcı brief ayrı sağlayıcı akışları kullanır. Gere
 
 ## Metin, görsel ve referanslarla video üret
 
-**Seedance 2.0**, **Seedance 2.5**, **MiniMax H3 Max**, **Gemini Omni 1.2 Flash**, **MAGI-2** veya **Happy Wan** seç. Modlar, süre, görüntü oranı ve referans türleri modele ve sağlayıcıya göre değişir. Örneğin Seedance 2.5 çekiminin açılışını ve bitişini yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle.
+**Seedance 2.5**, **MiniMax H3 Max**, **Gemini Omni 1.2 Flash**, **MAGI-2** veya **Happy Wan** seç. Modlar, süre, görüntü oranı ve referans türleri modele ve sağlayıcıya göre değişir. Örneğin Seedance 2.5 çekiminin açılışını ve bitişini yönlendirmek için iki durağan görseli ilk ve son kare olarak işaretle.
 
-fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, Lip Sync ve Recast sunar. Omni kaynak videoyu düzenleyebilir, uzatabilir veya çözünürlüğünü yükseltebilir. EvoLink'teki MAGI-2 referans modunda yalnızca sesle de çalışır. fal.ai üzerindeki Happy Wan (Alibaba Wan 4.0) doğal sesle 45 saniyeye kadar video üretir, en fazla 70 referans kabul eder ve kaynak videoyu düzenleyip uzatabilir. [Video rotalarını karşılaştır →](models.md#video-farkları)
+fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, Lip Sync ve Recast sunar. Omni kaynak videoyu düzenleyebilir, uzatabilir veya çözünürlüğünü yükseltebilir. EvoLink'teki MAGI-2 referans modunda yalnızca sesle de çalışır. fal.ai üzerindeki Happy Wan (Alibaba Wan 4.0) — **Standard** ve **Prime** katmanlarıyla — doğal sesle 45 saniyeye kadar video üretir, en fazla 70 referans kabul eder ve kaynak videoyu düzenleyip uzatabilir. [Video rotalarını karşılaştır →](models.md#video-farkları)
 
 <p align="center"><a href="https://github.com/orkunisitmak/banana-studio/raw/refs/heads/main/docs/assets/video-demo.mp4"><img src="../assets/video-preview.gif" width="640" alt="Gerçek üretilmiş video önizlemesi: kostümlü iki karakter oyuncak makinesindeki peluşların arasından çıkıyor" /></a></p>
 

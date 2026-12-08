@@ -32,6 +32,7 @@ test('every key combination selects only a configured route for the same model',
   }
   for (const provider of ['auto', 'openai', 'fal', 'openrouter', 'codex']) {
     assert.throws(() => resolveProvider('gpt-image-2.5-sunburst', provider, {openai:true,fal:true,openrouter:true,codex:true}), /Unsupported/);
+    assert.throws(() => resolveProvider('seedance-2.0', provider, {openai:true,fal:true,openrouter:true,evolink:true}), /Unsupported/);
   }
   assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
@@ -83,7 +84,7 @@ test('native route preferences survive restart and cannot select a foreign model
     assert.throws(()=>save('gpt-image-2.5-sunburst','openai'));
     assert.throws(()=>save('__proto__','off'));
     assert.throws(()=>save('seedance-2.5','fal','wrong-account'));
-    store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini','gpt-image-2.5-sunburst':'codex'});
+    store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini','gpt-image-2.5-sunburst':'codex','seedance-2.0':'fal'});
     store.close();store=new LocalWorkspace(directory);
     assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'seedance-2.5':'off','happy-wan':'off','claude-opus-5.5':'anthropic','gemini-4-hydrogen':'gemini'});
   }finally{store.close();fs.rmSync(directory,{recursive:true,force:true});}
@@ -98,6 +99,7 @@ test('desktop text preferences normalize existing pins and preserve feature over
     const featureModels={brainstorm:'gemini-4-hydrogen'};
     assert.deepEqual(save({p_feature_models:featureModels}).featureModels,featureModels);
     assert.deepEqual(save({}).featureModels,featureModels);
+    assert.equal(save({p_model:'gemini-4-neon',p_feature_models:{enhance:'gemini-4-neon'}}).model,'gemini-4-neon');
     assert.throws(()=>save({p_feature_models:{variation:'minimax-h3'}}));
     assert.throws(()=>save({p_expected_user_id:'wrong-account'}));
     assert.deepEqual(save({p_feature_models:{}}).featureModels,{});
@@ -159,6 +161,6 @@ test('a prompt-only Seedance task uses the app mode name on every provider',()=>
   for(const provider of ['evolink','fal','openrouter']) {
     assert.equal(seedanceProviderError(provider,{videoModel:'seedance-2.5',mode:'text_only',duration:5,quality:'720p',aspectRatio:'16:9'}),undefined,provider);
   }
-  assert.equal(buildFalSeedanceInput({videoModel:'seedance-2.0',mode:'text_only',prompt:'A snowy forest.',duration:5,quality:'720p',aspectRatio:'16:9'}).endpoint,'bytedance/seedance-2.0/text-to-video');
+  assert.throws(()=>buildFalSeedanceInput({videoModel:'seedance-2.0',mode:'text_only',prompt:'A snowy forest.',duration:5,quality:'720p',aspectRatio:'16:9'}));
   assert.equal(seedanceProviderError('fal',{videoModel:'seedance-2.5',mode:'text',duration:5,quality:'720p',aspectRatio:'16:9'}),'Unsupported video operation.');
 });

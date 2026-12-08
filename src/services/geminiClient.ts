@@ -2,7 +2,7 @@ import { supabase } from './authService';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
 import type { OpenAIReasoningEffort } from '../lib/prompts/openaiText';
 import { selectProvider } from './providerRouting';
-import { GEMINI_TEXT_MODEL } from '../types';
+import { GEMINI_TEXT_MODEL, isGeminiTextModel } from '../types';
 import { OPENAI_TEXT_MODEL } from '../lib/prompts/openaiText';
 import { OPENROUTER_TEXT_MODEL } from '../lib/prompts/openrouterText';
 import { hasYouTubeFootage } from '../lib/prompts/youtubeFootage';
@@ -174,7 +174,7 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
     usageContext: request.usageContext || { action: 'enhance' as const, prompt: footage ? '[youtube-video-brief]' : '[text-task]' },
   };
   const endpoint = request.model === LOCAL_TEXT_MODEL_ID ? '/api/local-text-generate'
-    : request.model === GEMINI_TEXT_MODEL ? GEMINI_ENDPOINT
+    : isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
     : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
     : request.model === OPENAI_TEXT_MODEL || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;

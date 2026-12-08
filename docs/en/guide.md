@@ -41,7 +41,7 @@ In **Brainstorm**, choose **Simple** for general visual concepts or **YouTube** 
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
-In **AI settings**, choose Claude Opus 5.5, GPT-6.2 Sol or Gemini 4 Hydrogen and set the thinking/reasoning level. The initial creative setting is Opus 5.5 / Medium. The [provider table](models.md) lists the available routes for each.
+In **AI settings**, choose Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen or Gemini 4 Neon and set the thinking/reasoning level. The initial creative setting is Opus 5.5 / Medium. The [provider table](models.md) lists the available routes for each.
 
 Production descriptions are prepared in English even if your draft is Turkish. Requested visible text, names and quoted dialogue keep their intended language. Review the enhanced prompt when exact wording matters.
 
@@ -89,11 +89,11 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 
 | Family | Workflow |
 | --- | --- |
-| Seedance 2.0 / 2.5 | Text, frames and references. Mark two still images as first and last frame to direct a transition. Seedance 2.5 Edit/Extend require fal.ai (US) or EvoLink (Relaxed). |
+| Seedance 2.5 | Text, frames and references. Mark two still images as first and last frame to direct a transition. Edit and Extend require fal.ai (US) or EvoLink (Relaxed). |
 | MiniMax H3 Max | Text, frames and references through fal.ai or EvoLink. Extend, Lip Sync and Recast use fal.ai. |
 | Gemini Omni 1.2 Flash | Generate from text, frames or references; edit, extend or upscale a source video on fal.ai. |
 | MAGI-2 | Use EvoLink for text, first/last frames or reference generation; reference mode also accepts audio alone. |
-| Happy Wan | Generate up to 45 seconds with native audio from text, first/last frames or up to 70 references, or edit and extend a source video on fal.ai. |
+| Happy Wan | Generate up to 45 seconds with native audio from text, first/last frames or up to 70 references, or edit and extend a source video on fal.ai (**Standard** and **Prime** tiers). |
 
 **MAGI-2 prompt examples**
 

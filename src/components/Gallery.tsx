@@ -1,7 +1,7 @@
 import { useProviderPreferences } from './ProviderRoutingSettings';
 import { DEFAULT_SEEDREAM_OPTIONS } from '../lib/images/seedream55';
 import { SeedreamResultDetails } from './SeedreamResultDetails';
-import { isFalSeedanceModel } from '../lib/video/falSeedance25';
+import { isStoredFalSeedanceModel } from '../lib/video/falSeedance25';
 import { submitOnEnter } from './submitOnEnter';
 import { PROVIDER_LABELS } from '../lib/providers';
 import { brokenVideoProviderName, brokenVideoProviderLabel, brokenVideoExpiryText } from '../lib/video/videoProviderName';
@@ -15,8 +15,8 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
 import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, TEXT_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
-import { getHappyWanMode, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, type HappyWanMode } from '../lib/video/happyWan';
+import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, getVideoModelLabel, TEXT_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
+import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
 import { GallerySearchDialog } from './GallerySearchDialog';
 import { ImageEditComparison } from './ImageEditComparison';
@@ -3478,7 +3478,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-[10px] font-bold text-gray-500 uppercase">Model</span>
                     </div>
                     <span className="text-sm font-semibold text-white">
-                      {selectedMedia.videoModel === 'seedance-2.5' && selectedMedia.generationProvider === 'evolink' ? 'Seedance 2.5 Relaxed' : VIDEO_MODEL_OPTIONS.find(option => option.value === selectedMedia.videoModel)?.label || selectedMedia.videoModel || '—'}
+                      {selectedMedia.videoModel === 'seedance-2.5' && selectedMedia.generationProvider === 'evolink'
+                        ? 'Seedance 2.5 Relaxed'
+                        : selectedMedia.videoModel === HAPPY_WAN_MODEL
+                          ? getHappyWanLabel(resolveHappyWanTier(selectedMedia.happyWanOptions, selectedMedia.falEndpoint))
+                          : selectedMedia.videoModel ? getVideoModelLabel(selectedMedia.videoModel) : '—'}
                     </span>
                   </div>
                   <div className="bg-gray-800/30 rounded-lg p-3 border border-gray-700/30">
@@ -3493,7 +3497,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           ? selectedMedia.magi2Mode === 'image_to_video' ? 'First / last frames' : selectedMedia.magi2Mode === 'reference_to_video' ? 'Reference to Video' : 'Text to Video'
                         : selectedMedia.videoModel === HAPPY_WAN_MODEL
                           ? HAPPY_WAN_MODE_LABELS[
-                              (Object.entries(HAPPY_WAN_ENDPOINTS).find(([, ep]) => ep === selectedMedia.falEndpoint)?.[0] as HappyWanMode | undefined)
+                              parseHappyWanEndpoint(selectedMedia.falEndpoint)?.mode
                               ?? getHappyWanMode({
                                 videoOperation: selectedMedia.videoOperation || 'generate',
                                 referenceImages: selectedMedia.referenceImages || [],
@@ -3501,7 +3505,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                                 referenceAudios: selectedMedia.referenceAudios || [],
                               })
                             ]
-                        : selectedMedia.generationProvider === 'fal' && isFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.videoOperation !== 'edit' && selectedMedia.videoOperation !== 'extend'
+                        : selectedMedia.generationProvider === 'fal' && isStoredFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.videoOperation !== 'edit' && selectedMedia.videoOperation !== 'extend'
                           ? selectedMedia.falEndpoint?.endsWith('/image-to-video') ? 'First / last frames'
                             : selectedMedia.videoOperation === 'reference_edit' || selectedMedia.falEndpoint?.endsWith('/reference-to-video') ? 'Reference to video'
                             : selectedMedia.falEndpoint?.endsWith('/text-to-video') ? 'Text to video' : 'Generate'
@@ -3525,14 +3529,14 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-sm font-semibold text-white">{selectedMedia.audioEnabled === false ? 'Off' : 'On'}</span>
                     </div>
                   )}
-                  {selectedMedia.generationProvider === 'fal' && isFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceOptions && (
+                  {selectedMedia.generationProvider === 'fal' && isStoredFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceOptions && (
                     <div className="col-span-2 rounded-lg border border-gray-700/30 bg-gray-800/30 p-3 text-xs text-gray-300">
                       <span className="font-semibold">Requested output: </span>
-                      {(selectedMedia.falSeedanceOptions.outputFormat || 'mp4').toUpperCase()} · {selectedMedia.falSeedanceOptions.codec || 'auto'} codec · {selectedMedia.falSeedanceOptions.bitrateMode || 'standard'} bitrate
+                      {(selectedMedia.falSeedanceOptions.outputFormat || 'mp4').toUpperCase()} · {selectedMedia.falSeedanceOptions.codec || (selectedMedia.videoModel === 'seedance-2.5' ? 'H264' : 'auto')} codec · {selectedMedia.falSeedanceOptions.bitrateMode || (selectedMedia.videoModel === 'seedance-2.5' ? 'high' : 'standard')} bitrate
                       {selectedMedia.falSeedanceOptions.draft && ' · Draft preview'}{selectedMedia.falSeedanceOptions.returnLastFrame && ' · Last frame requested'}
                     </div>
                   )}
-                  {selectedMedia.generationProvider === 'fal' && isFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceResult && (
+                  {selectedMedia.generationProvider === 'fal' && isStoredFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceResult && (
                     <div className="col-span-2 space-y-2 rounded-lg border border-gray-700/30 bg-gray-800/30 p-3 text-sm text-gray-300">
                       {selectedMedia.falSeedanceResult.seed != null && <p>Generation seed: {selectedMedia.falSeedanceResult.seed}</p>}
                       {selectedMedia.videoModel === 'seedance-2.5' && selectedMedia.falSeedanceResult.draftId && <p className="break-all">Draft ID (valid for 14 days): <code>{selectedMedia.falSeedanceResult.draftId}</code></p>}

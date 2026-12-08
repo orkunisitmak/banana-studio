@@ -11,7 +11,7 @@ const ds = src.indexOf('    // 1. Handle Desktop Files', src.indexOf('  const ha
 const drop = src.slice(ds, src.indexOf('    // 2. Handle Gallery Drops', ds));
 const pvf = src.slice(src.indexOf('  const processVideoFiles = async'), src.indexOf('  // Several attachment problems in one action'));
 const code = transformSync(`module.exports = env => { let { config, onChange, setAttachmentError, maxReferenceImages, maxReferenceVideos, maxReferenceAudios, isH3VideoConfig, readFileAsBase64, getMimeType, estimateBase64Size, compressImage, processVideoFiles, uploadReferenceVideo, setUploadingReferenceVideos, readAudioDuration, URL, audioInputRef, attachLimitsRef, uploadingReferenceVideos, videoUploadDraft, insertUploadDraftRef, addAttachmentError, flushSync } = env;
-  const isMagi2=false, isHappyWan=env.isHappyWan??false, isEvoH3=false, isFalSeedance20=false, falCaps=null, seedanceLimits=null, h3State={}, readAttachments=fn=>fn();
+  const isMagi2=false, isHappyWan=env.isHappyWan??false, isEvoH3=false, falCaps=null, seedanceLimits=null, h3State={}, readAttachments=fn=>fn();
   const HAPPY_WAN_CLIP_MIME = { video: /^video\\/(?:mp4|quicktime|mov)$/i, audio: /^audio\\/(?:mpeg|mp3|wav|wave|x-wav|vnd\\.wave)$/i };
   const HAPPY_WAN_LIMITS = { videoMaxMB: 100, audioMaxMB: 15 };
   const currentReferenceVideos = config.referenceVideos || [], currentReferenceAudios = config.referenceAudios || [];

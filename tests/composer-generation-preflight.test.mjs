@@ -6,12 +6,15 @@ const { outputFiles } = await build({ stdin: { contents: `export { resolveImageD
 const { resolveImageDraft, videoDraftError } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 const video = { mode: 'video', videoOperation: 'generate', videoDuration: 15, videoQuality: '720p', videoAspectRatio: '16:9', prompt: 'A slow pan across a meadow', referenceImages: [], referenceVideos: [], referenceAudios: [] };
 
-test('a restored Seedance action is validated against the selected provider and version', () => {
-  const standard = { ...video, videoModel: 'seedance-2.0', videoProvider: 'fal' };
-  assert.ok(!videoDraftError(standard));
-  assert.ok(videoDraftError({ ...standard, videoDuration: 30 }));
-  assert.ok(videoDraftError({ ...standard, videoOperation: 'extend' }));
-  assert.ok(!videoDraftError({ ...standard, videoModel: 'seedance-2.5', videoDuration: 30 }));
+test('a restored Seedance action is validated against the selected provider and retired 2.0 is rejected', () => {
+  const retired = { ...video, videoModel: 'seedance-2.0', videoProvider: 'fal' };
+  assert.match(videoDraftError(retired), /Unsupported video model/);
+  assert.match(videoDraftError({ ...retired, videoProvider: 'evolink' }), /Unsupported video model/);
+  const active = { ...video, videoModel: 'seedance-2.5', videoProvider: 'fal' };
+  assert.ok(!videoDraftError(active));
+  assert.ok(videoDraftError({ ...active, videoDuration: 31 }));
+  assert.ok(videoDraftError({ ...active, videoOperation: 'reference_edit' }));
+  assert.ok(!videoDraftError({ ...active, videoDuration: 30 }));
 });
 
 test('MAGI and Omni block incompatible inputs before creating a pending card', () => {

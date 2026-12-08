@@ -1,6 +1,6 @@
 import type { GenerationConfig } from '../../types';
-import { isFalSeedanceModel, FAL_SEEDANCE_MODEL, FAL_SEEDANCE_20_MODEL, FAL_SEEDANCE_QUALITIES, falSeedanceLimits, falSeedanceDurationError, falSeedanceReferenceError, falSeedanceReferenceDurationError, isFalSeedanceMime } from './falSeedance25';
-import { seedanceConfigError, seedanceMode, type SeedanceMode } from './seedance';
+import { isFalSeedanceModel, FAL_SEEDANCE_QUALITIES, falSeedanceLimits, falSeedanceDurationError, falSeedanceReferenceError, falSeedanceReferenceDurationError, isFalSeedanceMime } from './falSeedance25';
+import { isSeedanceModel, seedanceConfigError, seedanceMode, type SeedanceMode } from './seedance';
 import { getSeedanceFrameError } from './seedanceFrames';
 import { seedanceProviderError } from './seedanceProviders';
 import { getOmniConfigError, OMNI_MODEL } from './omniFlash';
@@ -14,16 +14,14 @@ import { getLocalVideoConfigError, LOCAL_VIDEO_MODEL } from './localVideo';
 function falSeedanceDraftError(config: GenerationConfig, mode: SeedanceMode) {
   const images = config.referenceImages, videos = config.referenceVideos || [], audios = config.referenceAudios || [];
   const model = config.videoModel;
-  if (!isFalSeedanceModel(model)) return;
+  if (!isFalSeedanceModel(model)) return 'Unsupported video model.';
   const caps = falSeedanceLimits(model);
-  if (config.videoOperation === 'upscale' || (model === FAL_SEEDANCE_20_MODEL && (config.videoOperation || 'generate') !== 'generate' && config.videoOperation !== 'reference_edit')) return 'Choose a supported Seedance action.';
-  if ((model === FAL_SEEDANCE_20_MODEL || mode === 'text_only') && !config.prompt.trim()) return 'Enter a prompt to generate a video.';
-  if (model === FAL_SEEDANCE_20_MODEL && videos.reduce((total, video) => total + (video.size || 0), 0) >= caps.videoMB * 1024 ** 2) return `Reference videos together must be under ${caps.videoMB} MB.`;
+  if (config.videoOperation === 'upscale' || config.videoOperation === 'reference_edit') return 'Choose a supported Seedance action.';
+  if (mode === 'text_only' && !config.prompt.trim()) return 'Enter a prompt to generate a video.';
   if (!FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality)) return 'Choose a fal Seedance output quality.';
   if (images.some(image => !isFalSeedanceMime('images', image.mimeType))) return 'Choose a JPEG, PNG, WebP, BMP, TIFF, GIF, HEIC or HEIF image.';
   if (videos.some(video => !isFalSeedanceMime('videos', video.mimeType) || (video.size || 0) > caps.videoMB * 1024 ** 2)) return `Reference videos must be MP4 or MOV files up to ${caps.videoMB} MB.`;
   if (audios.some(audio => !isFalSeedanceMime('audios', audio.mimeType) || (audio.size || 0) > caps.audioMB * 1024 ** 2)) return `Reference audio must be MP3 or WAV files up to ${caps.audioMB} MB.`;
-  if (model === FAL_SEEDANCE_MODEL && mode !== 'text_only' && mode !== 'image_to_video' && config.falSeedanceOptions?.seed != null && !Number.isSafeInteger(config.falSeedanceOptions.seed)) return 'Seed must be a whole number.';
   return getSeedanceFrameError(images, videos.length, audios.length, config.videoOperation)
     || falSeedanceDurationError(mode, config.videoDuration, model)
     || falSeedanceReferenceError(mode, images.length, videos.length, audios.length, model)
@@ -39,6 +37,7 @@ export function videoDraftError(config: GenerationConfig): string | null | undef
   if (model === HAPPY_WAN_MODEL) return getHappyWanConfigError(config);
   if (model === LOCAL_VIDEO_MODEL) return getLocalVideoConfigError(config);
   if (model === 'minimax-h3') return config.videoProvider === 'evolink' ? getEvoH3MaxError(config) : getH3MaxConfigError(config);
+  if (!isSeedanceModel(model)) return 'Unsupported video model.';
   const images = config.referenceImages, videos = config.referenceVideos || [], audios = config.referenceAudios || [];
   const mode = seedanceMode(images, videos, audios, config.videoOperation);
   if (config.videoProvider === 'fal') return falSeedanceDraftError(config, mode);

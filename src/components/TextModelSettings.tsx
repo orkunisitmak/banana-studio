@@ -1,7 +1,7 @@
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import React, { useEffect, useState } from 'react';
 import { Cpu, Loader2 } from 'lucide-react';
-import { GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS, isLocalOnlyTextModel } from '../types';
+import { GEMINI_NEON_MODEL, GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS, isLocalOnlyTextModel } from '../types';
 import { OPENAI_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, GEMINI_THINKING_LEVELS, TEXT_FEATURES, type GeminiThinkingLevel, type FeatureModels } from '../lib/prompts/textModels';
 import { resolveProvider } from '../lib/providers';
 import { useAvailability, useProviderPreferences } from './ProviderRoutingSettings';
@@ -104,7 +104,7 @@ export const TextModelSettings: React.FC = () => {
         ))}
       </div>
       {saved && !canSave && !settings.loading && <p role="status" className="mt-3 text-sm text-amber-300">{settings.error || availability.error || 'Choose enabled models with configured providers before saving.'}</p>}
-      {usedModels.has(GEMINI_TEXT_MODEL) && (
+      {(usedModels.has(GEMINI_TEXT_MODEL) || usedModels.has(GEMINI_NEON_MODEL)) && (
         <label className="mt-4 block text-sm text-gray-300">
           Gemini thinking
           <select aria-label="Gemini thinking" value={thinkingLevel}

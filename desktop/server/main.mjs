@@ -83,7 +83,7 @@ function videoRoute(handler, { models, defaultModel, fixedProvider, uploadProvid
   return handler(req,res);
  };
 }
-const seedanceModels = ['seedance-2.0','seedance-2.5'];
+const seedanceModels = ['seedance-2.5'];
 routes['seedance-video'] = videoRoute(seedanceVideo,{models:seedanceModels,seedance:true});
 const prepareFalVideo = body => prepareMedia('fal',body);
 routes['fal-h3-video'] = (req,res) => handleFalVideo(req,res,prepareFalVideo);

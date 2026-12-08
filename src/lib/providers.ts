@@ -28,7 +28,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
   'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
   'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter'],
-  'seedance-2.0': ['fal', 'evolink', 'openrouter'],
+  'gemini-4-neon': ['fal', 'evolink', 'gemini', 'openrouter'],
   'seedance-2.5': ['fal', 'evolink', 'openrouter'],
   'minimax-h3': ['fal', 'evolink'],
   'gemini-omni-1.2-flash': ['fal'],
@@ -75,12 +75,13 @@ export function upgradeProviderPreferences(data: unknown): ProviderPreferences {
 }
 export function parseProviderPreferences(data: unknown): ProviderPreferences {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid provider preferences.');
-  // During a rolling upgrade the database may still return the obsolete row.
-  // Never apply it to a different model or discard any current policy.
+  // During a rolling upgrade the database may still return obsolete rows.
+  // Never apply them to a different model or discard any current policy.
   let active = data as Record<string, unknown>;
-  if (Object.hasOwn(active, 'gpt-image-2.5-sunburst')) {
+  if (Object.hasOwn(active, 'gpt-image-2.5-sunburst') || Object.hasOwn(active, 'seedance-2.0')) {
     active = { ...active };
     delete active['gpt-image-2.5-sunburst'];
+    delete active['seedance-2.0'];
   }
   if (Object.entries(active).some(([model, choice]) => !isProviderChoice(model, choice))) throw new Error('Invalid provider preferences.');
   return active as ProviderPreferences;
@@ -117,7 +118,7 @@ export function pickTextModel(model: string, preferences: Partial<Record<string,
 export const OPENROUTER_MODELS: Record<string, string> = {
   'gemini-3-pro-image-preview': 'google/gemini-3-pro-image',
   'gemini-nano-banana-2.1': 'google/gemini-nano-banana-2.1',
-  'gpt-6.2-sol': 'openai/gpt-6.2-sol', 'gemini-4-hydrogen': 'google/gemini-4-hydrogen',
+  'gpt-6.2-sol': 'openai/gpt-6.2-sol', 'gemini-4-hydrogen': 'google/gemini-4-hydrogen', 'gemini-4-neon': 'google/gemini-4-neon',
   'claude-opus-5.5': 'anthropic/claude-opus-5.5',
-  'seedance-2.0': 'bytedance/seedance-2.0', 'seedance-2.5': 'bytedance/seedance-2.5',
+  'seedance-2.5': 'bytedance/seedance-2.5',
 };

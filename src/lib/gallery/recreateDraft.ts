@@ -1,9 +1,20 @@
-import type { GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson } from '../../types.js';
-import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getPromptEnhancementTarget } from '../../types.js';
+import type { FalSeedanceOptions, GeneratedMedia, GenerationConfig, ReferenceImage, SavedPerson, VideoOperation } from '../../types.js';
+import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getActiveVideoModel, getPromptEnhancementTarget } from '../../types.js';
 import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptHistory.js';
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
 import { getImageOperation } from '../images/imageOperation.js';
+import { resolveHappyWanTier } from '../video/happyWan.ts';
+
+/** Keep only still-editable Seedance options; drop retired codec, bitrate, last-frame, task and seed flags. */
+export const sanitizeFalSeedanceOptions = (options?: FalSeedanceOptions | null): FalSeedanceOptions | undefined => {
+  if (!options) return undefined;
+  const cleaned: FalSeedanceOptions = {
+    ...(typeof options.draft === 'boolean' ? { draft: options.draft } : {}),
+    ...(options.outputFormat === 'mp4' || options.outputFormat === 'mov' ? { outputFormat: options.outputFormat } : {}),
+  };
+  return Object.keys(cleaned).length ? cleaned : undefined;
+};
 
 const savedPhotoId = /^saved-person:([^:]+):(.+)$/;
 const hasPixels = (ref: { data?: unknown } | null | undefined) => typeof ref?.data === 'string' && Boolean(ref.data.trim());
@@ -50,12 +61,28 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
   const imageModel = getActiveImageModel(savedImageModel);
   const provider = media.generationProvider === 'codex' ? undefined : media.generationProvider;
   const mode = media.mediaType === 'video' ? 'video' : 'image';
-  const videoModel = media.videoModel || DEFAULT_VIDEO_MODEL;
-  const operation = media.videoOperation || 'generate';
+  const videoModel = getActiveVideoModel(media.videoModel);
+  const operation: VideoOperation = media.videoOperation === 'reference_edit'
+    ? ((media.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
+    : (media.videoOperation || 'generate');
   const evoH3 = videoModel === 'minimax-h3' && media.generationProvider === 'evolink';
   const duration = media.videoDuration ?? media.videoOutputDuration;
   const magi = mode === 'video' && videoModel === 'magi-2';
   const happyWan = mode === 'video' && videoModel === HAPPY_WAN_MODEL;
+  const happyWanTier = happyWan ? resolveHappyWanTier(media.happyWanOptions, media.falEndpoint) : undefined;
+  const happyWanOptions = happyWan
+    ? media.happyWanOptions
+      ? {
+          ...media.happyWanOptions,
+          enableSafetyChecker: false,
+          ...(media.happyWanOptions.tier != null || happyWanTier === 'prime'
+            ? { tier: happyWanTier }
+            : {}),
+        }
+      : happyWanTier === 'prime'
+        ? { enableSafetyChecker: false, tier: 'prime' as const }
+        : { enableSafetyChecker: false }
+    : undefined;
   const available = media.referenceImages || [];
   const manifest = (mode === 'video' ? media.videoReferenceImageIds : media.imageGenerationReferenceIds) || [];
   // Video prompts may refer directly to image numbers. Never slide the second
@@ -90,10 +117,10 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
     referenceAudios: media.referenceAudios || [],
     mode,
     videoModel,
-    videoProvider: mode === 'video' ? provider : undefined,
+    videoProvider: mode === 'video' && videoModel === (media.videoModel || DEFAULT_VIDEO_MODEL) ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
-    ...(happyWan && media.happyWanOptions ? { happyWanOptions: { ...media.happyWanOptions } } : {}),
-    falSeedanceOptions: isSeedanceModel(videoModel) ? media.falSeedanceOptions : undefined,
+    ...(happyWanOptions ? { happyWanOptions } : {}),
+    falSeedanceOptions: isSeedanceModel(videoModel) ? sanitizeFalSeedanceOptions(media.falSeedanceOptions) : undefined,
     h3MaxMode: videoModel === 'minimax-h3' ? media.h3MaxMode ?? (evoH3 ? 'text_to_video' : undefined) : undefined,
     h3MaxOptions: videoModel === 'minimax-h3' && !evoH3 ? media.h3MaxOptions : undefined,
     videoOperation: operation,
@@ -103,7 +130,7 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
       ? (media.generationProvider === 'fal' && duration === -1 ? -1 : seedanceDraftDuration(videoModel, operation, duration ?? 5))
       : happyWan ? (operation === 'edit' ? -1 : media.videoDuration ?? 5)
       : media.videoDuration || (videoModel === 'gemini-omni-1.2-flash' ? 8 : 5),
-    audioEnabled: media.audioEnabled !== false,
+    audioEnabled: mode === 'video' && isSeedanceModel(videoModel) && provider === 'fal' ? true : media.audioEnabled !== false,
     videoPromptExpansionMode: media.videoPromptExpansionMode || 'balanced',
   };
   // Prepared video prompts retain their original Revert target and model/ref

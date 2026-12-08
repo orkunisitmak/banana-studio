@@ -643,12 +643,11 @@ User draft: ${normalize(prompt)}` });
   const styleImgs = referenceImages.filter(img => getPersonId(img) == null && !img.isFirstFrame && !img.isLastFrame);
   const firstFrame = referenceImages.find(img => img.isFirstFrame);
   const lastFrame = referenceImages.find(img => img.isLastFrame);
-  const seedanceVersion = videoModel === 'seedance-2.0' ? '2.0' : '2.5';
+  const seedanceVersion = '2.5';
   const isSeedanceFrameGeneration = (falSeedance || videoModel === 'seedance-2.5') && videoOperation === 'generate'
     && !!firstFrame && referenceVideos.length === 0 && referenceAudios.length === 0
     && referenceImages.every(image => image.isFirstFrame || image.isLastFrame);
-  const isSeedance20ReferenceEdit = videoModel === 'seedance-2.0' && videoOperation === 'reference_edit';
-  const isSourceEdit = videoOperation === 'edit' || videoOperation === 'reference_edit';
+  const isSourceEdit = videoOperation === 'edit';
   const continuationReferenceIndex = referenceVideos.findIndex(ref => ref.isContinuation);
   const isContinuation = (videoOperation === 'extend'
     || (videoOperation === 'generate' && continuationReferenceIndex !== -1));
@@ -744,15 +743,13 @@ User draft: ${normalize(prompt)}` });
       ? ` This is pure reference generation of a separate new shot. Assign each reference a positive role such as subject identity, setting, visual style, motion, camera language, timing, or lighting. Describe the desired result as a new scene, not as an alteration or continuation of source footage.${isSeedance25ReferenceGeneration ? ' Never use these provider task-trigger words in the output: edit, extend, continue, add, insert, remove, delete, change, modify, replace, or sequel.' : ''}`
       : isContinuation
         ? ` ${sourceVideoTag} is the continuation source selected by the user. Begin the new footage at its final visible state; preserve its people, setting, lighting, camera, movement direction, and sound continuity unless the user explicitly requests a transition. Other attached videos are supplemental references, not alternate starting points.`
-        : ` ${sourceVideoTag} is the primary source footage to edit. Cite it when describing the requested changes and the source details that must remain unchanged. Other attached videos are supplemental references, not replacement source footage.${isSeedance20ReferenceEdit ? ` Cite ${sourceVideoTag} explicitly for style, identity, environment, camera, and motion.` : ''}`;
+        : ` ${sourceVideoTag} is the primary source footage to edit. Cite it when describing the requested changes and the source details that must remain unchanged. Other attached videos are supplemental references, not replacement source footage.`;
   }
   if (referenceAudios.length > 0) {
     imageContext += `\n\n## REFERENCE AUDIO:\n${referenceAudios.length} audio reference(s) are attached, tagged as ${referenceAudios.map((_, index) => `@AUDIO_${index + 1}`).join(', ')}. Keep these tags verbatim and state whether each controls voice, rhythm, ambience, effects, or music.`;
   }
 
-  const operationInstruction = videoOperation === 'reference_edit'
-    ? 'This is a Seedance 2.0 Ref Edit: use reference-to-video as a source-anchored edit, not as a generic inspiration clip or a next shot. Use the exact editor token @VIDEO_1 throughout. Describe only the requested changes and preserve the people, identity, hair, clothing, setting, lighting, camera language, and existing action from @VIDEO_1 unless the user explicitly changes them. The runtime will convert @VIDEO_1 to the provider syntax. The requested output ratio and duration may differ from the source; this does not imply a story continuation.'
-    : videoOperation === 'edit'
+  const operationInstruction = videoOperation === 'edit'
     ? 'This prompt will edit @VIDEO_1. Use that exact editor token, describe only the requested changes, and explicitly preserve everything else that should remain unchanged. Do not describe a next shot or additional footage after the source ends. The output length and aspect ratio follow the source video. The runtime converts @VIDEO_1 to the provider syntax.'
     : isContinuation
       ? `This prompt will continue ${sourceVideoTag} with seamless new footage. Use that exact editor token and describe only what happens NEXT, beginning from the final visible state of ${sourceVideoTag}. Maintain the source action, camera, lighting, identities, and sound continuity. Do not replay or edit earlier footage, and do not treat the source as generic inspiration. The runtime converts the editor token to the provider syntax.`
@@ -762,16 +759,12 @@ User draft: ${normalize(prompt)}` });
   const durationLabel = duration === -1 ? 'automatically selected' : `${duration}-second`;
   const actionPlanInstruction = videoOperation === 'edit'
     ? 'Describe the requested edits and the source details that must be preserved. Use timestamp ranges only when the user supplied them; do not invent a source-video length.'
-    : videoOperation === 'reference_edit'
-      ? `Describe the requested changes within the ${durationLabel} source-anchored result. Distinguish preserved details from @VIDEO_1 from the requested changes. Preserve the existing action and camera unless the user requests otherwise; do not invent a continuation after the source ends. Use timestamps only when supplied by the user.`
-      : isContinuation
+    : isContinuation
         ? `Plan only the new ${durationLabel} footage, starting at 00:00 from the final visible state of ${sourceVideoTag}. Describe seamless motion and only what happens next; never recap the source footage. For each action beat:`
         : `Break the ${durationLabel} new video into timed shots. For each shot:`;
   const timingPractice = videoOperation === 'edit'
     ? 'Preserve the source video timing and avoid changing unrequested sections'
-    : videoOperation === 'reference_edit'
-      ? 'Use @VIDEO_1 as the visual source of truth; preserve existing action and unrequested details while reframing only as required by the selected output ratio'
-      : isContinuation
+    : isContinuation
         ? `Use ${sourceVideoTag} as the terminal-state source of truth; fit only the next action beats into the ${durationLabel} duration`
         : `Time the action beats to fit the ${durationLabel} duration`;
 
@@ -802,7 +795,6 @@ Keep every @MAIN_PERSON, @SECOND_PERSON, @PERSON_N, @REF_IMAGE_N, @VIDEO_1, @VID
 - Use @PERSON_N for additional attached identity groups. Use @REF_IMAGE_N ONLY for the remaining style/object reference images listed above.
 - If the user's draft does NOT mention a group tag but a group is attached, still use the exact token @MAIN_PERSON or @SECOND_PERSON for that character throughout the enhanced prompt.
 - Use every attached video tag listed under REFERENCE VIDEOS at least once even when the user's draft omitted it.${isSourceEdit || isContinuation ? ` Explicitly use ${sourceVideoTag} as the ${isContinuation ? 'continuation source' : 'footage being edited'}; never assign this source role to a different reference.` : ''}
-${isSeedance20ReferenceEdit ? `- This is Ref Edit. The enhanced prompt MUST use the exact editor token @VIDEO_1 in [STYLE], [CHARACTER / SUBJECT], [ACTION TIMELINE], and [STYLE BOOSTERS], even if the user draft omitted it. ${mainPersonImgs.length > 0 ? 'Bind @MAIN_PERSON to the corresponding visible person in @VIDEO_1.' : 'Describe the visible people through @VIDEO_1; do not invent an unattached character group tag or a generic replacement subject.'}` : ''}
 
 ## CURRENT ACTION IS AUTHORITATIVE
 The selected action above determines the output intent. Treat any old enhanced-prompt wording or [PREVIOUS SHOT CONTEXT: ...] in the draft as background context, not permission to switch actions. Rewrite conflicting draft language to match the selected action while preserving the user's requested subject and changes.
@@ -825,7 +817,7 @@ ${isSourceEdit || isContinuation ? `Preserve the visible visual style and render
 ${isSourceEdit || isContinuation ? `Preserve the environment, atmosphere, lighting, and time of day from ${sourceVideoTag} unless the user explicitly requests a change.` : 'Environment and setting description with atmosphere, lighting, time of day.'}
 
 [CHARACTER / SUBJECT]
-Who or what is in the scene. Use @MAIN_PERSON, @SECOND_PERSON and @PERSON_N for attached person groups. Use @REF_IMAGE_N only for remaining style/object references. Describe roles and positions.${isSeedance20ReferenceEdit ? ' Bind every preserved person and source detail explicitly to @VIDEO_1.' : ''}
+Who or what is in the scene. Use @MAIN_PERSON, @SECOND_PERSON and @PERSON_N for attached person groups. Use @REF_IMAGE_N only for remaining style/object references. Describe roles and positions.
 
 [CAMERA SYSTEM]
 ${isSourceEdit || isContinuation ? `Preserve the camera language and movement from ${sourceVideoTag} unless the user requests a change. Do not invent cuts, lenses, or new camera moves.` : 'Camera movement style, aspect ratio, shot types (e.g., "Dynamic handheld tracking shots with occasional push-ins, slight camera shake during impacts")'}

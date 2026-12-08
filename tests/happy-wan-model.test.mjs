@@ -6,9 +6,13 @@ import {
   estimateHappyWanCost,
   getHappyWanConfigError,
   getHappyWanDurationOptions,
+  getHappyWanEndpoint,
   getHappyWanFrames,
+  getHappyWanLabel,
   getHappyWanLimits,
   getHappyWanMode,
+  getHappyWanTier,
+  HAPPY_WAN_ALL_ENDPOINTS,
   HAPPY_WAN_ASPECT_RATIOS,
   HAPPY_WAN_CLIP_MIME,
   HAPPY_WAN_DURATION,
@@ -18,12 +22,17 @@ import {
   HAPPY_WAN_MODE_LABELS,
   HAPPY_WAN_MODEL,
   HAPPY_WAN_OPERATIONS,
-  HAPPY_WAN_PRICE_PER_SECOND,
+  HAPPY_WAN_PRICING,
+  HAPPY_WAN_PRIME_ENDPOINTS,
+  HAPPY_WAN_PRIME_LABEL,
   HAPPY_WAN_QUALITIES,
   HAPPY_WAN_QUEUE_APP,
+  HAPPY_WAN_TIERS,
   isHappyWanQuality,
   normalizeHappyWanDuration,
   normalizeHappyWanPrompt,
+  parseHappyWanEndpoint,
+  resolveHappyWanTier,
 } from '../src/lib/video/happyWan.ts';
 import {
   buildHappyWanPromptGuide,
@@ -74,7 +83,12 @@ const baseConfig = {
 test('Happy Wan constants, endpoints, limits, operations and duration helpers match contract', () => {
   assert.equal(HAPPY_WAN_MODEL, 'happy-wan');
   assert.equal(HAPPY_WAN_LABEL, 'Happy Wan');
+  assert.equal(HAPPY_WAN_PRIME_LABEL, 'Happy Wan Prime');
   assert.equal(HAPPY_WAN_QUEUE_APP, 'alibaba/happy-wan');
+  assert.deepEqual(HAPPY_WAN_TIERS, [
+    { label: 'Standard', value: 'standard' },
+    { label: 'Prime', value: 'prime' },
+  ]);
   assert.deepEqual(HAPPY_WAN_ENDPOINTS, {
     text_to_video: 'alibaba/happy-wan/text-to-video',
     image_to_video: 'alibaba/happy-wan/image-to-video',
@@ -82,6 +96,46 @@ test('Happy Wan constants, endpoints, limits, operations and duration helpers ma
     edit: 'alibaba/happy-wan/edit-video',
     extend: 'alibaba/happy-wan/extend-video',
   });
+  assert.deepEqual(HAPPY_WAN_PRIME_ENDPOINTS, {
+    text_to_video: 'alibaba/happy-wan/prime/text-to-video',
+    image_to_video: 'alibaba/happy-wan/prime/image-to-video',
+    reference_to_video: 'alibaba/happy-wan/prime/reference-to-video',
+    edit: 'alibaba/happy-wan/prime/edit-video',
+    extend: 'alibaba/happy-wan/prime/extend-video',
+  });
+  assert.deepEqual(HAPPY_WAN_ALL_ENDPOINTS, [
+    ...Object.values(HAPPY_WAN_ENDPOINTS),
+    ...Object.values(HAPPY_WAN_PRIME_ENDPOINTS),
+  ]);
+  assert.equal(HAPPY_WAN_ALL_ENDPOINTS.length, 10);
+  for (const mode of Object.keys(HAPPY_WAN_ENDPOINTS)) {
+    assert.equal(getHappyWanEndpoint(mode), HAPPY_WAN_ENDPOINTS[mode]);
+    assert.equal(getHappyWanEndpoint(mode, 'standard'), HAPPY_WAN_ENDPOINTS[mode]);
+    assert.equal(getHappyWanEndpoint(mode, 'prime'), HAPPY_WAN_PRIME_ENDPOINTS[mode]);
+    assert.deepEqual(parseHappyWanEndpoint(HAPPY_WAN_ENDPOINTS[mode]), { mode, tier: 'standard' });
+    assert.deepEqual(parseHappyWanEndpoint(HAPPY_WAN_PRIME_ENDPOINTS[mode]), { mode, tier: 'prime' });
+  }
+  for (const junk of [undefined, null, '', 'alibaba/happy-wan', 'alibaba/happy-wan/prime', 'alibaba/happy-wan/prime/upscale', 'alibaba/happy-wan/unknown', 42, {}]) {
+    assert.equal(parseHappyWanEndpoint(junk), undefined, String(junk));
+  }
+  assert.equal(getHappyWanTier(), 'standard');
+  assert.equal(getHappyWanTier(null), 'standard');
+  assert.equal(getHappyWanTier({}), 'standard');
+  assert.equal(getHappyWanTier({ tier: 'standard' }), 'standard');
+  assert.equal(getHappyWanTier({ tier: 'prime' }), 'prime');
+  assert.equal(getHappyWanTier({ tier: 'Prime' }), 'standard');
+  assert.equal(getHappyWanTier({ tier: 'unknown' }), 'standard');
+  assert.equal(resolveHappyWanTier({ tier: 'prime' }, 'alibaba/happy-wan/text-to-video'), 'prime');
+  assert.equal(resolveHappyWanTier({ tier: 'standard' }, 'alibaba/happy-wan/prime/text-to-video'), 'standard');
+  assert.equal(resolveHappyWanTier({ tier: 'Prime' }, 'alibaba/happy-wan/prime/text-to-video'), 'prime');
+  assert.equal(resolveHappyWanTier({ tier: 'unknown' }, 'alibaba/happy-wan/prime/edit-video'), 'prime');
+  assert.equal(resolveHappyWanTier(undefined, 'alibaba/happy-wan/prime/extend-video'), 'prime');
+  assert.equal(resolveHappyWanTier(null, 'alibaba/happy-wan/text-to-video'), 'standard');
+  assert.equal(resolveHappyWanTier({}, undefined), 'standard');
+  assert.equal(resolveHappyWanTier({ tier: 'Prime' }, null), 'standard');
+  assert.equal(getHappyWanLabel(), 'Happy Wan');
+  assert.equal(getHappyWanLabel('standard'), 'Happy Wan');
+  assert.equal(getHappyWanLabel('prime'), 'Happy Wan Prime');
   assert.deepEqual(HAPPY_WAN_MODE_LABELS, {
     text_to_video: 'Text to video',
     image_to_video: 'Image to video',
@@ -93,8 +147,17 @@ test('Happy Wan constants, endpoints, limits, operations and duration helpers ma
   assert.deepEqual(HAPPY_WAN_ASPECT_RATIOS, ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
   assert.deepEqual(HAPPY_WAN_QUALITIES, ['480p', '720p', '1080p']);
   assert.deepEqual(HAPPY_WAN_DURATION, { min: 2, max: 45, default: 5, auto: -1 });
-  assert.deepEqual(HAPPY_WAN_PRICE_PER_SECOND, { '480p': 0.05, '720p': 0.10, '1080p': 0.20 });
-  assert.deepEqual(DEFAULT_HAPPY_WAN_OPTIONS, { enableSafetyChecker: true });
+  assert.deepEqual(HAPPY_WAN_PRICING, {
+    standard: {
+      output: { '480p': 0.05, '720p': 0.10, '1080p': 0.20 },
+      inputVideo: { '480p': 0.05, '720p': 0.10, '1080p': 0.20 },
+    },
+    prime: {
+      output: { '480p': 0.068, '720p': 0.14, '1080p': 0.28 },
+      inputVideo: { '480p': 0.0408, '720p': 0.084, '1080p': 0.168 },
+    },
+  });
+  assert.deepEqual(DEFAULT_HAPPY_WAN_OPTIONS, { enableSafetyChecker: false, tier: 'standard' });
   assert.equal(HAPPY_WAN_LIMITS.referenceImages, 50);
   assert.equal(HAPPY_WAN_LIMITS.referenceVideos, 10);
   assert.equal(HAPPY_WAN_LIMITS.extraReferenceVideos, 9);
@@ -172,7 +235,7 @@ test('buildHappyWanInput emits exact wire keys for all five endpoints and every 
         aspect_ratio: aspectRatio,
         duration: 5,
         audio: true,
-        enable_safety_checker: true,
+        enable_safety_checker: false,
       });
     }
   }
@@ -355,6 +418,37 @@ test('buildHappyWanInput enforces strict boundaries, URL rules, prompt lengths a
   }
 });
 
+test('buildHappyWanInput routes Prime tier to Prime endpoints with identical payload, no tier key, and rejects invalid tiers', () => {
+  const cases = [
+    { mode: 'text_to_video', prompt: 'Fox on snow.', resolution: '1080p', aspectRatio: '16:9', duration: 5, audio: true, enableSafetyChecker: true },
+    { mode: 'image_to_video', prompt: 'Bridge frames.', resolution: '720p', aspectRatio: 'adaptive', duration: 8, startImageUrl: imgUrl, endImageUrl: endUrl, audio: false, enableSafetyChecker: false },
+    { mode: 'reference_to_video', prompt: 'Image 1 in Video 1 with Audio 1.', resolution: '1080p', aspectRatio: '9:16', duration: -1, imageUrls: [imgUrl], videoUrls: [vidUrl], audioUrls: [audUrl] },
+    { mode: 'edit', prompt: 'Edit Video 1.', resolution: '720p', videoUrl: vidUrl, imageUrls: [imgUrl], videoUrls: [vidUrl], audioUrls: [audUrl] },
+    { mode: 'extend', prompt: 'Extend Video 1.', resolution: '480p', duration: 6, videoUrl: vidUrl, imageUrls: [imgUrl], videoUrls: [vidUrl], audioUrls: [audUrl] },
+  ];
+  for (const body of cases) {
+    const standard = buildHappyWanInput(body);
+    const explicitStandard = buildHappyWanInput({ ...body, tier: 'standard' });
+    const prime = buildHappyWanInput({ ...body, tier: 'prime' });
+    assert.equal(standard.tier, 'standard');
+    assert.equal(standard.endpoint, HAPPY_WAN_ENDPOINTS[body.mode]);
+    assert.deepEqual(explicitStandard, standard);
+    assert.equal(prime.tier, 'prime');
+    assert.equal(prime.mode, body.mode);
+    assert.equal(prime.endpoint, HAPPY_WAN_PRIME_ENDPOINTS[body.mode]);
+    assert.deepEqual(prime.input, standard.input);
+    assert.equal(Object.hasOwn(prime.input, 'tier'), false);
+    assert.equal(Object.hasOwn(standard.input, 'tier'), false);
+  }
+  for (const badTier of [null, 'Prime', 1, '', 'ultra', true, {}]) {
+    assert.throws(
+      () => buildHappyWanInput({ mode: 'text_to_video', tier: badTier, prompt: 'x', resolution: '720p', duration: 5 }),
+      /Choose Standard or Prime for Happy Wan\./,
+      String(badTier),
+    );
+  }
+});
+
 test('getHappyWanConfigError validates every browser-side constraint', () => {
   assert.equal(getHappyWanConfigError(baseConfig), null);
   assert.equal(getHappyWanConfigError({ ...baseConfig, videoDuration: -1 }), null);
@@ -363,6 +457,15 @@ test('getHappyWanConfigError validates every browser-side constraint', () => {
 
   // Action, quality, ratio, duration
   assert.match(getHappyWanConfigError({ ...baseConfig, videoOperation: 'upscale' }), /Generate, Edit, and Extend/);
+  assert.equal(getHappyWanConfigError({ ...baseConfig, happyWanOptions: { enableSafetyChecker: true, tier: 'prime' } }), null);
+  assert.equal(getHappyWanConfigError({ ...baseConfig, happyWanOptions: { enableSafetyChecker: true } }), null);
+  for (const badTier of [null, 'Prime', 1, '', 'pro']) {
+    assert.equal(
+      getHappyWanConfigError({ ...baseConfig, happyWanOptions: { enableSafetyChecker: true, tier: badTier } }),
+      'Choose Standard or Prime for Happy Wan.',
+      String(badTier),
+    );
+  }
   assert.match(getHappyWanConfigError({ ...baseConfig, videoQuality: '4K' }), /480p, 720p, 1080p/);
   assert.match(getHappyWanConfigError({ ...baseConfig, videoAspectRatio: '2:1' }), /adaptive/);
   assert.match(getHappyWanConfigError({ ...baseConfig, videoDuration: 1 }), /2–45 seconds/);
@@ -469,6 +572,56 @@ test('estimateHappyWanCost reproduces fal published examples and returns null wh
     referenceVideos: [vid('src', { duration: 10 })],
   }), 3.00);
 
+
+  // Prime published examples: 5s text/image = $0.34 / $0.70 / $1.40 (exact after 4-decimal rounding)
+  const exact = (actual, expected) => {
+    assert.ok(actual, `expected cost ${expected}, got null`);
+    assert.equal(actual.source, 'published_estimate');
+    assert.equal(actual.usd, expected);
+  };
+  const primeOptions = { ...DEFAULT_HAPPY_WAN_OPTIONS, tier: 'prime' };
+  exact(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoQuality: '480p', videoDuration: 5 }), 0.34);
+  exact(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoQuality: '720p', videoDuration: 5 }), 0.70);
+  exact(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoQuality: '1080p', videoDuration: 5 }), 1.40);
+  exact(estimateHappyWanCost({
+    ...baseConfig, happyWanOptions: primeOptions, videoQuality: '720p', videoDuration: 5,
+    referenceImages: [img('s', { isFirstFrame: true }), img('e', { isLastFrame: true })],
+  }), 0.70);
+
+  // Prime reference: 5s out + 5s reference video at 720p = 5*0.14 + 5*0.084 = $1.12
+  exact(estimateHappyWanCost({
+    ...baseConfig, happyWanOptions: primeOptions, videoQuality: '720p', videoDuration: 5,
+    referenceImages: [img('i1')], referenceVideos: [vid('v1', { duration: 5 })], referenceAudios: [aud('a1', { duration: 10 })],
+  }), 1.12);
+
+  // Prime edit: 10s source at 1080p = 10*0.28 + 10*0.168 = $4.48
+  exact(estimateHappyWanCost({
+    ...baseConfig, happyWanOptions: primeOptions, videoOperation: 'edit', videoQuality: '1080p', videoDuration: -1,
+    referenceVideos: [vid('src', { duration: 10 })],
+  }), 4.48);
+
+  // Prime extend: 10s source + 5s added at 1080p = 5*0.28 + 10*0.168 = $3.08
+  exact(estimateHappyWanCost({
+    ...baseConfig, happyWanOptions: primeOptions, videoOperation: 'extend', videoQuality: '1080p', videoDuration: 5,
+    referenceVideos: [vid('src', { duration: 10 })],
+  }), 3.08);
+
+  // Standard published examples remain exact as well
+  exact(estimateHappyWanCost({ ...baseConfig, videoQuality: '480p', videoDuration: 5 }), 0.25);
+  exact(estimateHappyWanCost({ ...baseConfig, videoQuality: '720p', videoDuration: 5 }), 0.50);
+  exact(estimateHappyWanCost({ ...baseConfig, videoQuality: '1080p', videoDuration: 5 }), 1.00);
+  exact(estimateHappyWanCost({
+    ...baseConfig, videoOperation: 'edit', videoQuality: '1080p', videoDuration: -1,
+    referenceVideos: [vid('src', { duration: 10 })],
+  }), 4.00);
+  exact(estimateHappyWanCost({
+    ...baseConfig, videoOperation: 'extend', videoQuality: '1080p', videoDuration: 5,
+    referenceVideos: [vid('src', { duration: 10 })],
+  }), 3.00);
+  assert.equal(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoDuration: -1 }), null);
+  assert.equal(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoOperation: 'edit', referenceVideos: [vid('src', { duration: undefined })] }), null);
+  assert.equal(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoOperation: 'extend', videoDuration: -1, referenceVideos: [vid('src', { duration: 10 })] }), null);
+  assert.equal(estimateHappyWanCost({ ...baseConfig, happyWanOptions: primeOptions, videoQuality: '4K' }), null);
   // Unknown lengths or invalid quality -> null
   assert.equal(estimateHappyWanCost({ ...baseConfig, videoDuration: -1 }), null);
   assert.equal(estimateHappyWanCost({ ...baseConfig, videoOperation: 'extend', videoDuration: -1, referenceVideos: [vid('src', { duration: 10 })] }), null);

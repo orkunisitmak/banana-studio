@@ -24,6 +24,8 @@ DO $$ DECLARE prefs jsonb; BEGIN
  prefs:=public.get_text_model_preferences();IF prefs->>'model'<>'claude-opus-5.5' OR prefs->>'reasoningEffort'<>'medium' OR prefs->'featureModels'<>'{}'::jsonb THEN RAISE EXCEPTION 'Default preferences are incorrect';END IF;
  prefs:=public.save_text_model_preferences('me','gemini-4-hydrogen','HIGH','high',auth.uid(),'{"variation":"gpt-6.2-sol"}'::jsonb);
  IF prefs->'featureModels'->>'variation' IS DISTINCT FROM 'gpt-6.2-sol' OR prefs->>'source' IS DISTINCT FROM 'personal' THEN RAISE EXCEPTION 'Feature override not saved';END IF;
+ prefs:=public.save_text_model_preferences('me','gemini-4-neon','MEDIUM','high',auth.uid(),'{"enhance":"gemini-4-neon"}'::jsonb);
+ IF prefs->>'model' IS DISTINCT FROM 'gemini-4-neon' OR prefs->'featureModels'->>'enhance' IS DISTINCT FROM 'gemini-4-neon' THEN RAISE EXCEPTION 'Neon preference not saved';END IF;
  BEGIN
   PERFORM public.save_text_model_preferences('me','gemini-4-hydrogen','HIGH','high',auth.uid(),'{"bad":"gpt-6.2-sol"}'::jsonb); RAISE EXCEPTION 'Invalid feature saved';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
@@ -50,6 +52,9 @@ DO $$ DECLARE prefs jsonb; BEGIN
  EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','openai'); RAISE EXCEPTION 'Retired model route saved';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  PERFORM public.save_provider_preference(auth.uid(),'seedance-2.0','fal'); RAISE EXCEPTION 'Retired video model route saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_provider_preference('00000000-0000-4000-8000-000000000001','seedance-2.5','fal'); RAISE EXCEPTION 'Cross-account route changed';

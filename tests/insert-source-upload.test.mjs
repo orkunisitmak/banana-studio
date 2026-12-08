@@ -15,7 +15,7 @@ const clearStart = source.indexOf('  const handleClearAll =');
 const clearHandler = source.slice(clearStart, source.indexOf('  const handleRemoveImage', clearStart));
 const dropStart = source.indexOf('  const handleDrop = async');
 const dropHandler = source.slice(dropStart, source.indexOf('  // --- Prompt Resize Handlers ---', dropStart));
-const code = transformSync(`module.exports = env => { const isMagi2=false,isHappyWan=false,isFalSeedance20=false,isEvoH3=false,falCaps=null,seedanceLimits=null; const { config, onChange, setAttachmentError, isH3VideoConfig, h3State, currentReferenceVideos, maxReferenceVideos, useRef, useState, useLayoutEffect, useUnloadWarning, promptLoadVersion, uploadReferenceVideo, videoInputRef, attachLimitsRef, flushSync, setUndoStack, getPersonDefinitions, refInputRef, setEnhanceError, draggedRefId, draggedGalleryItem, setIsDragging, setIsDraggingSavedRef, setDraggedGalleryItem, handleAddFromGallery, processImageFiles, processAudioFiles, maxReferenceAudios } = env; ${initialize} ${handlers} ${clearHandler} ${dropHandler}; return { handleVideoFileUpload, handleClearAll, handleDrop, uploadingReferenceVideos }; };`, { loader: 'ts', format: 'cjs' }).code;
+const code = transformSync(`module.exports = env => { const isMagi2=false,isHappyWan=false,isEvoH3=false,falCaps=null,seedanceLimits=null; const { config, onChange, setAttachmentError, isH3VideoConfig, h3State, currentReferenceVideos, maxReferenceVideos, useRef, useState, useLayoutEffect, useUnloadWarning, promptLoadVersion, uploadReferenceVideo, videoInputRef, attachLimitsRef, flushSync, setUndoStack, getPersonDefinitions, refInputRef, setEnhanceError, draggedRefId, draggedGalleryItem, setIsDragging, setIsDraggingSavedRef, setDraggedGalleryItem, handleAddFromGallery, processImageFiles, processAudioFiles, maxReferenceAudios } = env; ${initialize} ${handlers} ${clearHandler} ${dropHandler}; return { handleVideoFileUpload, handleClearAll, handleDrop, uploadingReferenceVideos }; };`, { loader: 'ts', format: 'cjs' }).code;
 const mod = { exports: {} }; new Function('module', code)(mod);
 const h3 = await build({ entryPoints: [fileURLToPath(new URL('../src/components/H3MaxSettings.tsx', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
 const { getH3MaxUIState } = await import('data:text/javascript;base64,' + Buffer.from(h3.outputFiles[0].text).toString('base64'));
@@ -24,7 +24,7 @@ const { getReferenceImageLimit } = await import('data:text/javascript;base64,' +
 const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const templateStart = appSource.indexOf('  const handleSelectTemplate =');
 const templateCode = transformSync(`module.exports = env => {
-  const { config, resolveImageModel, mergePersonReferenceInputs, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, getH3MaxUIState, getReferenceImageLimit, toast } = env;
+  const { config, resolveImageModel, getActiveVideoModel, mergePersonReferenceInputs, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, getH3MaxUIState, getReferenceImageLimit, toast } = env;
   ${appSource.slice(templateStart, appSource.indexOf('  const displayedMedia', templateStart))}
   return handleSelectTemplate;
 };`, { loader: 'ts', format: 'cjs' }).code;
@@ -46,7 +46,7 @@ function scenario(videos = [], mode = 'insert_video', deferred = false, h3 = tru
     drop: names => api().handleDrop({ preventDefault() {}, dataTransfer: { getData: () => '', files: names.map(name => ({ name, size: 1, type: name.endsWith('.png') ? 'image/png' : name.endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4' })) } }),
     discardRender: () => { const previous = state; state = { ...state, videoModel: 'uncommitted-model' }; api(false); state = previous; },
     clear: () => api().handleClearAll(), replaceDraft: () => { state = { ...state, prompt: 'New draft', referenceVideos: [] }; version++; api(); },
-    loadTemplate: () => { templateMod.exports({ getH3MaxUIState, getReferenceImageLimit, config: state, resolveImageModel: value => value,
+    loadTemplate: () => { templateMod.exports({ getH3MaxUIState, getReferenceImageLimit, config: state, resolveImageModel: value => value, getActiveVideoModel: value => value,
       mergePersonReferenceInputs: (references, current, prompt) => ({ references, prompt, personGroups: [] }),
       recreateLoadIdRef: { current: 0 }, recreateLoadingRef: { current: null }, setIsRecreateLoading() {},
       setConfig: value => { state = value; }, setPromptLoadVersion: update => { version = update(version); },

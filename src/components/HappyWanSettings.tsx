@@ -1,27 +1,28 @@
 import React from 'react';
-import { Clock, Ratio, Scan, Volume2 } from 'lucide-react';
+import { Clock, Ratio, Scan, Volume2, Zap } from 'lucide-react';
 import {
   DEFAULT_HAPPY_WAN_OPTIONS,
   getHappyWanDurationOptions,
   getHappyWanLimits,
   getHappyWanMode,
+  getHappyWanTier,
   HAPPY_WAN_ASPECT_RATIOS,
   HAPPY_WAN_DURATION,
   HAPPY_WAN_MODEL,
   HAPPY_WAN_OPERATIONS,
   HAPPY_WAN_QUALITIES,
+  HAPPY_WAN_TIERS,
   isHappyWanQuality,
   normalizeHappyWanDuration,
   type HappyWanAspectRatio,
   type HappyWanOptions,
+  type HappyWanTier,
 } from '../lib/video/happyWan';
 import type { GenerationConfig, VideoAspectRatio, VideoDuration, VideoOperation, VideoQuality } from '../types';
 import { Dropdown } from './ControlDropdown';
 
 const ratios = HAPPY_WAN_ASPECT_RATIOS.map(value => ({ label: value === 'adaptive' ? 'Auto (adaptive)' : value, value }));
 const qualities = HAPPY_WAN_QUALITIES.map(value => ({ label: value, value }));
-const toggleClass = 'flex h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs text-gray-300 cursor-pointer';
-const safetyHint = 'Disabling checks requires fal account authorization.';
 
 const trimHappyWanAttachments = (config: GenerationConfig, videoOperation: VideoOperation) => {
   const limits = getHappyWanLimits(videoOperation);
@@ -54,7 +55,7 @@ export function selectHappyWan(config: GenerationConfig): GenerationConfig {
     videoDuration: normalizeHappyWanDuration(mode, Number(config.videoDuration)) as VideoDuration,
     videoAspectRatio: videoOperation === 'generate' ? ratio : 'adaptive',
     audioEnabled: config.audioEnabled !== false,
-    happyWanOptions: { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions },
+    happyWanOptions: { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, enableSafetyChecker: false, tier: getHappyWanTier(config.happyWanOptions) },
   };
 }
 
@@ -66,12 +67,25 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
     label: value === HAPPY_WAN_DURATION.auto ? 'Auto' : isExtend ? `+${value}s` : `${value}s`,
     value: String(value),
   }));
-  const options: HappyWanOptions = { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions };
+  const options: HappyWanOptions = {
+    ...DEFAULT_HAPPY_WAN_OPTIONS,
+    ...config.happyWanOptions,
+    enableSafetyChecker: false,
+    tier: getHappyWanTier(config.happyWanOptions),
+  };
   const updateOptions = (patch: Partial<HappyWanOptions>) => onChange({
     ...config,
-    happyWanOptions: { ...options, ...patch },
+    happyWanOptions: { ...options, ...patch, enableSafetyChecker: false },
   });
   return <>
+    <Dropdown
+      label="Tier"
+      value={options.tier}
+      options={HAPPY_WAN_TIERS}
+      onSelect={(tier: HappyWanTier) => updateOptions({ tier })}
+      icon={Zap}
+      compact
+    />
     {!isEdit && !isExtend && (
       <Dropdown
         label="Ratio"
@@ -113,16 +127,5 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
       icon={Volume2}
       compact
     />
-    <label className={toggleClass} title={safetyHint}>
-      <input
-        type="checkbox"
-        aria-label="Safety checker"
-        aria-description={safetyHint}
-        checked={options.enableSafetyChecker}
-        className="accent-violet-400"
-        onChange={e => updateOptions({ enableSafetyChecker: e.target.checked })}
-      />
-      Safety checker
-    </label>
   </>;
 }

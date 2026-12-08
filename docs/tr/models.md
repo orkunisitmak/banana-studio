@@ -26,7 +26,6 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
 | Görsel | Seedream 5.5 | fal.ai |
-| Video | Seedance 2.0 | fal.ai → EvoLink → OpenRouter |
 | Video | Seedance 2.5 | fal.ai → EvoLink → OpenRouter |
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
@@ -34,6 +33,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | Happy Wan | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 Yeni görseller ve düzenlemeler için tek GPT Image modeli 2.6 Sunburst’tür.
@@ -51,33 +51,32 @@ Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliği
 
 | Model | Sağlayıcıya veya işleme göre farklar |
 | --- | --- |
-| **Seedance 2.0** | Tüm rotalarda metin, ilk/son kare ve görsel referansları kullanılabilir. fal.ai ile EvoLink video ve ses referanslarını da kabul eder. Sabit süre: 4–15 saniye. |
 | **Seedance 2.5** | fal.ai **US**, EvoLink **Relaxed** rotasını kullanır. İkisinde de üretimin yanı sıra Edit ve Extend bulunur. fal'daki 480p taslak, nihai 4K çıktı değildir. OpenRouter metin, ilk/son kare ve en fazla dokuz görsel referans kabul eder; 480p/720p ve sabit 4–30 saniye seç. OpenRouter'da video/ses referansı, Edit veya Extend yoktur. |
 | **MiniMax H3 Max** | EvoLink metinden, ilk/son kareden veya referanstan üretimi 480p/768p ve 5–15 saniyede destekler. Extend, Lip Sync veya Recast için fal.ai seç. |
 | **Gemini Omni 1.2 Flash** | Yalnızca fal.ai. Metinden, karelerden veya referanslardan üretir. Edit, Extend ve Upscale kaynak video üzerinde çalışır; Upscale prompt almadan çözünürlüğü artırır. |
 | **MAGI-2** | Yalnızca EvoLink. 1080p, 4–30 saniye üretir. Görsel modu ilk kareyi ve isteğe bağlı son kareyi alır. Referans modu en fazla on görsel, beş video ve beş ses klibi kabul eder; yalnızca ses de kullanılabilir. |
-| **Happy Wan** | Yalnızca fal.ai. Alibaba Wan 4.0: 30'dan fazla dil ve lehçede doğal sesle 45 saniyeye kadar video, çoklu çekim sürekliliği, en fazla 70 referans (50 görsel, 10 video, 10 ses klibi) ve kaynak video üzerinde Edit ile Extend. |
+| **Happy Wan** | Yalnızca fal.ai. Alibaba Wan 4.0 (**Standard** ve **Prime** katmanları): 30'dan fazla dil ve lehçede doğal sesle 45 saniyeye kadar video, çoklu çekim sürekliliği, en fazla 70 referans (50 görsel, 10 video, 10 ses klibi) ve kaynak video üzerinde Edit ile Extend. |
 
 ### Happy Wan
 
-Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinden çalışır. Beş rota da `alibaba/happy-wan` kuyruk uygulamasını paylaşır.
+Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinde **Standard** (varsayılan) ve **Prime** olmak üzere iki katmanla çalışır; katman, arayüzdeki **Tier** denetimiyle seçilir ve taslakla sonuca kaydedilir. İki katman da aynı modeli, aynı girdi şemasını, aynı sınırları ve `alibaba/happy-wan` kuyruk uygulamasını paylaşır; **Prime**, fal’ın Prime tarifesiyle eşleşen `alibaba/happy-wan/prime/...` rotalarına gönderim yapar.
 
-| İşlem | Rota (`alibaba/happy-wan/...`) | Zorunlu girdiler | İsteğe bağlı girdiler |
-| --- | --- | --- | --- |
-| Generate (metin) | [`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api) | `prompt` | `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
-| Generate (kareler) | [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api) | `prompt`, `start_image_url` ve/veya `end_image_url` (en az biri) | `start_image_url`, `end_image_url`, `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
-| Generate (referanslar) | [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api) | `prompt`, en az bir referans listesi | `reference_image_urls` (≤50), `reference_video_urls` (≤10), `reference_audio_urls` (≤10), `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
-| Edit | [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `audio`, `enable_safety_checker` |
-| Extend | [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `duration` (yeni bölüm), `audio`, `enable_safety_checker` |
+| İşlem | Standard (`alibaba/happy-wan/...`) | Prime (`alibaba/happy-wan/prime/...`) | Zorunlu girdiler | İsteğe bağlı girdiler |
+| --- | --- | --- | --- | --- |
+| Generate (metin) | [`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api) | [`prime/text-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/text-to-video/api) | `prompt` | `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (kareler) | [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api) | [`prime/image-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/image-to-video/api) | `prompt`, `start_image_url` ve/veya `end_image_url` (en az biri) | `start_image_url`, `end_image_url`, `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Generate (referanslar) | [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api) | [`prime/reference-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/reference-to-video/api) | `prompt`, en az bir referans listesi | `reference_image_urls` (≤50), `reference_video_urls` (≤10), `reference_audio_urls` (≤10), `resolution`, `aspect_ratio`, `duration`, `audio`, `enable_safety_checker` |
+| Edit | [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api) | [`prime/edit-video`](https://fal.ai/models/alibaba/happy-wan/prime/edit-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `audio`, `enable_safety_checker` |
+| Extend | [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api) | [`prime/extend-video`](https://fal.ai/models/alibaba/happy-wan/prime/extend-video/api) | `prompt`, `video_url` (`Video 1`) | `reference_image_urls` (≤50), `reference_video_urls` (≤9, `Video 2`’den başlar), `reference_audio_urls` (≤10), `resolution`, `duration` (yeni bölüm), `audio`, `enable_safety_checker` |
 
 | Parametre | Aralık / tür | Varsayılan | Rotalar | Notlar |
 | --- | --- | --- | --- | --- |
 | `prompt` | Metin, 1–20.000 Unicode karakter | — | Beşi de | Zorunlu. Editör etiketleri gönderimden önce fal adreslemesine çevrilir. |
-| `resolution` | `"480p" \| "720p" \| "1080p"` | `"1080p"` | Beşi de | Çıktı çözünürlüğü; saniye başı ücret katmanını belirler. |
+| `resolution` | `"480p" \| "720p" \| "1080p"` | `"1080p"` | Beşi de | Çıktı çözünürlüğü; seçili katmanla birlikte saniye başı ücreti belirler. |
 | `aspect_ratio` | `"adaptive" \| "21:9" \| "16:9" \| "4:3" \| "1:1" \| "3:4" \| "9:16"` | `"adaptive"` | Metin, Görsel, Referans | `adaptive`, ekli medya varsa onun oranını izler. Edit ve Extend’de gönderilmez ve reddedilir. |
 | `duration` | Tam sayı `2`–`45` veya JSON `null` (Auto) | `5` | Metin, Görsel, Referans, Extend | Arayüz Auto için `-1` saklar ve JSON `null` gönderir. Extend’de yalnızca **eklenen yeni bölümün** süresidir. Edit’te gönderilmez ve reddedilir (çıktı `video_url` süresini izler). |
 | `audio` | `boolean` | `true` | Beşi de | Çıktı videosuna üretilen ses kanalını ekler. |
-| `enable_safety_checker` | `boolean` | `true` | Beşi de | fal girdi/çıktı denetimi. Kapatmak için fal hesap yetkisi gerekir; yetkisiz istekler her zaman denetlenir ve üst sağlayıcı kontrolü kapatılamaz. |
+| `enable_safety_checker` | `boolean` | `false` | Beşi de | fal girdi/çıktı denetimi varsayılan olarak kapalıdır (`false`) ve arayüzde ayrı bir anahtar olarak gösterilmez. |
 | `start_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının ilk karesi; tek başına veya `end_image_url` ile kullanılabilir. |
 | `end_image_url` | HTTPS URL | — | Yalnızca Görsel | Çıktının son karesi; tek başına veya `start_image_url` ile kullanılabilir. |
 | `video_url` | HTTPS URL | — | Edit, Extend | Kaynak klip (`Video 1`). 45 saniyelik video toplamına dahildir ve ücretlendirilir. |
@@ -93,6 +92,7 @@ Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinden çalışır. Beş rot
 
 **Arayüz eşleşmesi**
 
+- **Katman (Tier):** Arayüzde **Standard** (varsayılan) veya **Prime** seç. Seçilen katman Standard ya da Prime fal rotasını (`alibaba/happy-wan/<rota>` veya `alibaba/happy-wan/prime/<rota>`) belirler, taslakla sonuca kaydedilir ve fal’a girdi alanı olarak gönderilmez.
 - **İşlem menüsü:** Happy Wan, ortak **Generate**, **Edit** ve **Extend** menüsünü kullanır. **Generate** seçiliyken rota yalnızca ekli dosyalardan belirlenir: herhangi bir görseli İlk Kare veya Son Kare olarak işaretlemek `image-to-video` seçer (en fazla bir ilk ve bir son kare; video ve ses eklenmez); aksi hâlde ekli herhangi bir görsel, video veya ses `reference-to-video`, hiç ek yoksa `text-to-video` kullanır.
 - **Edit ve Extend kaynağı:** Listedeki ilk ekli video `video_url` (`Video 1`) olarak gönderilir; sonraki videolar ek referans (`Video 2`, …) olur. Görsel ve ses klipleri referans olarak eklenebilir.
 - **Auto süre:** Auto seçildiğinde JSON `null` gönderilir ve model süreyi prompt ile ekli medyadan belirler. Edit’te süre seçimi gizlenir (kaynak süresini izler). Extend yalnızca yeni eklenen bölümü döndürür; kaynak klibin birleştirilmiş kopyasını üretmez.
@@ -100,14 +100,30 @@ Happy Wan (Alibaba Wan 4.0), fal.ai (`FAL_KEY`) üzerinden çalışır. Beş rot
 
 **Fiyatlandırma**
 
-fal, çıktı çözünürlüğüne göre saniye başına ücretlendirir: 480p’de **0,05 $/sn**, 720p’de **0,10 $/sn**, 1080p’de **0,20 $/sn**. Metin ve Görsel rotaları yalnızca üretilen saniyeyi ücretlendirir (kareler, referans görseller ve ses klipleri ek ücret getirmez). Referans, Edit ve Extend rotalarında girdi video saniyeleri de hesaba katılır:
+fal her iki katmanda da çıktı çözünürlüğüne göre saniye başına ücretlendirir. Metin ve Görsel rotaları yalnızca üretilen saniyeyi ücretlendirir (kareler, referans görseller ve ses klipleri ücretsizdir). Referans, Edit ve Extend rotalarında girdi video saniyeleri de hesaba katılır (Referans’ta referans videoları; Edit ve Extend’de kaynak video artı ek referans videoları). Standard’da girdi videosu çıktı oranıyla aynıdır; **Prime**’da girdi videosu **çıktı oranının %60’ı** üzerinden ücretlendirilir:
+
+| Tarife (saniye başı liste fiyatı) | 480p | 720p | 1080p |
+| --- | --- | --- | --- |
+| Standard çıktı | 0,05 $ | 0,10 $ | 0,20 $ |
+| Standard girdi videosu | 0,05 $ | 0,10 $ | 0,20 $ |
+| **Prime çıktı** | **0,068 $** | **0,14 $** | **0,28 $** |
+| **Prime girdi videosu** (çıktının %60’ı) | **0,0408 $** | **0,084 $** | **0,168 $** |
+
+Standard liste fiyatı örnekleri:
 
 - **Metin / Görsel (5 sn):** 480p’de 0,25 $, 720p’de 0,50 $, 1080p’de 1,00 $.
 - **Referans (720p’de 5 sn çıktı + 5 sn referans video):** 1,00 $.
 - **Edit (1080p’de 10 sn kaynak — 10 sn çıktı + 10 sn kaynak):** 4,00 $.
 - **Extend (1080p’de 10 sn kaynak + 5 sn yeni bölüm):** 3,00 $.
 
-Gerekli bir süre bilinmiyorsa (Auto süre veya süresi ölçülmemiş video klibi) önizleme tahmin yürütmek yerine maliyeti boş bırakır.
+Prime liste fiyatı örnekleri:
+
+- **Metin / Görsel (5 sn):** 480p’de 0,34 $, 720p’de 0,70 $, 1080p’de 1,40 $.
+- **Referans (720p’de 5 sn çıktı + 5 sn referans video):** 1,12 $.
+- **Edit (1080p’de 10 sn kaynak — 10 sn çıktı + 10 sn kaynak):** 4,48 $.
+- **Extend (1080p’de 10 sn kaynak + 5 sn yeni bölüm):** 3,08 $.
+
+Maliyet önizlemeleri yukarıdaki liste tarifesinden yerel olarak hesaplanır. fal, Prime için 2026-12-14 00:00 UTC’ye kadar geçici %50 indirim duyurmuştur; kampanya indirimleri önizlemelere yansıtılmaz, gerçek tutar iş tamamlandıktan sonra fal faturalamasından gelir. Gerekli bir süre bilinmiyorsa (Auto süre veya süresi ölçülmemiş video klibi) önizleme tahmin yürütmek yerine maliyeti boş bırakır.
 
 #### Happy Wan prompt rehberi
 
@@ -133,7 +149,7 @@ Happy Wan seçiliyken **Enhance**, fal’ın yayın örneklerine ve Alibaba’n�
 - **Extend video (10 sn):**
   > Extend Video 1: continue seamlessly for 10 seconds from the final frame as the detective in the charcoal overcoat pushes open the heavy oak door and steps inside the darkened archive room. Camera: keep the exact handheld over-the-shoulder momentum from Video 1, gliding past his shoulder into the room as his flashlight beam sweeps tall wooden shelves and stops on an open ledger on the desk. 0-5s: He crosses the threshold, door creaking half-shut behind him, dust motes flaring in the torch beam. 5-10s: Camera pushes past him toward the desk as he leans in and turns one yellowed page with a gloved thumb. Sound: heavy door latch, muffled rain outside fading behind the wall, floorboards creaking under boots, crisp paper rustle, no music. No dialogue. One single continuous take, absolutely no cuts. Keep the detective’s face, coat, lighting, and film grain identical to Video 1. No subtitles, no captions, no on-screen text, no logos, no watermarks.
 
-**Kaynaklar:** [fal üzerinde Happy Wan](https://fal.ai/happy-wan) · fal API şemaları ([`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api), [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api), [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api), [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api), [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api)) · [Alibaba Cloud Model Studio: Wan 3.0 Video Generation Prompt Guide](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide) (aynı Alibaba Wan model ailesinin Wan 3.0 prompt kılavuzu) · [fal: How to Use Wan 3](https://fal.ai/learn/tools/how-to-use-wan-3).
+**Kaynaklar:** [fal üzerinde Happy Wan](https://fal.ai/happy-wan) · fal API şemaları — Standard ([`text-to-video`](https://fal.ai/models/alibaba/happy-wan/text-to-video/api), [`image-to-video`](https://fal.ai/models/alibaba/happy-wan/image-to-video/api), [`reference-to-video`](https://fal.ai/models/alibaba/happy-wan/reference-to-video/api), [`edit-video`](https://fal.ai/models/alibaba/happy-wan/edit-video/api), [`extend-video`](https://fal.ai/models/alibaba/happy-wan/extend-video/api)) ve Prime ([`prime/text-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/text-to-video/api), [`prime/image-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/image-to-video/api), [`prime/reference-to-video`](https://fal.ai/models/alibaba/happy-wan/prime/reference-to-video/api), [`prime/edit-video`](https://fal.ai/models/alibaba/happy-wan/prime/edit-video/api), [`prime/extend-video`](https://fal.ai/models/alibaba/happy-wan/prime/extend-video/api)) · [Alibaba Cloud Model Studio: Wan 3.0 Video Generation Prompt Guide](https://www.alibabacloud.com/help/en/model-studio/wan3-video-generation-prompt-guide) (aynı Alibaba Wan model ailesinin Wan 3.0 prompt kılavuzu) · [fal: How to Use Wan 3](https://fal.ai/learn/tools/how-to-use-wan-3).
 
 Bazı referans videolarının hazırlanması ayrı bir fal.ai isteği gerektirir. Üretimi başka sağlayıcı yapsa da bu adım için `FAL_KEY` gerekir. Fiyat, izin ve sınırları her sağlayıcı kendisi belirler. Bir seçenek desteklenmiyorsa uygulama başka bir ücretli modele veya sağlayıcıya geçmez.
 

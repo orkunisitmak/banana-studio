@@ -1,5 +1,5 @@
 import { isLocalWorkspace } from './lib/config/runtimeConfig';
-import { WorkspaceBar } from './components/WorkspaceBar';
+import { WorkspaceSettingsDialog, useSpendingStatus } from './components/WorkspaceBar';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Controls, galleryVideoDuration } from './components/Controls';
@@ -165,6 +165,8 @@ const AuthorizedWorkspace: React.FC<{
     failStalePendingVideo(supabase, userId, id, message, now));
   const updateImageStatus = withWorkspaceSession(workspaceStorage.updateImageStatus);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
+  const spendingStatus = useSpendingStatus(isLocalWorkspace() || !!userProfile);
   const [adminGalleryUser, setAdminGalleryUser] = useState<AdminUserSummary | null>(null);
   const [adminGalleryMedia, setAdminGalleryMedia] = useState<GeneratedMedia[]>([]);
   const [isAdminGalleryLoading, setIsAdminGalleryLoading] = useState(false);
@@ -1980,7 +1982,7 @@ const AuthorizedWorkspace: React.FC<{
   return (
     <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
 
-      <WorkspaceBar profile={userProfile} onOpenAdmin={() => setIsAdminPanelOpen(true)} onSignOut={handleSignOut} />
+      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
       {/* Admin Panel */}
       {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
         isOpen={isAdminPanelOpen}
@@ -2026,6 +2028,8 @@ const AuthorizedWorkspace: React.FC<{
         userProfile={userProfile}
         onSignOut={handleSignOut}
         onOpenAdmin={() => setIsAdminPanelOpen(true)}
+        onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+        spendingStatus={spendingStatus}
         galleryOwner={adminGalleryUser}
         isReadOnly={!!adminGalleryUser}
         isGalleryLoading={adminGalleryUser ? isAdminGalleryLoading : isInitialGalleryLoading}

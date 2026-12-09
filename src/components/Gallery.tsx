@@ -16,7 +16,10 @@ import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, REC
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
-import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
+import { SpendingMeter } from './SpendingLimitSettings';
+import type { SpendingStatus } from '../services/spendingService';
+import { postNativeAction } from '../../desktop/shared/nativeBridge';
 import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, getVideoModelLabel, TEXT_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
@@ -108,6 +111,8 @@ interface GalleryProps {
   userProfile?: UserProfile | null;
   onSignOut?: () => void;
   onOpenAdmin?: () => void;
+  onOpenAiSettings?: () => void;
+  spendingStatus?: SpendingStatus | null;
   galleryOwner?: AdminUserSummary | null;
   isReadOnly?: boolean;
   isGalleryLoading?: boolean;
@@ -853,6 +858,8 @@ export const Gallery: React.FC<GalleryProps> = ({
   userProfile,
   onSignOut,
   onOpenAdmin,
+  onOpenAiSettings,
+  spendingStatus = null,
   galleryOwner = null,
   isReadOnly = false,
   isGalleryLoading = false,
@@ -2254,7 +2261,8 @@ export const Gallery: React.FC<GalleryProps> = ({
       {/* Sticky Header Container */}
       <div className="sticky top-0 z-50 flex flex-col">
         {/* Header Bar */}
-        <div className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/[0.07] bg-[#0d1117]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.18)] backdrop-blur-xl sm:px-4 md:flex-nowrap lg:px-6">
+        <header className="flex min-h-[52px] flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/[0.07] bg-[#0d1117]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.18)] backdrop-blur-xl sm:px-4 md:min-h-[60px] md:flex-nowrap md:gap-x-3 lg:px-6">
+          {/* Left Slot: Brand / Gallery / Folder Title */}
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
             {currentFolderId && !showFavoritesOnly ? (
               <div
@@ -2263,23 +2271,54 @@ export const Gallery: React.FC<GalleryProps> = ({
                 onDragLeave={handleFolderDragLeave}
                 onDrop={isReadOnly ? undefined : (e) => handleFolderDrop(e, currentFolder?.parentId || null)}
               >
-                <button onClick={navigateUp} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-[#161b22] text-gray-400 transition-colors hover:border-white/15 hover:text-white" title="Back to parent folder">
-                  <ArrowLeft className="w-4 h-4" />
+                <button
+                  onClick={navigateUp}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-[#161b22] text-gray-400 transition-colors hover:border-white/15 hover:text-white"
+                  title="Back to parent folder"
+                  aria-label="Back to parent folder"
+                >
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
-                <h2 className="min-w-0 truncate text-sm font-semibold text-white sm:text-base">{currentFolder?.name}</h2>
+                <h2 className="min-w-0 truncate text-sm font-semibold text-white sm:text-[15px]">{currentFolder?.name}</h2>
+              </div>
+            ) : showFavoritesOnly ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFavoritesOnly(false)}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-white/[0.08] bg-[#161b22] text-gray-400 transition-colors hover:border-white/15 hover:text-white"
+                  title="Back to Gallery"
+                  aria-label="Back to Gallery"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <h2 className="min-w-0 truncate text-sm font-semibold text-white sm:text-[15px]">Favorites</h2>
+                <span className="hidden shrink-0 text-xs tabular-nums text-gray-500 lg:inline">
+                  {getCountLabel(visibleImages.length, 'item', 'items')}
+                </span>
               </div>
             ) : (
-              <div className="min-w-0">
-                <h2 className="truncate text-sm font-semibold text-white sm:text-base">{showFavoritesOnly ? 'Favorites' : 'Gallery'}</h2>
-                <p className="hidden text-[11px] text-gray-500 lg:block">{getCountLabel(visibleImages.length, 'item', 'items')}</p>
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-[15px] font-semibold tracking-tight text-white">Banana Studio</h1>
+                <span className="hidden select-none text-white/20 sm:inline" aria-hidden="true">/</span>
+                <span className="hidden shrink-0 text-sm font-medium text-gray-400 sm:inline">Gallery</span>
+                <span className="hidden shrink-0 text-xs tabular-nums text-gray-500 lg:inline">
+                  {getCountLabel(visibleImages.length, 'item', 'items')}
+                </span>
+                {isLocalWorkspace() && (
+                  <span className="hidden shrink-0 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-gray-400 md:inline-flex">
+                    Local
+                  </span>
+                )}
               </div>
             )}
           </div>
 
-          <div className="order-3 flex w-full min-w-0 items-center gap-2 overflow-x-auto border-t border-white/[0.06] pt-2 no-scrollbar md:order-2 md:w-auto md:overflow-visible md:border-0 md:pt-0">
+          {/* Row 2 on Mobile / Center Group on Desktop: Media Filters + Gallery Actions */}
+          <div className="order-3 flex w-full min-w-0 items-center justify-between gap-2 border-t border-white/[0.06] pt-2 no-scrollbar overflow-x-auto md:order-2 md:w-auto md:justify-start md:overflow-visible md:border-0 md:pt-0">
             <div className="flex shrink-0 items-center gap-1.5" aria-label="Gallery view controls">
               {/* Media Type Filter */}
-              <div className="flex h-10 items-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#161b22] p-1">
+              <div className="flex h-9 items-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#161b22] p-0.5">
                 <button
                   onClick={() => setMediaFilter('all')}
                   aria-label="Show all media"
@@ -2287,7 +2326,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   className={`grid h-8 w-8 place-items-center rounded-lg transition-colors sm:w-9 ${mediaFilter === 'all' ? 'bg-violet-600 text-white shadow-sm' : 'text-gray-500 hover:bg-white/[0.05] hover:text-white'}`}
                   title="All"
                 >
-                  <Grid3X3 className="h-4 w-4" />
+                  <LayoutGrid className="h-4 w-4" />
                 </button>
                 <button
                   onClick={() => setMediaFilter('image')}
@@ -2313,7 +2352,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
                 aria-label="Toggle favorites"
                 aria-pressed={showFavoritesOnly}
-                className={`grid h-10 w-10 place-items-center rounded-xl border transition-colors ${showFavoritesOnly ? 'border-pink-400/60 bg-pink-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
+                className={`grid h-9 w-9 place-items-center rounded-xl border transition-colors ${showFavoritesOnly ? 'border-pink-400/60 bg-pink-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
                 title="Favorites"
               >
                 <Heart className={`h-4 w-4 ${showFavoritesOnly ? 'fill-current' : ''}`} />
@@ -2324,7 +2363,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   onClick={() => { setIsGridMenuOpen(!isGridMenuOpen); setIsNotificationPanelOpen(false); setIsUserMenuOpen(false); }}
                   aria-label="Grid density"
                   aria-expanded={isGridMenuOpen}
-                  className={`relative grid h-10 w-10 place-items-center rounded-xl border transition-colors ${isGridMenuOpen ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
+                  className={`relative grid h-9 w-9 place-items-center rounded-xl border transition-colors ${isGridMenuOpen ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
                   title="Grid density"
                 >
                   <Grid3X3 className="h-4 w-4" />
@@ -2372,41 +2411,84 @@ export const Gallery: React.FC<GalleryProps> = ({
               </div>
             </div>
 
-              <>
-                <div className="h-6 w-px shrink-0 bg-white/[0.08]" />
-                <div className="flex shrink-0 items-center gap-1.5" aria-label="Gallery actions">
-                  {!isLocalWorkspace() && !isReadOnly && currentFolder && !showFavoritesOnly && <button
-                    onClick={() => setSharingFolder(currentFolder)} title="Share folder with URL" aria-label="Share folder with URL"
-                    className="flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#161b22] px-3 text-xs font-semibold text-gray-300 hover:text-white">
-                    <ShareLink className="h-4 w-4" /><span className="hidden xl:inline">Share</span>
-                  </button>}
-                  <button
-                    onClick={() => { setIsSelectionMode(!isSelectionMode); setSelectedIds(new Set()); }}
-                    aria-label={isSelectionMode ? `Exit selection mode, ${selectedIds.size} selected` : 'Select gallery items'}
-                    aria-pressed={isSelectionMode}
-                    className={`flex h-10 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors ${isSelectionMode ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-300 hover:border-white/15 hover:text-white'}`}
-                    title="Select items"
-                  >
-                    <MousePointer2 className="h-4 w-4" />
-                    <span className="hidden xl:inline">{isSelectionMode ? `Selected (${selectedIds.size})` : 'Select'}</span>
-                  </button>
-                  {!isReadOnly && <button
-                    onClick={openCreateFolderModal}
-                    className="flex h-10 items-center justify-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/15 px-3 text-xs font-semibold text-violet-200 shadow-sm transition-all hover:-translate-y-0.5 hover:border-violet-300/45 hover:bg-violet-500/25 hover:text-white"
-                    title="New Folder"
-                  >
-                    <FolderPlus className="h-4 w-4" />
-                    <span className="hidden xl:inline">New Folder</span>
-                  </button>}
-                </div>
-              </>
+            <div className="hidden h-5 w-px shrink-0 bg-white/[0.08] md:block" />
+
+            <div className="flex shrink-0 items-center gap-1.5" aria-label="Gallery actions">
+              {!isLocalWorkspace() && !isReadOnly && currentFolder && !showFavoritesOnly && <button
+                onClick={() => setSharingFolder(currentFolder)} title="Share folder with URL" aria-label="Share folder with URL"
+                className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#161b22] px-2.5 text-xs font-semibold text-gray-300 transition-colors hover:border-white/15 hover:text-white xl:px-3">
+                <ShareLink className="h-4 w-4" /><span className="hidden xl:inline">Share</span>
+              </button>}
+              <button
+                onClick={() => { setIsSelectionMode(!isSelectionMode); setSelectedIds(new Set()); }}
+                aria-label={isSelectionMode ? `Exit selection mode, ${selectedIds.size} selected` : 'Select gallery items'}
+                aria-pressed={isSelectionMode}
+                className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors xl:px-3 ${isSelectionMode ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-300 hover:border-white/15 hover:text-white'}`}
+                title="Select items"
+              >
+                <MousePointer2 className="h-4 w-4" />
+                {isSelectionMode && <span className="tabular-nums xl:hidden">{selectedIds.size}</span>}
+                <span className="hidden xl:inline">{isSelectionMode ? `Selected (${selectedIds.size})` : 'Select'}</span>
+              </button>
+              {!isReadOnly && <button
+                onClick={openCreateFolderModal}
+                aria-label="New Folder"
+                className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-violet-400/30 bg-violet-500/15 px-2.5 text-xs font-semibold text-violet-200 shadow-sm transition-colors hover:border-violet-300/45 hover:bg-violet-500/25 hover:text-white xl:px-3"
+                title="New Folder"
+              >
+                <FolderPlus className="h-4 w-4" />
+                <span className="hidden xl:inline">New Folder</span>
+              </button>}
+            </div>
           </div>
 
-          <div className="order-2 ml-auto flex shrink-0 items-center gap-1.5 md:order-3 sm:gap-2">
+          {/* Right Utilities & Unified Workspace/User Menu */}
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-1.5 md:order-3 md:ml-0 sm:gap-2">
+            <div className="hidden h-5 w-px shrink-0 bg-white/[0.08] md:block" />
             <button ref={searchButtonRef} onClick={openSearch} aria-label="Search gallery" aria-haspopup="dialog" aria-expanded={isSearchOpen} aria-keyshortcuts="Meta+K Control+K /" title="Search gallery (⌘K / Ctrl+K or /)"
-              className="flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#161b22] px-3 text-gray-400 transition-colors hover:border-violet-400/40 hover:text-white">
-              <Search className="h-4 w-4" /><span className="hidden xl:inline text-sm">Search</span><kbd className="hidden 2xl:inline text-[10px] text-gray-500">⌘ / Ctrl K</kbd>
+              className="flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#161b22] px-2.5 text-gray-400 transition-colors hover:border-violet-400/40 hover:text-white xl:px-3">
+              <Search className="h-4 w-4" /><span className="hidden text-xs font-medium xl:inline">Search</span><kbd className="hidden text-[10px] text-gray-500 2xl:inline">⌘K</kbd>
             </button>
+
+            {spendingStatus?.limitUsd != null && onOpenAiSettings && (
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                title="Monthly spending"
+                className="hidden h-9 items-center rounded-xl border border-white/[0.08] bg-[#161b22] px-2.5 text-left transition-colors hover:border-white/15 2xl:flex"
+              >
+                <SpendingMeter status={spendingStatus} compact />
+              </button>
+            )}
+
+            {isLocalWorkspace() && (
+              <button
+                type="button"
+                onClick={() => postNativeAction('keys')}
+                className="hidden h-9 items-center gap-1.5 rounded-xl border border-violet-400/20 bg-violet-500/10 px-2.5 text-xs font-medium text-violet-300 transition-colors hover:bg-violet-500/20 lg:flex"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>Provider keys</span>
+              </button>
+            )}
+
+            {onOpenAiSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNotificationPanelOpen(false);
+                  setIsGridMenuOpen(false);
+                  setIsUserMenuOpen(false);
+                  onOpenAiSettings();
+                }}
+                aria-label="AI settings"
+                title="AI settings"
+                className="hidden h-9 w-9 place-items-center rounded-xl border border-white/[0.08] bg-[#161b22] text-gray-400 transition-colors hover:border-white/15 hover:text-white lg:grid"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               onClick={() => {
                 setIsHelpCenterOpen(true);
@@ -2417,7 +2499,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               aria-label="Open Help Center"
               aria-haspopup="dialog"
               aria-expanded={isHelpCenterOpen}
-              className={`grid h-10 w-10 place-items-center rounded-xl border transition-colors ${isHelpCenterOpen ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
+              className={`hidden h-9 w-9 place-items-center rounded-xl border transition-colors lg:grid ${isHelpCenterOpen ? 'border-violet-400/60 bg-violet-600 text-white' : 'border-white/[0.08] bg-[#161b22] text-gray-400 hover:border-white/15 hover:text-white'}`}
               title="Help Center"
             >
               <CircleQuestionMark className="h-4 w-4" />
@@ -2435,7 +2517,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 aria-label="Notifications"
                 aria-describedby={toasts.length > 0 ? 'notification-count' : undefined}
                 aria-expanded={isNotificationPanelOpen}
-                className={`relative grid h-10 w-10 place-items-center rounded-xl border transition-colors ${isNotificationPanelOpen
+                className={`relative grid h-9 w-9 place-items-center rounded-xl border transition-colors ${isNotificationPanelOpen
                     ? 'border-violet-400/60 bg-violet-600 text-white'
                     : toasts.length > 0
                       ? 'border-violet-500/40 bg-[#161b22] text-violet-400 hover:border-violet-400/70'
@@ -2443,7 +2525,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   }`}
                 title="Notifications"
               >
-                <Bell className="w-4 h-4" />
+                <Bell className="h-4 w-4" />
                 {toasts.length > 0 && (
                   <>
                     <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-[#0d1117] bg-violet-500 px-1 text-[10px] font-bold text-white">
@@ -2463,7 +2545,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               {isNotificationPanelOpen && (
                 <div
                   ref={notificationPanelRef}
-                  className="fixed left-3 right-3 top-[4.5rem] z-[200] overflow-hidden rounded-2xl border border-gray-700/50 bg-[#161b22] shadow-2xl animate-in slide-in-from-top-2 fade-in duration-200 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[380px] sm:max-w-[calc(100vw-32px)]"
+                  className="fixed left-3 right-3 top-[3.75rem] z-[200] overflow-hidden rounded-2xl border border-gray-700/50 bg-[#161b22] shadow-2xl animate-in slide-in-from-top-2 fade-in duration-200 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[380px] sm:max-w-[calc(100vw-32px)]"
                 >
                   {/* Header */}
                   <div className="px-4 py-3 bg-gray-900/50 border-b border-gray-800 flex items-center justify-between">
@@ -2561,68 +2643,153 @@ export const Gallery: React.FC<GalleryProps> = ({
               )}
             </div>
 
-            {/* Separator + User Menu */}
-            {userProfile && (
-              <>
-                <div className="mx-0.5 hidden h-6 w-px shrink-0 bg-white/[0.08] sm:block" />
-                <div ref={userMenuRef} className="relative shrink-0">
-                  <button
-                    onClick={() => {
-                      setIsUserMenuOpen(!isUserMenuOpen);
-                      setIsNotificationPanelOpen(false);
-                      setIsGridMenuOpen(false);
-                    }}
-                    aria-label="Open user menu"
-                    aria-expanded={isUserMenuOpen}
-                    className={`flex h-10 items-center gap-2 rounded-xl border bg-[#161b22] p-1.5 transition-colors ${isUserMenuOpen ? 'border-violet-400/60' : 'border-white/[0.08] hover:border-white/15'}`}
-                  >
-                    {userProfile.avatar_url ? (
-                      <img src={userProfile.avatar_url} alt="" className="h-7 w-7 rounded-lg object-cover" />
-                    ) : (
-                      <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-[10px] font-bold text-white">
-                        {(userProfile.display_name || userProfile.email || '?')[0].toUpperCase()}
-                      </div>
-                    )}
-                    <span className="hidden max-w-[112px] truncate pr-1 text-xs font-medium text-gray-300 xl:block">
-                      {userProfile.display_name || userProfile.email}
-                    </span>
-                  </button>
-                  {isUserMenuOpen && (
-                    <div className="absolute top-full right-0 mt-2 w-56 bg-[#161b22] border border-gray-800 rounded-xl shadow-2xl overflow-hidden z-[200] animate-in fade-in slide-in-from-top-1 duration-150">
-                      <div className="p-3 border-b border-gray-800">
-                        <p className="text-sm font-medium text-white truncate">{userProfile.display_name}</p>
-                        <p className="text-xs text-gray-500 truncate">{userProfile.email}</p>
-                      </div>
-                      <div className="p-1">
-                        {!isLocalWorkspace() && userProfile.role === 'admin' && onOpenAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsUserMenuOpen(false);
-                              onOpenAdmin();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
-                          >
-                            <ShieldCheck className="h-4 w-4" />
-                            Admin Dashboard
-                          </button>
-                        )}
-                        {onSignOut && (
-                          <button
-                            onClick={onSignOut}
-                            className="w-full rounded-lg px-3 py-2 text-left text-sm text-red-400 transition-colors hover:bg-red-500/10"
-                          >
-                            {isLocalWorkspace() ? 'Close workspace' : 'Sign Out'}
-                          </button>
-                        )}
-                      </div>
+            {/* Unified User / Workspace Menu */}
+            {(userProfile || isLocalWorkspace() || onOpenAiSettings) && (
+              <div ref={userMenuRef} className="relative shrink-0">
+                <button
+                  onClick={() => {
+                    setIsUserMenuOpen(!isUserMenuOpen);
+                    setIsNotificationPanelOpen(false);
+                    setIsGridMenuOpen(false);
+                  }}
+                  aria-label="Open user menu"
+                  aria-expanded={isUserMenuOpen}
+                  className={`flex h-9 items-center gap-1.5 rounded-xl border bg-[#161b22] p-1 transition-colors sm:pr-2 ${isUserMenuOpen ? 'border-violet-400/60' : 'border-white/[0.08] hover:border-white/15'}`}
+                >
+                  {userProfile?.avatar_url ? (
+                    <img src={userProfile.avatar_url} alt="" className="h-7 w-7 rounded-lg object-cover" />
+                  ) : userProfile ? (
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-[10px] font-bold text-white">
+                      {(userProfile.display_name || userProfile.email || '?')[0].toUpperCase()}
+                    </div>
+                  ) : (
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-gray-300">
+                      <Settings className="h-3.5 w-3.5" />
                     </div>
                   )}
-                </div>
-              </>
+                  {userProfile && (
+                    <span className="hidden max-w-[112px] truncate text-xs font-medium text-gray-300 2xl:block">
+                      {userProfile.display_name || userProfile.email}
+                    </span>
+                  )}
+                  <ChevronDown className="hidden h-3.5 w-3.5 text-gray-500 sm:block" />
+                </button>
+                {isUserMenuOpen && (
+                  <div className="absolute right-0 top-full z-[200] mt-2 w-64 overflow-hidden rounded-2xl border border-white/10 bg-[#161b22] shadow-2xl animate-in fade-in slide-in-from-top-1 duration-150">
+                    {/* Identity Header */}
+                    <div className="border-b border-white/[0.07] px-3.5 py-3">
+                      {isLocalWorkspace() ? (
+                        <>
+                          <p className="truncate text-sm font-medium text-white">Banana Studio</p>
+                          <p className="truncate text-xs text-gray-500">Local workspace · This computer</p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <p className="min-w-0 truncate text-sm font-medium text-white">{userProfile?.display_name || 'Your workspace'}</p>
+                            {userProfile?.role === 'admin' && (
+                              <span className="shrink-0 rounded border border-violet-400/25 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+                                Admin
+                              </span>
+                            )}
+                          </div>
+                          {userProfile?.email && (
+                            <p className="mt-0.5 truncate text-xs text-gray-500">{userProfile.email}</p>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {/* Spending Status */}
+                    {spendingStatus?.limitUsd != null && onOpenAiSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          onOpenAiSettings();
+                        }}
+                        className="w-full border-b border-white/[0.07] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.04]"
+                      >
+                        <SpendingMeter status={spendingStatus} />
+                      </button>
+                    )}
+
+                    {/* Workspace Actions */}
+                    <div className="space-y-0.5 p-1.5">
+                      {onOpenAiSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            onOpenAiSettings();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                        >
+                          <Settings className="h-4 w-4 text-gray-400" />
+                          <span>AI settings</span>
+                        </button>
+                      )}
+                      {isLocalWorkspace() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            postNativeAction('keys');
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                          <span>Provider keys</span>
+                        </button>
+                      )}
+                      {!isLocalWorkspace() && userProfile?.role === 'admin' && onOpenAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            onOpenAdmin();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
+                        >
+                          <ShieldCheck className="h-4 w-4" />
+                          <span>Workspace admin</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUserMenuOpen(false);
+                          setIsHelpCenterOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <CircleQuestionMark className="h-4 w-4 text-gray-400" />
+                        <span>Help Center</span>
+                      </button>
+                    </div>
+
+                    {/* Session Footer */}
+                    {onSignOut && (
+                      <div className="border-t border-white/[0.07] p-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            void onSignOut();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-red-400 transition-colors hover:bg-red-500/10"
+                        >
+                          <LogOut className="h-4 w-4" />
+                          <span>{isLocalWorkspace() ? 'Close workspace' : 'Sign out'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
-        </div>
+        </header>
 
         {adminGalleryBanner}
 

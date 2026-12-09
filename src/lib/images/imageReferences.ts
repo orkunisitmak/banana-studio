@@ -5,6 +5,7 @@ import { getH3MaxMode } from '../video/h3MaxConfig';
 import type { GenerationConfig, ReferenceImage } from '../../types';
 
 import { NANO_BANANA_21_MODEL } from './nanoBanana21';
+import { getNanoBanana3MaxReferences, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3';
 import { SEEDREAM_MODEL } from './seedreamModel';
 import { MAGI2_MODEL } from '../video/magi2';
 import { getMagi2Limits } from '../video/magi2Config';
@@ -18,7 +19,7 @@ import { isFalSeedanceModel, falSeedanceLimits } from '../video/falSeedance25';
 export const toggleWholeImageEditSource = (config: GenerationConfig, id: string): GenerationConfig => {
   const source = config.referenceImages.find(ref => ref.id === id);
   if (!source || getPersonId(source) != null || source.isVideoContext) return config;
-  if (config.imageModel !== NANO_BANANA_21_MODEL && !isOpenAIImageModel(config.imageModel)) throw new Error('Whole-image Edit is available with GPT Image 2.6 and Nano Banana 2.1. Use Edit area with this model.');
+  if (config.imageModel !== NANO_BANANA_21_MODEL && config.imageModel !== NANO_BANANA_3_MODEL && !isOpenAIImageModel(config.imageModel)) throw new Error('Whole-image Edit is available with GPT Image 2.6, Nano Banana 2.1, and Nano Banana 3. Use Edit area with this model.');
   const enable = source.editScope !== 'image';
   const ratios: GenerationConfig['aspectRatio'][] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
   const sourceRatio = source.width && source.height ? source.width / source.height : undefined;
@@ -51,6 +52,9 @@ export const imageReferenceError = (imageModel: string, references: { data?: str
 /** Keep every draft entry point within the active model/action's image capacity. */
 export const getReferenceImageLimit = (config: GenerationConfig): number => {
   if (config.mode === 'image' && config.imageModel === SEEDREAM_MODEL) return config.seedreamOptions?.mode === 'edit' ? 10 : config.seedreamOptions?.mode === 'layerize' ? 1 : 0;
+  if (config.mode === 'image' && config.imageModel === NANO_BANANA_3_MODEL) {
+    return getNanoBanana3MaxReferences(normalizeNanoBanana3Options(config.nanoBanana3Options, config).mode);
+  }
   if (config.mode === 'video' && config.videoModel === MAGI2_MODEL) return getMagi2Limits(config.magi2Mode).images;
   if (config.mode === 'video' && config.videoModel === OMNI_MODEL) return config.videoOperation === 'generate' ? OMNI_LIMITS.referenceImages : 0;
   if (config.mode === 'video' && config.videoModel === HAPPY_WAN_MODEL) return getHappyWanLimits(config.videoOperation).images;

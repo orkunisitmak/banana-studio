@@ -10,7 +10,7 @@ export interface BatchDownloadFile { name: string; blob: Blob }
  * downloads do; keep the loaded URL if renewal fails or takes too long, so a
  * renewal that never answers cannot hold up the whole ZIP. */
 export const collectBatchDownload = async (
-  ids: string[], media: Pick<GeneratedMedia, 'id' | 'url' | 'mediaType' | 'seedreamResult' | 'openaiImageOptions' | 'falSeedanceOptions'>[], fetcher: typeof fetch = fetch,
+  ids: string[], media: Pick<GeneratedMedia, 'id' | 'url' | 'mediaType' | 'seedreamResult' | 'nanoBanana3Result' | 'openaiImageOptions' | 'seedreamOptions' | 'nanoBanana3Options' | 'falSeedanceOptions'>[], fetcher: typeof fetch = fetch,
   refreshUrl: (url: string) => Promise<string> = async url => url, renewTimeoutMs = 10_000,
 ): Promise<{ files: BatchDownloadFile[]; failed: number }> => {
   const results = await Promise.allSettled(ids.map(async id => {
@@ -24,6 +24,32 @@ export const collectBatchDownload = async (
       }
       return readMediaDownloadBlob(await fetcher(url));
     };
+    const nb3Result = item.nanoBanana3Result;
+    if (nb3Result && (nb3Result.images.length > 0 || nb3Result.svg?.url)) {
+      const files: BatchDownloadFile[] = [], names: string[] = [];
+      for (const [index, image] of nb3Result.images.entries()) {
+        const blob = await load(image.url);
+        const name = `${index}.${originalDownloadExtension(item, blob.type)}`;
+        files.push({ name: `banana-${id}/${name}`, blob });
+        names.push(name);
+      }
+      let svgName: string | undefined;
+      if (nb3Result.svg?.url) {
+        const svgBlob = await load(nb3Result.svg.url);
+        svgName = 'vector.svg';
+        files.push({ name: `banana-${id}/${svgName}`, blob: svgBlob });
+      }
+      const manifest = {
+        mode: nb3Result.mode,
+        isLayers: nb3Result.isLayers,
+        task: nb3Result.task,
+        description: nb3Result.description,
+        images: nb3Result.images.map((image, i) => ({ ...image, url: names[i] })),
+        ...(svgName && nb3Result.svg ? { svg: { ...nb3Result.svg, url: svgName } } : {}),
+      };
+      files.push({ name: `banana-${id}/manifest.json`, blob: new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }) });
+      return files;
+    }
     const result = item.seedreamResult;
     if (!result?.images.length) {
       const blob = await load(item.url);

@@ -4,6 +4,8 @@ import type { BrainstormCategory, GenerationConfig, ReferenceImage } from '../..
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel } from './openaiImage.js';
 import { getDefaultImageEditSourceIndex, resolveImageOperation } from './imageOperation.js';
 import { getSeedreamDraftError, SEEDREAM_MODEL } from './seedream55.js';
+import { getNanoBanana3DraftError, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3.js';
+import { buildNanoBanana3ModeGuidance, buildNanoBanana3SpecializedGuidance, NANO_BANANA_3_PROMPT_GUIDE, NANO_BANANA_3_REFERENCE_CAPACITY_RULE } from './nanoBanana3PromptGuide.js';
 import { COMPACT_SOURCE_BRIEF_FOOTER, COMPACT_THUMBNAIL_SOURCE_BRIEF_FOOTER, EPISODE_SOURCE_BRIEF_FOOTER, SOURCE_BRIEF_FOOTER, THUMBNAIL_SOURCE_BRIEF_HEADER, THUMBNAIL_SOURCE_BRIEF_FOOTER, getOriginalImagePrompt, flattenPreparedImageBrief } from '../prompts/promptHistory.js';
 import { getQuotedPromptPattern, getStableImageTag, mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.js';
 import { EPISODE_THUMBNAIL_GUIDANCE, hasYouTubeEpisodeContext } from '../youtube/youtubeEditorial.js';
@@ -13,10 +15,10 @@ import { EDIT_REGION_REQUIRED, isValidEditRegion } from './imageEditRegion.js';
 import { getConceptWardrobe } from '../brainstorm/brainstormWardrobe.js';
 import { hasYouTubeCameraGaze, stripYouTubeCameraGaze, YOUTUBE_CAMERA_GAZE_RULE } from '../youtube/youtubeCameraGaze.js';
 
-export type ImagePromptSettings = Pick<GenerationConfig, 'imageModel' | 'aspectRatio' | 'resolution' | 'openaiImageOptions' | 'imagePromptCategory' | 'originalPrompt' | 'seedreamOptions'> & Partial<Pick<GenerationConfig, 'imageOperation' | 'brainstormNoText'>>;
-type EditIntentSettings = Partial<Pick<GenerationConfig, 'originalPrompt' | 'imageOperation' | 'imageModel'>>;
-const WHOLE_IMAGE_EDIT_MODELS = 'Whole-image Edit is available with GPT Image 2.6 and Nano Banana 2.1. Draw an Edit area to edit with this model.';
-export const supportsWholeImageEdit = (model: GenerationConfig['imageModel']): boolean => model === 'gemini-nano-banana-2.1' || isOpenAIImageModel(model);
+export type ImagePromptSettings = Pick<GenerationConfig, 'imageModel' | 'aspectRatio' | 'resolution' | 'openaiImageOptions' | 'imagePromptCategory' | 'originalPrompt' | 'seedreamOptions' | 'nanoBanana3Options'> & Partial<Pick<GenerationConfig, 'imageOperation' | 'brainstormNoText'>>;
+type EditIntentSettings = Partial<Pick<GenerationConfig, 'originalPrompt' | 'imageOperation' | 'imageModel' | 'nanoBanana3Options'>>;
+const WHOLE_IMAGE_EDIT_MODELS = 'Whole-image Edit is available with GPT Image 2.6, Nano Banana 2.1, and Nano Banana 3. Draw an Edit area to edit with this model.';
+export const supportsWholeImageEdit = (model: GenerationConfig['imageModel']): boolean => model === 'gemini-nano-banana-2.1' || model === NANO_BANANA_3_MODEL || isOpenAIImageModel(model);
 
 // UI mentions and provider inputs use the same upload order.
 // Quoted copy and ordinary prose must survive without whitespace/word rewrites.
@@ -25,11 +27,30 @@ export const normalizeSunburstPrompt = (prompt: string, references: ReferenceIma
 
 /** Check the provider's reference rules before creating cards or pending jobs.
  * Discard the normalized text so the user's editable draft stays untouched. */
-export const validateImageGenerationReferences = (input: Pick<GenerationConfig, 'prompt' | 'referenceImages' | 'imageModel' | 'originalPrompt' | 'seedreamOptions'> & Partial<Pick<GenerationConfig, 'imageOperation'>>, awaitingBrainstormPrompt = false): void => {
+export const validateImageGenerationReferences = (input: Pick<GenerationConfig, 'prompt' | 'referenceImages' | 'imageModel' | 'originalPrompt' | 'seedreamOptions' | 'nanoBanana3Options'> & Partial<Pick<GenerationConfig, 'imageOperation'>>, awaitingBrainstormPrompt = false): void => {
   if (input.imageModel === SEEDREAM_MODEL) {
     const error = getSeedreamDraftError(input.seedreamOptions, input.prompt, input.referenceImages, awaitingBrainstormPrompt);
     if (error) throw new Error(error);
     normalizeReferencePrompt(input.prompt, input.referenceImages);
+    return;
+  }
+  if (input.imageModel === NANO_BANANA_3_MODEL) {
+    const error = getNanoBanana3DraftError(input.nanoBanana3Options, input.prompt, input.referenceImages, awaitingBrainstormPrompt);
+    if (error) throw new Error(error);
+    const nb3 = normalizeNanoBanana3Options(input.nanoBanana3Options);
+    const selectedSources = (input.referenceImages || []).filter(ref => ref.editRegion != null);
+    if (selectedSources.length) {
+      if (selectedSources.length !== 1 || !isValidEditRegion(selectedSources[0].editRegion)
+        || input.referenceImages.some(ref => ref !== selectedSources[0] && ref.editRegion != null)) throw new Error(EDIT_REGION_REQUIRED);
+      if (getPersonId(selectedSources[0]) != null || selectedSources[0].isVideoContext) {
+        throw new Error('Kişi fotoğrafı veya video bağlamı yerine düzenlemek istediğin görselde Edit area seç.');
+      }
+    }
+    if (input.prompt.trim()) normalizeReferencePrompt(input.prompt, input.referenceImages);
+    if (input.originalPrompt?.trim()) normalizeReferencePrompt(input.originalPrompt, input.referenceImages);
+    if (nb3.mode === 'edit' && selectedSources.length) {
+      getSunburstEditIntent(input.prompt, input.referenceImages, input);
+    }
     return;
   }
   // Generate ignores leftover edit selections; Edit requires a source image.
@@ -128,6 +149,7 @@ const resolveEditSource = (brief: string, inputs: ReferenceImage[], selectedSour
  * editing; the original brief is used only to catch a conflicting named source. */
 export const getSunburstEditIntent = (prompt: string, references: ReferenceImage[], settings: EditIntentSettings = {}): { sourceIndex: number; wholeImage?: true } | undefined => {
   if (settings.imageOperation === 'generate' || settings.imageModel === SEEDREAM_MODEL) return undefined;
+  if (settings.imageModel === NANO_BANANA_3_MODEL && normalizeNanoBanana3Options(settings.nanoBanana3Options).mode !== 'edit') return undefined;
   const inputs = [...getSunburstReferences(references)];
   let selected = inputs.flatMap((ref, index) => ref.editRegion != null || ref.editScope === 'image' ? [index] : []);
   if (!selected.length && settings.imageOperation === 'edit') {
@@ -405,6 +427,33 @@ export const prepareSunburstGeneration = (prompt: string, references: ReferenceI
   return { prompt: composeSunburstGenerationPrompt(creative, inputs, { ...settings, imagePromptCategory: 'youtube_thumbnail' }, edit, hasYouTubeEpisodeContext(prompt, references), thumbnail), referenceImages: inputs };
 };
 
+/** Prepare the exact fal.ai prompt & ordered inputs for Nano Banana 3. */
+export const prepareNanoBanana3Generation = (
+  prompt: string,
+  references: ReferenceImage[],
+  settings: ImagePromptSettings,
+): { prompt: string; referenceImages: ReferenceImage[] } => {
+  const nb3 = normalizeNanoBanana3Options(settings.nanoBanana3Options, settings);
+  if (nb3.mode !== 'generate' && nb3.mode !== 'edit') {
+    const clean = stripLegacyOutputCanvas(prompt);
+    return {
+      prompt: clean.trim() ? normalizeReferencePrompt(clean, references) : '',
+      referenceImages: references,
+    };
+  }
+  const hasRegion = references.some(ref => ref.editRegion != null);
+  const needsContract = hasRegion || references.length > 0 || isYouTubeThumbnailPrompt(prompt, references, settings);
+  if (!needsContract) {
+    return { prompt: stripLegacyOutputCanvas(prompt).trim(), referenceImages: references };
+  }
+  const compiled = prepareSunburstGeneration(prompt, references, settings);
+  const compiledPrompt = compiled.prompt.replace(`${SUNBURST_RENDERING_RULE}\n\n`, '');
+  return {
+    prompt: compiledPrompt,
+    referenceImages: compiled.referenceImages,
+  };
+};
+
 const CATEGORY_DIRECTION: Record<BrainstormCategory, string> = {
   youtube_thumbnail: 'Explore distinct premium YouTube thumbnail concepts, not generic scene descriptions. Vary the visual hook, hierarchy, framing and staging; color changes alone are not a new concept.',
   product_shot: 'Explore commercial product presentations while keeping the supplied product, packaging geometry and branding recognizable.',
@@ -417,9 +466,10 @@ const CATEGORY_DIRECTION: Record<BrainstormCategory, string> = {
 const CHANNEL_BANNER_DIRECTION = 'Create channel banner concepts following the stated brief and selected canvas. An old banner used as an example supplies only the roles requested by the brief; replacing it does not require preserving its text treatment, reflections, layout or colors. Include every required experience or scene in each complete concept, rather than choosing a subset. If the same person appears in multiple adventures, keep the same identity in every appearance. Do not apply video-thumbnail duration-overlay clearance or invent a video hook or slogan.';
 
 const getImagePromptTargetName = (settings: ImagePromptSettings): string => settings.imageModel === SEEDREAM_MODEL
-  ? 'Seedream 5.5' : isOpenAIImageModel(settings.imageModel)
-  ? 'GPT Image 2.6 Sunburst' : settings.imageModel === 'gemini-nano-banana-2.1' ? 'Nano Banana 2.1'
-    : settings.imageModel === 'gemini-3.1-flash-image-preview' ? 'Nano Banana 2' : 'Nano Banana Pro';
+  ? 'Seedream 5.5' : settings.imageModel === NANO_BANANA_3_MODEL
+    ? 'Nano Banana 3' : isOpenAIImageModel(settings.imageModel)
+      ? 'GPT Image 2.6 Sunburst' : settings.imageModel === 'gemini-nano-banana-2.1' ? 'Nano Banana 2.1'
+        : settings.imageModel === 'gemini-3.1-flash-image-preview' ? 'Nano Banana 2' : 'Nano Banana Pro';
 
 function buildSeedreamGuidance(task: 'enhance' | 'brainstorm' | 'variation', references: ReferenceImage[], settings: ImagePromptSettings, count: number, category?: BrainstormCategory): string {
   const mode = settings.seedreamOptions?.mode || 'text-to-image';
@@ -444,14 +494,20 @@ export const buildSimpleBrainstormGuidance = (
   references: ReferenceImage[], settings: ImagePromptSettings, count: number, prompt = '',
 ): string => {
   if (settings.imageModel === SEEDREAM_MODEL) return buildSeedreamGuidance('brainstorm', references, settings, count, 'simple');
+  const isNb3 = settings.imageModel === NANO_BANANA_3_MODEL;
+  const nb3 = isNb3 ? normalizeNanoBanana3Options(settings.nanoBanana3Options, settings) : undefined;
+  if (isNb3 && nb3 && nb3.mode !== 'generate' && nb3.mode !== 'edit') {
+    return buildNanoBanana3SpecializedGuidance('brainstorm', references, nb3, count, 'simple');
+  }
   const target = getImagePromptTargetName(settings);
   const edit = getSunburstEditIntent(prompt, references, settings);
   const thumbnail = isYouTubeThumbnailPrompt(prompt, references, { ...settings, imagePromptCategory: 'simple' });
-  const canvas = isOpenAIImageModel(settings.imageModel) ? getOpenAIImageSize(settings) : settings.aspectRatio;
+  const canvas = isOpenAIImageModel(settings.imageModel) ? getOpenAIImageSize(settings) : nb3 ? nb3.aspectRatio : settings.aspectRatio;
+  const hasEditRegion = references.some(ref => ref.editRegion != null);
   return `Prepare exactly ${count} independently usable image prompts for ${target}.
 
 SIMPLE BRAINSTORM
-${isOpenAIImageModel(settings.imageModel) ? SUNBURST_PROMPT_GUIDE : ''}
+${isNb3 ? `${NANO_BANANA_3_PROMPT_GUIDE}\n${buildNanoBanana3ModeGuidance(nb3, references.length > 0, hasEditRegion)}${references.length ? `\n${NANO_BANANA_3_REFERENCE_CAPACITY_RULE}` : ''}` : isOpenAIImageModel(settings.imageModel) ? SUNBURST_PROMPT_GUIDE : ''}
 ${!edit && isOpenAIImageModel(settings.imageModel) ? SUNBURST_RENDERING_RULE : ''}
 ${thumbnail ? buildYouTubeEditorialRule(prompt, references, settings) : ''}
 ${buildYouTubeStyleReferenceRule(prompt, references, settings, thumbnail)}
@@ -480,7 +536,7 @@ Canvas: ${canvas || 'automatic'}. This is composition context only; size and qua
 
 FINAL CHECK
 Check every prompt against the original brief and additional direction: same subject and facts, correct people/count/identity grouping, correct input numbers, requested medium, exact text, exclusions and edit boundaries. Resolve conflicting instructions and remove near-duplicate new-scene ideas without changing locked details. Each string describes one complete output, not a contact sheet or a list of alternatives; use multiple panels only when the brief requests them. Do not mention other ideas or rely on their context.
-${isOpenAIImageModel(settings.imageModel) ? 'ASSEMBLY CONTRACT\nThe app attaches the original brief and additional direction once with priority over conflicting scene details. Return the useful scene-specific execution, including concrete medium cues, without copying full source paragraphs, reference-photo lists, identity rules, section headers or API settings. Refer to exact supplied copy as "the requested text" and describe its placement; the app preserves the wording.' : ''}
+${isOpenAIImageModel(settings.imageModel) || (isNb3 && (nb3?.mode === 'generate' || nb3?.mode === 'edit')) ? 'ASSEMBLY CONTRACT\nThe app attaches the original brief and additional direction once with priority over conflicting scene details. Return the useful scene-specific execution, including concrete medium cues, without copying full source paragraphs, reference-photo lists, identity rules, section headers or API settings. Refer to exact supplied copy as "the requested text" and describe its placement; the app preserves the wording.' : ''}
 Return only a valid JSON array of exactly ${count} nonempty strings, one ready-to-use image prompt per string. No commentary or idea titles outside the array.`;
 };
 
@@ -493,10 +549,14 @@ const buildCompactSunburstBrainstormGuidance = (
   const banner = isYouTubeChannelBannerPrompt(prompt);
   const thumbnail = !banner && (category === 'youtube_thumbnail' || isYouTubeThumbnailPrompt(prompt, references, settings));
   const wardrobe = thumbnail && !edit && getPersonGroups(references).length;
+  const isNb3 = settings.imageModel === NANO_BANANA_3_MODEL;
+  const nb3 = isNb3 ? normalizeNanoBanana3Options(settings.nanoBanana3Options, settings) : undefined;
+  const hasEditRegion = references.some(ref => ref.editRegion != null);
   return [
     `Prepare ${count} distinct image directions for ${getImagePromptTargetName(settings)}.`,
-    SUNBURST_PROMPT_GUIDE,
-    !edit ? SUNBURST_RENDERING_RULE : '',
+    isNb3 ? NANO_BANANA_3_PROMPT_GUIDE : SUNBURST_PROMPT_GUIDE,
+    isNb3 ? buildNanoBanana3ModeGuidance(nb3, references.length > 0, hasEditRegion) : !edit ? SUNBURST_RENDERING_RULE : '',
+    isNb3 && references.length ? NANO_BANANA_3_REFERENCE_CAPACITY_RULE : '',
     edit ? `${buildSunburstEditContract(references, edit)}\nVary only the requested local change. Keep an already precise edit concise; preserve unrequested details and finish with "Do not change anything else."`
       : `${banner ? CHANNEL_BANNER_DIRECTION : CATEGORY_DIRECTION[category]} Keep the same intended use, subject, facts, people, quantities, medium, exact copy and exclusions. Vary the visual hook, layout, framing or interaction only where the brief leaves room. Do not turn a logo, diagram or product brief into a thumbnail. Each idea is one complete output; no alternative contact sheets unless requested.`,
     !edit && thumbnail ? 'THUMBNAIL SCOPE\nAdvertise the whole video promise. Use supporting moments as evidence, not as a different headline or dominant topic. Preserve participant roles, units and uncertainty; do not invent events, outcomes or cast from a published cover. Use a clear focal hierarchy and scene-appropriate actions and expressions, with every person looking into the camera. When unspecified, choose a short Turkish headline or no text; an exact-copy or no-text request wins.' : '',
@@ -505,7 +565,7 @@ const buildCompactSunburstBrainstormGuidance = (
     compactReferenceRoles(references, true, edit ? '' : identityMediumRule(prompt)) || 'No images are attached; do not invent reference labels.',
     buildYouTubeStyleReferenceRule(prompt, references, settings, thumbnail),
     'Use the supplied stable @ labels for people and images. Keep quoted visible copy literal. Never infer cast size or screen positions from reference numbers.',
-    `Composition context: canvas ${getOpenAIImageSize(settings)}, background ${getOpenAIImageOptions(settings.openaiImageOptions).background}. These settings are supplied separately to the image model.`,
+    `Composition context: canvas ${isNb3 ? nb3!.aspectRatio : getOpenAIImageSize(settings)}, background ${isNb3 ? nb3!.background : getOpenAIImageOptions(settings.openaiImageOptions).background}. These settings are supplied separately to the image model.`,
     'ASSEMBLY CONTRACT\nThe app will attach the original brief and additional creative direction once, unchanged, with priority over conflicting scene details. Return only the useful scene-specific execution to add to those requirements. Do not restate the initial idea, copy full source paragraphs, reference-photo lists, generic identity rules or this guide. Refer to supplied exact wording as "the requested text" and describe its placement rather than quoting it again. New thumbnail wording may be quoted when none was supplied. Add no section headers, API settings, research links, timestamps or quality boilerplate.',
     `Before returning, check that every direction fits the same brief and that new-scene ideas are meaningfully different without changing locked details. Return only a valid JSON array of exactly ${count} nonempty strings. No commentary or extra model calls.`,
   ].filter(Boolean).join('\n\n');
@@ -524,22 +584,29 @@ export const buildSunburstGuidance = (
   prompt = '',
 ): string => {
   if (settings.imageModel === SEEDREAM_MODEL) return buildSeedreamGuidance(task, references, settings, count, category || settings.imagePromptCategory);
+  const isNb3 = settings.imageModel === NANO_BANANA_3_MODEL;
+  const nb3 = isNb3 ? normalizeNanoBanana3Options(settings.nanoBanana3Options, settings) : undefined;
+  if (isNb3 && nb3 && nb3.mode !== 'generate' && nb3.mode !== 'edit') {
+    return buildNanoBanana3SpecializedGuidance(task, references, nb3, count, category || settings.imagePromptCategory);
+  }
   category ??= isYouTubeThumbnailPrompt(prompt, references, settings) ? 'youtube_thumbnail'
     : settings.imagePromptCategory === 'youtube_thumbnail' ? 'simple' : settings.imagePromptCategory || 'simple';
   const explicitEdit = getSunburstEditIntent(prompt, references, settings);
   if (explicitEdit?.wholeImage) return `Prepare ${task === 'brainstorm' ? `${count} faithful edit instructions` : 'one edit instruction'} for ${getImagePromptTargetName(settings)}.
 ${buildWholeImageEditContract(references, explicitEdit.sourceIndex)}
 Clarify only the user's requested changes. Preserve unrequested source details; do not invent thumbnail concepts, new outfits or camera-facing gaze rules. Do not invent an area selection or claim pixel-exact preservation. Keep exact visible wording and @ reference bindings.
+${isNb3 ? `\n${NANO_BANANA_3_PROMPT_GUIDE}\n${buildNanoBanana3ModeGuidance(nb3, references.length > 0, false)}\n` : ''}
 ${buildEditableReferenceGuidance(references)}
 ${task === 'brainstorm' ? `Return only a JSON array of exactly ${count} nonempty image edit prompt strings.` : 'Return only the finished edit prompt, without commentary.'}`;
   // Simple has its own brief-led policy for medium, style and reference roles.
   // Selecting Sunburst must not bypass it through the generic compact template.
   if (task === 'brainstorm' && category === 'simple') return buildSimpleBrainstormGuidance(references, settings, count, prompt);
-  if (task === 'brainstorm' && isOpenAIImageModel(settings.imageModel)) return buildCompactSunburstBrainstormGuidance(references, settings, category, count, prompt);
+  if (task === 'brainstorm' && (isOpenAIImageModel(settings.imageModel) || isNb3)) return buildCompactSunburstBrainstormGuidance(references, settings, category, count, prompt);
   const inputs = getSunburstReferences(references);
   const target = getImagePromptTargetName(settings);
   const options = getOpenAIImageOptions(settings.openaiImageOptions);
-  const size = isOpenAIImageModel(settings.imageModel) ? getOpenAIImageSize(settings) : settings.aspectRatio;
+  const size = isOpenAIImageModel(settings.imageModel) ? getOpenAIImageSize(settings) : nb3 ? nb3.aspectRatio : settings.aspectRatio;
+  const backgroundSetting = nb3 ? nb3.background : options.background;
   const edit = getSunburstEditIntent(prompt, references, settings);
   if (edit) return `Prepare ${task === 'brainstorm' ? `${count} local-edit prompts` : 'one local-edit prompt'} for ${target}.
 
@@ -574,7 +641,7 @@ ${task === 'enhance' ? 'Do not invent mood, people, props, logos or scenery beyo
 
 PROMPT FORM
 Use plain language and scale detail to the request, with no word-count target or mandatory template. Start with the intended image and subject. Add useful framing, relative scale, gaze, pose and interaction, then the visible materials, light, color and medium needed for the result. Prefer concrete appearance over quality buzzwords. Use headings only when complexity warrants them. Camera details are optional appearance cues, not guarantees of optical simulation. Explicitly request a photograph when that is the intended medium; retain natural texture without adding heavy retouching.
-${isOpenAIImageModel(settings.imageModel) ? SUNBURST_RENDERING_RULE : ''}
+${isNb3 ? `${NANO_BANANA_3_PROMPT_GUIDE}\n${buildNanoBanana3ModeGuidance(nb3, references.length > 0, false)}${references.length ? `\n${NANO_BANANA_3_REFERENCE_CAPACITY_RULE}` : ''}` : isOpenAIImageModel(settings.imageModel) ? SUNBURST_RENDERING_RULE : ''}
 ${youtube ? `\nYOUTUBE THUMBNAILS\n${YOUTUBE_THUMBNAIL_DIRECTION}\n${episodeEditorial}\nMake each thumbnail prompt independently usable. Include the visual hook, composition, relevant identity grouping and episode facts, with text placement or the user's no-text requirement. Add lighting and color details only where they explain the intended appearance. Keep supplied facts distinguishable from invented staging without forcing a separate "Episode facts" section. A precise short request can stay short; do not expand it into a long production brief. Different concepts are separate images, not a collage of alternative thumbnails.
 ${task === 'brainstorm' ? 'Across the set, change the visual idea as well as the layout. For five or more ideas, use at least three distinct composition families, such as a dominant symbolic object, a camera-facing interaction, an asymmetrical reaction portrait, or a clean graphic comparison when the premise supports it. Avoid five versions of two faces flanking the same background lineup. Vary each person\'s action, expression, head tilt and body pose while every person keeps direct eye contact with the camera and their identity stays fixed.' : ''}
 ${inputs.some(ref => ref.isVideoContext) ? 'PUBLISHED VIDEO: The episode summary and moments supply the facts; the original cover supplies context only. Create alternative thumbnail concepts for this same episode, not cosmetic edits of the existing cover. Preserve supported participants, roles, prices, units, challenge rules and uncertainty. Separate a creative visual metaphor or staged reaction from claims about real events: do not invent an injury, winner, result, quote, scandal or event absent from the evidence. Do not mistake a price for earnings or taking part in an activity for merely observing it. Keep every selected cast identity explicitly requested by the brief, regardless of which people appeared on the old cover. Reference-photo count is not cast size; episode names must not override the selected reference faces. An evidenced comparison may repeat the SAME selected person without creating additional cast members. Use the episode language for unspecified short thumbnail copy unless the user asks otherwise. Source links, timestamps and analysis instructions are research metadata; do not copy them into returned image prompts.' : ''}
@@ -593,9 +660,9 @@ ${wardrobe ? `\n${wardrobe}\nBefore returning each prompt, verify that every dep
 
 OUTPUT SETTINGS (already sent separately by the app)
 Canvas: ${size === 'auto' ? 'automatic; do not invent a fixed ratio' : size}.
-Background: ${options.background}.
+Background: ${backgroundSetting}.
 This is composition context only. Do not repeat pixel dimensions, size-priority instructions, model names, quality levels, file formats, compression or other API assignments in the returned prompt. Do not add a default aspect ratio or copy old resolution instructions into the prompt. Preserve quoted visible text exactly even when it contains dimensions. Do not claim you changed the app settings.
-${options.background === 'transparent' ? 'For a transparent asset, describe an isolated subject with clean edges; do not invent a solid backdrop or checkerboard.' : options.background === 'opaque' ? 'Do not introduce transparency unless the user explicitly requests it.' : 'Do not introduce a transparent background unless the user requests one.'}
+${backgroundSetting === 'transparent' ? 'For a transparent asset, describe an isolated subject with clean edges; NEVER mention a checkerboard, white/black background, or solid backdrop.' : backgroundSetting === 'opaque' ? 'Do not introduce transparency unless the user explicitly requests it.' : 'Do not introduce a transparent background unless the user requests one.'}
 
 RETURN FORMAT
 ${task !== 'brainstorm' ? 'Return only the finished prompt, without commentary or code fences.' : `Return only a valid JSON array of exactly ${count} nonempty strings, one complete image prompt per string. Do not include analysis or idea titles outside the array.`}`;

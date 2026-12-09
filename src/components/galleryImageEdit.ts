@@ -1,4 +1,5 @@
 import { getOpenAIImageOptions, isOpenAIImageModel } from '../lib/images/openaiImage';
+import { NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
 import type { AspectRatio, GeneratedMedia, GenerationConfig, ImageModelId, ReferenceImage } from '../types';
 import type { ImageEditRegion } from '../lib/images/imageEditRegion';
 
@@ -34,12 +35,13 @@ const getSourceMimeType = (image: GeneratedMedia): string => {
   return `image/${format === 'jpg' ? 'jpeg' : format}`;
 };
 
-export const getEditSource = (image: GeneratedMedia, region?: ImageEditRegion): ReferenceImage => ({
+export const getEditSource = (image: GeneratedMedia, region?: ImageEditRegion, editScope?: 'image'): ReferenceImage => ({
   id: `gallery-${image.id}`,
   data: image.url,
   mimeType: getSourceMimeType(image),
   isEditSource: true,
-  editRegion: region,
+  editRegion: editScope === 'image' ? undefined : region,
+  ...(editScope === 'image' ? { editScope: 'image' as const } : {}),
 });
 
 export const getSourceAspectRatio = (width: number, height: number): AspectRatio => {
@@ -65,17 +67,28 @@ export const buildGalleryImageEditConfig = (
   imageModel: ImageModelId,
   count: number,
   canvas: { width: number; height: number },
-  region: ImageEditRegion,
+  region?: ImageEditRegion,
   references: ReferenceImage[] = [],
+  editScope?: 'image',
 ): GenerationConfig => ({
   mode: 'image', imageOperation: 'edit', prompt, count,
   imageModel,
   aspectRatio: getSourceAspectRatio(canvas.width, canvas.height),
   resolution: image.resolution || '2K',
+  ...(imageModel === NANO_BANANA_3_MODEL ? {
+    nanoBanana3Options: normalizeNanoBanana3Options({
+      ...image.nanoBanana3Options,
+      mode: 'edit',
+      aspectRatio: 'auto',
+      resolution: image.nanoBanana3Options?.resolution || image.resolution || '2K',
+      outputFormat: 'png',
+      numImages: 1,
+    }),
+  } : {}),
   openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), size: 'custom', width: canvas.width, height: canvas.height, outputFormat: 'png' },
   imagePromptCategory: image.imagePromptCategory,
   // Additional images are donors, never a second source or a second mask.
-  referenceImages: [getEditSource(image, region), ...references.map(({ isEditSource, editScope, editRegion, isVideoContext, isFirstFrame, isLastFrame, ...reference }) => reference)],
+  referenceImages: [getEditSource(image, region, editScope), ...references.map(({ isEditSource, editScope: _scope, editRegion, isVideoContext, isFirstFrame, isLastFrame, ...reference }) => reference)],
   referenceVideos: [], referenceAudios: [],
   videoModel: 'seedance-2.5', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p',
   videoDuration: 5, audioEnabled: false, videoPromptExpansionMode: 'disabled',

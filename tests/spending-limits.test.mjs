@@ -138,20 +138,33 @@ test('local reserve addition avoids binary floating-point drift at the limit bou
   ]);
   const status = (await client.rpc('set_spending_limit', { p_scope: 'workspace', p_mode: 'limit', p_limit_usd: 0.9 })).data;
   assert.deepEqual([status.spentUsd, status.unknownCostRequests, status.blocked], [0.9, 3, true]);
+  await client.from('usage_logs').insert([
+    { action: 'generate', model: 'gemini-nano-banana-3', image_count: 1, estimated_cost: null },
+  ]);
+  const withNb3 = (await client.rpc('get_spending_status')).data;
+  assert.deepEqual([withNb3.spentUsd, withNb3.unknownCostRequests, withNb3.blocked], [1.4, 4, true]);
 });
 
 test('SQL and desktop conservative reserve tables match', () => {
-  const sql = fs.readFileSync(path.join(root, 'supabase/migrations/20261031120000_spending_limits.sql'), 'utf8');
-  const caseBlock = sql.match(/CASE model([\s\S]*?)END/);
-  assert.ok(caseBlock, 'CASE model block missing in SQL migration');
+  const migrations = [
+    'supabase/migrations/20261031120000_spending_limits.sql',
+    'supabase/migrations/20261208210000_nano_banana_3.sql',
+  ];
   const sqlReserves = {};
-  for (const [, model, value] of caseBlock[1].matchAll(/WHEN '([^']+)' THEN ([0-9.]+)/g)) {
-    sqlReserves[model] = Number(value);
+  let fallback = null;
+  for (const rel of migrations) {
+    const sql = fs.readFileSync(path.join(root, rel), 'utf8');
+    const caseBlock = sql.match(/CASE model([\s\S]*?)END/);
+    assert.ok(caseBlock, `CASE model block missing in ${rel}`);
+    for (const [, model, value] of caseBlock[1].matchAll(/WHEN '([^']+)' THEN ([0-9.]+)/g)) {
+      sqlReserves[model] = Number(value);
+    }
+    const foundFallback = caseBlock[1].match(/ELSE ([0-9.]+)/);
+    assert.ok(foundFallback, `ELSE fallback missing in ${rel}`);
+    fallback = Number(foundFallback[1]);
   }
-  const fallback = caseBlock[1].match(/ELSE ([0-9.]+)/);
-  assert.ok(fallback, 'ELSE fallback missing in SQL migration');
   assert.deepEqual(sqlReserves, { ...UNKNOWN_COST_RESERVE_USD });
-  assert.equal(Number(fallback[1]), UNKNOWN_COST_FALLBACK_USD);
+  assert.equal(fallback, UNKNOWN_COST_FALLBACK_USD);
 });
 
 test('a reached local budget stops a paid route before it reaches the provider', async t => {

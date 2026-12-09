@@ -1,12 +1,19 @@
 import { useProviderWorkspace } from './ProviderRoutingSettings';
 import { PROVIDER_LABELS } from '../lib/providers';
 import { SEEDREAM_MODEL } from '../lib/images/seedream55';
+import {
+  NANO_BANANA_3_MODEL,
+  NANO_BANANA_3_RESOLUTIONS,
+  NANO_BANANA_3_THINKING_LEVELS,
+  type NanoBanana3Resolution,
+  type NanoBanana3ThinkingLevel,
+} from '../lib/images/nanoBanana3';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getClipboardImages } from '../lib/references/clipboardImages';
 import { AlertTriangle, ArrowRight, Check, Expand, Image as ImageIcon, ImagePlus, Loader2, Pencil, RotateCcw, Sparkles, SquareDashedMousePointer, Wand2, X } from 'lucide-react';
 import { displayReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
 import { getStableImageTag } from '../lib/references/referenceTokens';
-import { validateImageGenerationReferences } from '../lib/images/imagePrompting';
+import { validateImageGenerationReferences, supportsWholeImageEdit } from '../lib/images/imagePrompting';
 import { getImageCostPreview } from '../lib/images/imageCostPreview';
 import { getOpenAIImageOptions, isOpenAIImageModel, SUNBURST_QUALITY_OPTIONS, validateOpenAIImageSize } from '../lib/images/openaiImage';
 import { isValidEditRegion, type ImageEditRegion } from '../lib/images/imageEditRegion';
@@ -46,7 +53,7 @@ interface GalleryImageEditorProps {
 export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, images = [], isEditing, onStart, onGenerate, onClose, onEditResult, initialTextModel, refreshSource }) => {
   const [region, setRegion] = useState<ImageEditRegion>();
   const [canvas, setCanvas] = useState<{ width: number; height: number }>();
-  const [mode, setMode] = useState<'select' | 'expand'>('select');
+  const [mode, setMode] = useState<'select' | 'whole' | 'expand'>('select');
   const [expandRatio, setExpandRatio] = useState<AspectRatio>();
   const [expandAnchor, setExpandAnchor] = useState<OutpaintAnchor>('center');
   const [expanded, setExpanded] = useState<{ key: string; url: string; layout: OutpaintLayout }>();
@@ -63,10 +70,15 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   useEffect(() => {
     if (!settings.loading && !settings.error && !imageModel && editModels.length) setImageModel(editModels[0].value);
   }, [settings.loading, settings.error, imageModel, editModels]);
+  useEffect(() => {
+    if (mode === 'whole' && imageModel && !supportsWholeImageEdit(imageModel)) setMode('select');
+  }, [mode, imageModel]);
   const textAvailable = !settings.error && !settings.loading && TEXT_MODEL_OPTIONS.some(option => settings.preferences[option.value] !== 'off');
   const modelError = settings.error || (settings.loading ? 'Loading workspace model settings…' : !imageModel ? 'Enable a masked edit model in workspace settings.' : providerRoute.error || (!providerRoute.provider ? 'Checking provider route…' : undefined));
   const [count, setCount] = useState(1);
   const [quality, setQuality] = useState<OpenAIImageOptions['quality']>(() => getOpenAIImageOptions(image.openaiImageOptions, imageModel).quality);
+  const [nb3Resolution, setNb3Resolution] = useState<NanoBanana3Resolution>(() => image.nanoBanana3Options?.resolution || image.resolution || '2K');
+  const [nb3Thinking, setNb3Thinking] = useState<NanoBanana3ThinkingLevel>(() => image.nanoBanana3Options?.thinkingLevel || 'medium');
   const [previewId, setPreviewId] = useState<string>();
   const [lastQueuedIds, setLastQueuedIds] = useState<string[]>([]);
   const [enhancement, setEnhancement] = useState<Partial<GenerationConfig>>({});
@@ -93,14 +105,26 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const expandKey = layout ? `${image.url}|${layout.width}x${layout.height}|${layout.image.left},${layout.image.top}` : '';
   const expansion = layout && expanded?.key === expandKey ? expanded : undefined;
   const isExpanding = mode === 'expand';
+  const isWholeImage = mode === 'whole';
   // The expanded canvas is the edit source: the original plus placeholder fill.
   const editImage: GeneratedMedia = expansion ? { ...image, url: expansion.url, openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), outputFormat: 'png' } } : image;
   const editCanvas = expansion ? { width: expansion.layout.width, height: expansion.layout.height } : isExpanding ? undefined : canvas;
-  const editRegion = expansion ? expansion.layout.region : isExpanding ? undefined : region;
+  const editRegion = expansion ? expansion.layout.region : isExpanding || isWholeImage ? undefined : region;
   const editPrompt = expansion && !prompt.trim() ? DEFAULT_EXPAND_PROMPT : prompt;
   const hasArea = isValidEditRegion(editRegion);
-  const baseConfig = hasArea && editCanvas && imageModel ? buildGalleryImageEditConfig(editImage, editPrompt, imageModel, count, editCanvas, editRegion!, references) : undefined;
-  const config = baseConfig ? { ...baseConfig, openaiImageOptions: { ...baseConfig.openaiImageOptions!, quality }, ...enhancement } : undefined;
+  const readyToPrompt = isWholeImage ? Boolean(editCanvas) : hasArea;
+  const baseConfig = readyToPrompt && editCanvas && imageModel
+    ? buildGalleryImageEditConfig(editImage, editPrompt, imageModel, count, editCanvas, isWholeImage ? undefined : editRegion, references, isWholeImage ? 'image' : undefined)
+    : undefined;
+  const config = baseConfig ? {
+    ...baseConfig,
+    openaiImageOptions: { ...baseConfig.openaiImageOptions!, quality },
+    ...(imageModel === NANO_BANANA_3_MODEL ? {
+      resolution: (nb3Resolution === '8K' ? '4K' : nb3Resolution) as GenerationConfig['resolution'],
+      nanoBanana3Options: { ...baseConfig.nanoBanana3Options, resolution: nb3Resolution, thinkingLevel: nb3Thinking },
+    } : {}),
+    ...enhancement,
+  } : undefined;
   const editReferences = baseConfig?.referenceImages || [source, ...references];
   const displayPrompt = displayReferencePrompt(prompt, editReferences);
   const referenceLimit = imageModel ? getGalleryEditReferenceLimit(imageModel) : 0;
@@ -121,7 +145,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const busy = isEnhancing || isGenerating || isUploading;
   const nanoCanvasSupported = editCanvas ? canUseNanoEditCanvas(editCanvas) : true;
   const canvasError = editCanvas ? isOpenAIImageModel(imageModel) ? validateOpenAIImageSize(`${editCanvas.width}x${editCanvas.height}`)
-    : !nanoCanvasSupported ? 'Choose GPT Image to keep this canvas.' : null : null;
+    : imageModel === NANO_BANANA_3_MODEL || nanoCanvasSupported ? null : 'Choose GPT Image to keep this canvas.' : null;
   const canGenerate = !modelError && !busy && !preview && !!editPrompt.trim() && !!config && !isStale && !canvasError && !referenceError;
   const previewExpands = !!preview?.referenceImages?.some(reference => reference.isEditSource && reference.editRegion?.expandsCanvas);
   const imageCostPreview = config ? getImageCostPreview({ ...config, imageProvider: providerRoute.provider }) : undefined;
@@ -263,7 +287,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); if (canGenerate) void handleGenerate(); }
   }}>
     <div className="flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2 text-sm font-semibold text-gray-100"><Pencil className="h-4 w-4 text-lime-400" /> Edit image <span className="hidden text-xs font-normal text-gray-500 sm:inline">{isExpanding ? 'The original stays as it is' : 'Only the masked area changes'}</span></div>
+      <div className="flex items-center gap-2 text-sm font-semibold text-gray-100"><Pencil className="h-4 w-4 text-lime-400" /> Edit image <span className="hidden text-xs font-normal text-gray-500 sm:inline">{isExpanding ? 'The original stays as it is' : isWholeImage ? 'Text-based edit without mask' : 'Only the masked area changes'}</span></div>
       <button type="button" onClick={onClose} disabled={busy} aria-label="Close image edit" className="grid h-8 w-8 place-items-center rounded-lg text-gray-400 hover:bg-white/[0.06] hover:text-white disabled:opacity-40"><X className="h-4 w-4" /></button>
     </div>
     {preview && <div ref={previewRef} className="space-y-3" data-edit-result-preview>
@@ -279,7 +303,11 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
       <p className="px-1 text-xs text-gray-500">Your source, selections and prompt are kept. Choose “Edit this result” to start a new edit from this image.</p>
     </div>}
     {!preview && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Edit mode">
-      {([['select', 'Select area', SquareDashedMousePointer], ['expand', 'Expand canvas', Expand]] as const).map(([value, label, Icon]) => <button key={value} type="button" aria-pressed={mode === value} disabled={busy || (value === 'expand' && !expandRatios.length)}
+      {([
+        ['select', 'Select area', SquareDashedMousePointer, false],
+        ['whole', 'Whole image', Pencil, !imageModel || !supportsWholeImageEdit(imageModel)],
+        ['expand', 'Expand canvas', Expand, !expandRatios.length],
+      ] as const).map(([value, label, Icon, modeDisabled]) => <button key={value} type="button" aria-pressed={mode === value} disabled={busy || modeDisabled}
         onClick={() => { setMode(value); setError(null); setGenerationStarted(false); setEnhancement({}); if (value === 'expand' && (!expandRatio || !expandRatios.includes(expandRatio))) setExpandRatio(expandRatios[0]); }}
         className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors disabled:opacity-40 ${mode === value ? 'bg-lime-400/15 text-lime-300' : 'bg-white/[0.04] text-gray-300 hover:bg-white/[0.08]'}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}
       {isExpanding && canvas && <>
@@ -294,9 +322,12 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         </select>}
       </>}
     </div>}
-    <div inert={busy || undefined} className={preview || isExpanding ? 'hidden' : busy ? 'pointer-events-none opacity-70' : undefined}>
+    <div inert={busy || undefined} className={preview || isExpanding || isWholeImage ? 'hidden' : busy ? 'pointer-events-none opacity-70' : undefined}>
       <ImageEditCanvas source={source} region={region} onChange={next => { if (busyRef.current) return; setRegion(next); setError(null); setGenerationStarted(false); }} onCanvasLoad={next => setCanvas(next.width > 0 && next.height > 0 ? next : undefined)} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
     </div>
+    {isWholeImage && !preview && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
+      <img src={image.url} alt={image.prompt} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
+    </div>}
     {isExpanding && !preview && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-outpaint-preview>
       {expansion ? <figure className="relative inline-block max-w-full">
         <img src={expansion.url} alt="Expanded canvas preview" className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
@@ -306,7 +337,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         <figcaption className="mt-2 text-center text-[11px] text-gray-500">{expansion.layout.width}×{expansion.layout.height}. The dashed frame is the original; the blurred areas will be painted.</figcaption>
       </figure> : expandError ? null : <p role="status" className="flex items-center gap-2 py-10 text-xs text-gray-400"><Loader2 className="h-4 w-4 animate-spin" />Preparing the expanded canvas…</p>}
     </div>}
-    {hasArea ? <div className={`${PROMPT_PANEL_CLASS} rounded-[1.6rem] border border-white/[0.09] ${preview ? 'hidden' : ''}`} data-gallery-edit-prompt>
+    {readyToPrompt ? <div className={`${PROMPT_PANEL_CLASS} rounded-[1.6rem] border border-white/[0.09] ${preview ? 'hidden' : ''}`} data-gallery-edit-prompt>
       <div className="flex items-center gap-2 overflow-x-auto border-b border-white/[0.06] px-3 py-3 sm:px-4" data-edit-reference-tray>
         <input ref={referenceInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" aria-label="Upload edit reference files" disabled={busy} onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
           const files = Array.from<File>(event.currentTarget.files || []);
@@ -341,7 +372,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
           onKeyDown={event => { if (!busy && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { event.preventDefault(); event.stopPropagation(); setPromptHeight(current => clampPromptHeight(current + (event.key === 'ArrowUp' ? 24 : -24))); } }}>
           <span className="h-1 w-12 rounded-full bg-current shadow-sm transition-colors" />
         </button>
-        <textarea ref={promptRef} value={displayPrompt} onChange={handlePromptChange} disabled={busy} aria-label="Edit prompt" aria-autocomplete="list" aria-controls={mention ? mentionListId : undefined} aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${mentionOptions[mentionIndex % mentionOptions.length].reference.id}` : undefined} placeholder={isExpanding ? 'Optional: describe what should appear in the new areas. Type @ to use a reference.' : 'What would you like to change? Type @ to use a reference.'} spellCheck={false} className={PROMPT_TEXTAREA_CLASS} style={{ height: `${promptHeight}px`, minHeight: '96px', maxHeight: 'min(600px, calc(100dvh - 17.5rem))', outline: 'none', boxShadow: 'none' }}
+        <textarea ref={promptRef} value={displayPrompt} onChange={handlePromptChange} disabled={busy} aria-label="Edit prompt" aria-autocomplete="list" aria-controls={mention ? mentionListId : undefined} aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${mentionOptions[mentionIndex % mentionOptions.length].reference.id}` : undefined} placeholder={isExpanding ? 'Optional: describe what should appear in the new areas. Type @ to use a reference.' : isWholeImage ? 'Describe what to change across the image (no mask needed). Type @ to use a reference.' : 'What would you like to change? Type @ to use a reference.'} spellCheck={false} className={PROMPT_TEXTAREA_CLASS} style={{ height: `${promptHeight}px`, minHeight: '96px', maxHeight: 'min(600px, calc(100dvh - 17.5rem))', outline: 'none', boxShadow: 'none' }}
           onPaste={(event: React.ClipboardEvent<HTMLTextAreaElement>) => {
             const files = getClipboardImages(event.clipboardData);
             if (files.length) { event.preventDefault(); void addReferences(files); }
@@ -366,8 +397,12 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
       <div role="status" className="px-4 py-2 text-xs text-gray-400">{modelError || (providerRoute.provider && `Provider · ${PROVIDER_LABELS[providerRoute.provider]}`)}</div>
       <div className={PROMPT_TOOLBAR_CLASS}>
         <div className={PROMPT_SETTINGS_CLASS} role="group" aria-label="Edit settings">
-          <Dropdown label="Edit model" value={imageModel ?? 'No edit model'} options={editModels.map(model => ({ ...model, disabled: !isOpenAIImageModel(model.value) && (!nanoCanvasSupported || references.length > getGalleryEditReferenceLimit(model.value)) }))} onSelect={value => { if (busyRef.current) return; setImageModel(value as ImageModelId); setError(null); setGenerationStarted(false); }} icon={ImageIcon} compact disabled={busy || !editModels.length || settings.loading || !!settings.error} />
+          <Dropdown label="Edit model" value={imageModel ?? 'No edit model'} options={editModels.map(model => ({ ...model, disabled: !isOpenAIImageModel(model.value) && model.value !== NANO_BANANA_3_MODEL && (!nanoCanvasSupported || references.length > getGalleryEditReferenceLimit(model.value)) }))} onSelect={value => { if (busyRef.current) return; setImageModel(value as ImageModelId); setError(null); setGenerationStarted(false); }} icon={ImageIcon} compact disabled={busy || !editModels.length || settings.loading || !!settings.error} />
           {isOpenAIImageModel(imageModel) && <Dropdown label="Quality" value={quality} options={SUNBURST_QUALITY_OPTIONS} onSelect={(value: OpenAIImageOptions['quality']) => { if (!busyRef.current) setQuality(value); }} icon={Sparkles} compact disabled={busy} />}
+          {imageModel === NANO_BANANA_3_MODEL && <>
+            <Dropdown label="Resolution" value={nb3Resolution} options={NANO_BANANA_3_RESOLUTIONS.map(val => ({ value: val, label: val }))} onSelect={(value: NanoBanana3Resolution) => { if (!busyRef.current) { setNb3Resolution(value); setGenerationStarted(false); } }} compact disabled={busy} />
+            <Dropdown label="Thinking" value={nb3Thinking} options={NANO_BANANA_3_THINKING_LEVELS.map(val => ({ value: val, label: val[0].toUpperCase() + val.slice(1) }))} onSelect={(value: NanoBanana3ThinkingLevel) => { if (!busyRef.current) { setNb3Thinking(value); setGenerationStarted(false); } }} compact disabled={busy} />
+          </>}
           <ImageCountControl count={count} onChange={value => { if (!busyRef.current) { setCount(value); setGenerationStarted(false); } }} disabled={busy} />
         </div>
         <div className={PROMPT_ACTIONS_CLASS}>
@@ -388,7 +423,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     {isStale && <p role="status" className="px-1 text-xs text-amber-300">References or model changed. Enhance again or revert before generating.</p>}
     {referenceError && <p role="status" className="px-1 text-xs text-amber-300">{referenceError}</p>}
     {canvasError && <p role="status" className="px-1 text-xs text-amber-300">{canvasError}</p>}
-    {editCanvas && !nanoCanvasSupported && !canvasError && <p className="px-1 text-[11px] text-gray-500">GPT Image keeps this canvas. Nano Banana needs a standard image ratio.</p>}
+    {editCanvas && !nanoCanvasSupported && !canvasError && imageModel !== NANO_BANANA_3_MODEL && <p className="px-1 text-[11px] text-gray-500">GPT Image keeps this canvas. Nano Banana needs a standard image ratio.</p>}
     {error && <p role="alert" className="px-1 text-xs text-red-400">{error}</p>}
     {generationStarted && <p role="status" className="flex items-center gap-1.5 px-1 text-xs text-lime-300"><Check className="h-3.5 w-3.5" /> {lastQueuedIds.length} image{lastQueuedIds.length === 1 ? '' : 's'} added to the queue.</p>}
     <div ref={resultsRef}><GalleryEditResults source={image} jobs={jobs} selectedId={preview?.id} onSelect={id => setPreviewId(id)} /></div>

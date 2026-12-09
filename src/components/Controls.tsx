@@ -49,6 +49,17 @@ import { getYouTubeDraftKey, prepareYouTubeBrainstormDraft, type YouTubeBrainsto
 
 import { SeedreamSettings } from './SeedreamSettings';
 import { DEFAULT_SEEDREAM_OPTIONS, getSeedreamDraftError, SEEDREAM_MODEL, type SeedreamOptions } from '../lib/images/seedream55';
+import { NanoBanana3Settings } from './NanoBanana3Settings';
+import {
+  getNanoBanana3DraftError,
+  getNanoBanana3OutputCountBounds,
+  NANO_BANANA_3_MODE_LABELS,
+  NANO_BANANA_3_MODES,
+  NANO_BANANA_3_MODEL,
+  normalizeNanoBanana3Options,
+  type NanoBanana3Mode,
+  type NanoBanana3Options,
+} from '../lib/images/nanoBanana3';
 import { EVO_H3_MODEL } from '../lib/video/evoH3Max';
 import { EVO_H3_ACTIONS, EvoH3MaxSettings, getEvoH3Limits, selectEvoH3Max } from './EvoH3MaxSettings';
 import { MAGI2_LIMITS, MAGI2_MODEL } from '../lib/video/magi2';
@@ -96,6 +107,9 @@ const falSeedanceActions = [
 const seedreamActions = [
   { label: 'Text to image', value: 'text-to-image' }, { label: 'Edit images', value: 'edit' }, { label: 'Layerize', value: 'layerize' },
 ];
+const nanoBanana3Actions = NANO_BANANA_3_MODES.map(value => ({ label: NANO_BANANA_3_MODE_LABELS[value], value }));
+const STANDARD_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
+const STANDARD_RESOLUTIONS = ['1K', '2K', '4K'] as const;
 const isH3MetadataOnlyUpdate = (before: GenerationConfig, after: GenerationConfig): boolean => {
   const { referenceImages: beforeImages, referenceVideos: beforeVideos, ...beforeDraft } = before;
   const { referenceImages: afterImages, referenceVideos: afterVideos, ...afterDraft } = after;
@@ -443,7 +457,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const [sizeAdjustment, setSizeAdjustment] = useState<{ size: string; text: string } | null>(null);
   useEffect(() => {
     setGenerationError(null);
-  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.happyWanOptions]);
+  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.nanoBanana3Options, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.happyWanOptions]);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
@@ -755,6 +769,9 @@ export const Controls: React.FC<ControlsProps> = ({
   const isSeedream = config.mode === 'image' && config.imageModel === SEEDREAM_MODEL;
   const seedream = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
   const isLayerize = isSeedream && seedream.mode === 'layerize';
+  const isNanoBanana3 = config.mode === 'image' && config.imageModel === NANO_BANANA_3_MODEL;
+  const nb3 = normalizeNanoBanana3Options(config.nanoBanana3Options, config);
+  const nb3PromptOptional = isNanoBanana3 && ['layer-decomposition', 'dense-perception', 'segment'].includes(nb3.mode);
   const maxReferenceImages = getReferenceImageLimit({ ...config, videoProvider: config.mode === 'video' ? providerRoute.provider : config.videoProvider });
 
   // Attachments finish after awaits; they use the limits of the latest committed draft.
@@ -779,6 +796,7 @@ export const Controls: React.FC<ControlsProps> = ({
     : getImageModelLabel(config.imageModel);
   const hasEnhanceInput = h3PromptSupported && (config.prompt.trim().length > 0
     || config.referenceImages.length > 0
+    || (isNanoBanana3 && (nb3.videoUrl.trim().length > 0 || nb3.pdfUrl.trim().length > 0))
     || (config.mode === 'video' && ((config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0)));
 
   const updateVideoModel = (videoModel: VideoModelId) => {
@@ -1511,8 +1529,46 @@ export const Controls: React.FC<ControlsProps> = ({
     return resolveImageOperation({ ...current, seedreamOptions: options,
       referenceImages: patch.mode ? clearImageEditSelection(current.referenceImages) : current.referenceImages });
   });
+  const updateNanoBanana3 = (patch: Partial<NanoBanana3Options>) => onChange(current => {
+    const prev = normalizeNanoBanana3Options(current.nanoBanana3Options, current);
+    const nextOptions = normalizeNanoBanana3Options({ ...prev, ...patch }, current);
+    if (patch.background === 'transparent' || (patch.mode && (nextOptions.mode === 'generate' || nextOptions.mode === 'edit') && nextOptions.background === 'transparent')) {
+      nextOptions.outputFormat = 'png';
+    }
+    const aspectRatio = (STANDARD_ASPECT_RATIOS as readonly string[]).includes(nextOptions.aspectRatio)
+      ? (nextOptions.aspectRatio as GenerationConfig['aspectRatio'])
+      : current.aspectRatio;
+    const resolution = (STANDARD_RESOLUTIONS as readonly string[]).includes(nextOptions.resolution)
+      ? (nextOptions.resolution as GenerationConfig['resolution'])
+      : nextOptions.resolution === '8K'
+        ? '4K'
+        : current.resolution;
+    const modeChanged = patch.mode != null && patch.mode !== prev.mode;
+    const clearedRefs = modeChanged && nextOptions.mode !== 'edit'
+      ? clearImageEditSelection(current.referenceImages)
+      : current.referenceImages;
+    return resolveImageOperation({
+      ...current,
+      aspectRatio,
+      resolution,
+      nanoBanana3Options: nextOptions,
+      referenceImages: clearedRefs,
+    });
+  });
   const updateImageModel = (imageModel: GenerationConfig['imageModel']) => {
     if (!enabled(imageModel)) return;
+    if (imageModel === NANO_BANANA_3_MODEL) {
+      onChange(current => {
+        const nextOptions = normalizeNanoBanana3Options({
+          ...current.nanoBanana3Options,
+          aspectRatio: current.nanoBanana3Options?.aspectRatio ?? current.aspectRatio,
+          resolution: current.nanoBanana3Options?.resolution ?? current.resolution,
+          mode: current.nanoBanana3Options?.mode ?? (getImageOperation(current) === 'edit' ? 'edit' : 'generate'),
+        }, current);
+        return resolveImageOperation({ ...current, imageModel, nanoBanana3Options: nextOptions });
+      });
+      return;
+    }
     if (imageModel !== SEEDREAM_MODEL) { updateConfig('imageModel', imageModel); return; }
     onChange(current => {
       const options: SeedreamOptions = { ...DEFAULT_SEEDREAM_OPTIONS, ...current.seedreamOptions,
@@ -1528,11 +1584,11 @@ export const Controls: React.FC<ControlsProps> = ({
     || getOpenAIImageOutputError(openaiImageOptions, imageOperation, getSunburstReferences(config.referenceImages).length)
   );
   // Edit is chosen only by the Action control (or by drawing an area); prompt words never select it.
-  const imageEditError = isSeedream || config.mode !== 'image' || imageOperation !== 'edit' ? null : (() => {
+  const imageEditError = isSeedream || isNanoBanana3 || config.mode !== 'image' || imageOperation !== 'edit' ? null : (() => {
     try {
       const resolved = resolveImageOperation(config);
       return resolved.referenceImages.some(ref => ref.editScope === 'image') && !supportsWholeImageEdit(config.imageModel)
-        ? 'Draw an Edit area on the source image, or choose GPT Image 2.6 or Nano Banana 2.1 to edit the whole image.' : null;
+        ? 'Draw an Edit area on the source image, or choose GPT Image 2.6, Nano Banana 2.1, or Nano Banana 3 to edit the whole image.' : null;
     } catch (error) {
       return error instanceof Error ? error.message : IMAGE_EDIT_SOURCE_REQUIRED;
     }
@@ -1551,6 +1607,7 @@ export const Controls: React.FC<ControlsProps> = ({
   // Brainstorm writes the actual per-idea prompts; an image-only concept is valid there.
   const referenceError = config.mode === 'image' ? imageReferenceError(config.imageModel, config.referenceImages) : null;
   const seedreamError = isSeedream ? getSeedreamDraftError(config.seedreamOptions, config.prompt, config.referenceImages, isBrainstormActive) : null;
+  const nanoBanana3Error = isNanoBanana3 ? getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive) : null;
   const hasBrainstormInput = brainstormCategory === 'simple' || config.youtubeSource
     ? Boolean(config.prompt.trim() || config.referenceImages.length) : config.referenceImages.length > 0;
   const handleBrainstorm = async () => {
@@ -2468,10 +2525,10 @@ export const Controls: React.FC<ControlsProps> = ({
   const isSunburst = isOpenAIImageModel(config.imageModel);
   const routeInputError = routeMessage || (isVideoMode && config.videoProvider !== providerRoute.provider ? 'Updating video route…' : null);
   const videoInputError = isVideoMode ? videoDraftError({ ...config, videoProvider: providerRoute.provider }) : null;
-  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !sunburstError && !imageEditError && hasBrainstormInput);
+  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && hasBrainstormInput);
   const canGenerate = !routeInputError && !isDraftLoading && !uploadingReferenceVideos && !hasStaleEnhancedPrompt && (isVideoMode
     ? !videoInputError && !readingMagi2References
-    : !isBrainstormActive && !referenceError && !seedreamError && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || (!isSunburst && config.referenceImages.length > 0)));
+    : !isBrainstormActive && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || nb3PromptOptional || (!isSunburst && !isNanoBanana3 && config.referenceImages.length > 0)));
 
   if (isMinimized) {
     return (
@@ -2494,10 +2551,21 @@ export const Controls: React.FC<ControlsProps> = ({
     );
   }
 
-  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || (!isVideoMode && !isBrainstormActive && !config.prompt.trim() && (isSunburst || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
+  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
   const modelInputHint = isLayerize
     ? 'Layerize separates one image into a base and PNG layers. Leave the prompt empty for automatic separation, or target elements with normalized <bbox>left top right bottom</bbox> tags.'
     : isSeedream && seedream.mode === 'edit' ? 'All attached images are sent in order. Identify sources in your instructions (for example, “replace the object in Figure 1 with the one in Figure 2”).'
+    : isNanoBanana3 ? ({
+        generate: nb3.background === 'transparent'
+          ? 'Transparent PNG alpha enabled. Describe only the isolated subject — never write "checkerboard" or "white/black background".'
+          : undefined,
+        edit: 'Attach up to 14 images (and optional Video/PDF in Params). Use Edit area on a source image to send a lossless binary mask.',
+        'svg-layering': 'Generates a layered vector SVG (+ preview). Put exact typography in quotes and describe vector groups cleanly.',
+        'layer-decomposition': 'Separates 1 source image into 3–6 aligned layers (Layer 0 background + transparent foregrounds). Prompt optional.',
+        segment: 'Extracts transparent cutouts (<=10 targets). Attach 1 image (or 2nd marked overlay) and list Objects in Params or prompt.',
+        'dense-perception': `Generates ${nb3.perceptionTask.replace('_', ' ')} map from 1 source image. Prompt optional steering instruction.`,
+        'video-to-image': 'Synthesizes a still image from a video URL (YouTube or MP4 <=15 MB) plus optional reference images.',
+      })[nb3.mode]
     : isMagi2 ? magi2Mode === 'reference_to_video'
       ? 'Add up to 10 images, 5 MP4/MOV videos and 5 MP3/WAV clips. Any one type is enough. Each clip must be 2–30s; video and audio each have a 30s total.'
       : magi2Mode === 'image_to_video' ? 'Add a first frame and, optionally, a last frame. Auto matches the first frame; other ratios center-crop it.'
@@ -2536,11 +2604,16 @@ export const Controls: React.FC<ControlsProps> = ({
       : config.referenceImages.some(ref => ref.isEditSource && ref.editRegion) ? 'Only the masked area changes.' : 'Sizes auto-adjust when you finish editing.'
     : undefined;
   const hasComposerMessages = true; // Provider selection remains visible even when there are no validation messages.
+  const nb3Bounds = isNanoBanana3 ? getNanoBanana3OutputCountBounds(nb3) : undefined;
   const imageCostPreview = getImageCostPreview({ ...config, imageProvider: providerRoute.provider }, isSeedream ? 1 : config.count, imageCostHistory);
   const imageCostLabel = imageCostPreview.label;
-  const imagesPerIdea = isSeedream ? isLayerize ? seedream.maxImages : seedream.numImages : config.count;
+  const imagesPerIdea = isSeedream ? isLayerize ? seedream.maxImages : seedream.numImages : isNanoBanana3 ? config.count * (nb3Bounds?.max ?? 1) : config.count;
   const brainstormImageCount = brainstormIdeaCount * imagesPerIdea;
-  const brainstormCostPreview = getImageCostPreview({ ...config, imageProvider: providerRoute.provider }, isSeedream ? brainstormIdeaCount : brainstormImageCount, imageCostHistory);
+  const brainstormCostPreview = getImageCostPreview(
+    { ...config, imageProvider: providerRoute.provider },
+    isSeedream ? brainstormIdeaCount : isNanoBanana3 ? brainstormIdeaCount * config.count : brainstormImageCount,
+    imageCostHistory,
+  );
   const brainstormCommitCostPreview = brainstormGenerationMode === 'sample_first'
     ? getImageCostPreview({ ...config, imageProvider: providerRoute.provider }, 1, imageCostHistory) : brainstormCostPreview;
   const brainstormSampleError = brainstormGenerationMode === 'sample_first' ? getBrainstormSampleError(config) : null;
@@ -2617,6 +2690,7 @@ export const Controls: React.FC<ControlsProps> = ({
           })[0];
           const next: GenerationConfig = { ...config, imageOperation: 'edit', aspectRatio, referenceImages: config.referenceImages.map(ref => ({ ...ref,
             isEditSource: ref.id === editAreaSourceId, editScope: undefined, editRegion: ref.id === editAreaSourceId ? region : undefined })),
+            ...(isNanoBanana3 ? { nanoBanana3Options: { ...nb3, mode: 'edit', outputFormat: 'png' } } : {}),
             openaiImageOptions: { ...getOpenAIImageOptions(config.openaiImageOptions, config.imageModel), outputFormat: 'png', size: 'custom' as const, width: canvas.width, height: canvas.height } };
           if (config.enhancedForImageContextKey && !isEnhancedPromptStale(config)) {
             try {
@@ -2880,7 +2954,14 @@ export const Controls: React.FC<ControlsProps> = ({
                     active: seedream.mode === 'edit' && !img.editRegion, onClick: () => { updateSeedream({ mode: 'edit' }); closeRefPopover(); } });
                 } else if (!isVideoMode && !getPersonId(img) && !img.isVideoContext) {
                   if (supportsWholeImageEdit(config.imageModel)) items.push({ id: 'editImage', icon: Pencil, label: 'Edit whole image', tone: 'lime', active: img.editScope === 'image',
-                    onClick: () => { onChange(current => toggleWholeImageEditSource(current, img.id)); closeRefPopover(); setGenerationError(null); } });
+                    onClick: () => {
+                      onChange(current => {
+                        const toggled = toggleWholeImageEditSource(current, img.id);
+                        return isNanoBanana3 ? { ...toggled, nanoBanana3Options: { ...nb3, mode: toggled.imageOperation === 'edit' ? 'edit' : 'generate' } } : toggled;
+                      });
+                      closeRefPopover();
+                      setGenerationError(null);
+                    } });
                   items.push({ id: 'editArea', icon: Scan, label: img.editRegion ? 'Change edit area' : 'Edit area', tone: 'lime', active: !!img.editRegion,
                     onClick: () => { setEditAreaSourceId(img.id); closeRefPopover(); } });
                 }
@@ -3577,6 +3658,10 @@ export const Controls: React.FC<ControlsProps> = ({
                     {isSeedream ? <>
                       <Dropdown label="Action" value={seedream.mode} options={seedreamActions} onSelect={(mode: SeedreamOptions['mode']) => updateSeedream({ mode })} icon={Sparkles} compact />
                       <SeedreamSettings options={seedream} onChange={updateSeedream} />
+                    </> : isNanoBanana3 ? <>
+                      <Dropdown label="Action" value={nb3.mode} options={nanoBanana3Actions} onSelect={(mode: NanoBanana3Mode) => updateNanoBanana3({ mode })} icon={nb3.mode === 'edit' ? Pencil : Sparkles} compact />
+                      <NanoBanana3Settings options={nb3} referenceCount={config.referenceImages.length} onChange={updateNanoBanana3} />
+                      <ImageCountControl count={config.count} onChange={value => updateConfig('count', value)} />
                     </> : <>
                     <Dropdown label="Action" value={imageOperation} options={IMAGE_OPERATION_OPTIONS} onSelect={updateImageOperation} icon={imageOperation === 'edit' ? Pencil : Sparkles} compact />
                     {isSunburst ? <OpenAIImageSettings config={config} onChange={onChange} onSizeAdjustment={setSizeAdjustment} /> : <>

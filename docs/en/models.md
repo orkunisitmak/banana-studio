@@ -22,6 +22,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 
 | Kind | Model | Routes in Auto order (first is also the default) |
 | --- | --- | --- |
+| Image | Nano Banana 3 | fal.ai |
 | Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -44,6 +45,22 @@ For 2.6, choose fal.ai or direct OpenAI; a ChatGPT plan is not an image route.
 ### Image generation, edits and layers
 
 Attaching a reference guides a new image; it does not automatically enable **Edit area**. Select an area explicitly to protect the rest of the source. The app composites only that area onto the original and rejects a mismatched aspect ratio. A provider's reference API may call the operation “edit” even when no area was selected.
+
+**Nano Banana 3** (fal.ai only, `FAL_KEY`) runs across seven specialized endpoints:
+
+| Mode | fal.ai endpoint | Primary inputs & outputs |
+| --- | --- | --- |
+| **Generate** | [`google/nano-banana-3`](https://fal.ai/models/google/nano-banana-3/api) | Text or up to 14 references (`image_urls`), `1K`–`8K`, 1–4 images, true alpha transparency (`background: "transparent"`), `thinking_level`, Web/Image Search grounding, `system_prompt`, optional `pdf_url` |
+| **Edit** | [`google/nano-banana-3/edit`](https://fal.ai/models/google/nano-banana-3/edit/api) | References (`image_urls`), protected region `mask_image_url` (binary mask) or two-image `marked_image_url` editing |
+| **SVG Layering** | [`google/nano-banana-3/svg-layering`](https://fal.ai/models/google/nano-banana-3/svg-layering/api) | Editable layered SVG (`vector.svg`) + raster preview images from text or references |
+| **Layer Decomposition** | [`google/nano-banana-3/layer-decomposition`](https://fal.ai/models/google/nano-banana-3/layer-decomposition/api) | Extracts 3–6 transparent RGBA layers from a single source image (`image_url`) |
+| **Object Segment** | [`google/nano-banana-3/segment`](https://fal.ai/models/google/nano-banana-3/segment/api) | Extracts up to 10 named objects (`objects`) from `image_url` with `original` or `centered` placement |
+| **Dense Perception** | [`google/nano-banana-3/dense-perception`](https://fal.ai/models/google/nano-banana-3/dense-perception/api) | Runs `instance_segmentation`, `metric_depth` or `surface_normals` (+ optional `target`) on `image_url` |
+| **Video to Image** | [`google/nano-banana-3/video-to-image`](https://fal.ai/models/google/nano-banana-3/video-to-image/api) | Generates or extracts stills from `video_url` (≤15 MB) with optional image references |
+
+- **Parameters:** `aspect_ratio` (`auto`, `21:9`, `16:9`, `3:2`, `4:3`, `5:4`, `1:1`, `4:5`, `3:4`, `2:3`, `9:16`, `4:1`, `1:4`, `8:1`, `1:8`), `resolution` (`1K`, `2K`, `4K`, `8K`), `thinking_level` (`minimal`, `medium`, `high`), `output_format` (`png`, `jpeg`, `webp`), `background` (`auto`, `opaque`, `transparent`), `num_images` (`1`–`4`), `safety_tolerance` (`1`–`6`), `limit_generations`, `enable_web_search`, `enable_image_search`, `seed`, `system_prompt`.
+- **Pricing preview & reserve:** Estimated output cost uses fal.ai token rates (input $1.764/1M, text/thinking $8.823/1M, image output $35.294/1M) and resolution image token counts (`1K=1120` ≈ $0.040, `2K=1680` ≈ $0.059, `4K=3780` ≈ $0.133, `8K=11340` ≈ $0.400). Final usage cost is reconciled from fal billing; unpriced entries reserve `$0.50` toward monthly spending limits.
+- **Prompting guide:** **Enhance** and **Brainstorm** follow Google’s [Nano Banana 3 prompting guide](https://ai.google.dev/gemini-api/docs/image-generation)—narrative scene phrasing (subject, framing, camera, lighting, materials), indexed reference grounding, clean alpha transparency without faux checkerboards, and mode-tailored rules for `edit`, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception` and `video-to-image`.
 
 **Seedream 5.5** can generate images, edit with up to ten ordered reference images, or extract layers from one source with **Layerize**. The layer count includes the base image. Transparent output requires PNG. Layer extraction returns assets; it is not a protected edit of the original.
 

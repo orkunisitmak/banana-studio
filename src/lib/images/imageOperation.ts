@@ -1,6 +1,7 @@
 import { getPersonId } from '../references/personReferences.ts';
 import type { GenerationConfig, ImageOperation, ReferenceImage } from '../../types.js';
 import { SEEDREAM_MODEL } from './seedream55.ts';
+import { NANO_BANANA_3_MODEL } from './nanoBanana3Model.js';
 
 export const IMAGE_OPERATION_OPTIONS: { label: string; value: ImageOperation }[] = [
   { label: 'Generate', value: 'generate' },
@@ -12,13 +13,15 @@ export const IMAGE_EDIT_SOURCE_REQUIRED = 'Edit needs a source image. Attach the
 export const hasImageEditSelection = (ref: ReferenceImage): boolean => ref.editRegion != null || ref.editScope === 'image';
 
 type ImageActionConfig = Pick<GenerationConfig, 'imageOperation' | 'referenceImages'> &
-  Partial<Pick<GenerationConfig, 'imageModel' | 'seedreamOptions' | 'count'>>;
+  Partial<Pick<GenerationConfig, 'imageModel' | 'seedreamOptions' | 'nanoBanana3Options' | 'count'>>;
 
 /** The explicit action decides. Drafts, templates and tabs saved before the
  * action existed have none: their drawn areas or chosen sources were explicit
  * edit selections, otherwise they generate. Prompt text never decides. */
 export const getImageOperation = (config: ImageActionConfig): ImageOperation =>
   config.imageModel === SEEDREAM_MODEL ? (config.seedreamOptions?.mode === 'edit' || config.seedreamOptions?.mode === 'layerize' ? 'edit' : 'generate')
+    : config.imageModel === NANO_BANANA_3_MODEL
+      ? (config.nanoBanana3Options?.mode === 'edit' || (config.nanoBanana3Options?.mode == null && (config.imageOperation === 'edit' || (config.referenceImages || []).some(hasImageEditSelection))) ? 'edit' : 'generate')
     : config.imageOperation === 'edit' || config.imageOperation === 'generate' ? config.imageOperation
     : (config.referenceImages || []).some(hasImageEditSelection) ? 'edit' : 'generate';
 
@@ -46,6 +49,19 @@ export const resolveImageOperation = <T extends ImageActionConfig>(config: T): T
     return config.imageOperation === imageOperation && config.count === 1 ? config : { ...config, imageOperation, count: 1 };
   }
   const references = config.referenceImages || [];
+  if (config.imageModel === NANO_BANANA_3_MODEL) {
+    const mode = config.nanoBanana3Options?.mode || 'generate';
+    if (mode !== 'edit') {
+      const cleaned = references.some(ref => ref.editRegion != null || ref.editScope != null || ref.isEditSource)
+        ? clearImageEditSelection(references) : references;
+      return config.imageOperation === 'generate' && cleaned === references
+        ? config
+        : { ...config, imageOperation: 'generate', referenceImages: cleaned };
+    }
+    if (references.some(hasImageEditSelection)) return config.imageOperation === 'edit' ? config : { ...config, imageOperation: 'edit' };
+    // Nano Banana 3 Edit can also operate on video_url/pdf_url or general references without forcing editScope on an image.
+    return config.imageOperation === 'edit' ? config : { ...config, imageOperation: 'edit' };
+  }
   if (getImageOperation(config) === 'generate') {
     return references.some(ref => ref.editRegion != null || ref.editScope != null || ref.isEditSource)
       ? { ...config, referenceImages: clearImageEditSelection(references) } : config;

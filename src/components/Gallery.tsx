@@ -1,6 +1,8 @@
 import { useProviderPreferences } from './ProviderRoutingSettings';
 import { DEFAULT_SEEDREAM_OPTIONS } from '../lib/images/seedream55';
 import { SeedreamResultDetails } from './SeedreamResultDetails';
+import { NANO_BANANA_3_MODE_LABELS, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
+import { NanoBanana3ResultDetails } from './NanoBanana3ResultDetails';
 import { isStoredFalSeedanceModel } from '../lib/video/falSeedance25';
 import { submitOnEnter } from './submitOnEnter';
 import { PROVIDER_LABELS } from '../lib/providers';
@@ -3066,6 +3068,17 @@ export const Gallery: React.FC<GalleryProps> = ({
                 )}
 
                 {!!media.seedreamResult?.images.length && <span className="absolute bottom-2 left-2 z-10 rounded-full bg-black/70 px-2 py-1 text-xs text-white">{media.seedreamResult.images.length} {media.seedreamResult.layers ? 'layers' : 'images'}</span>}
+                {media.nanoBanana3Result && (media.nanoBanana3Result.images.length > 1 || media.nanoBanana3Result.svg) && (
+                  <span className="absolute bottom-2 left-2 z-10 rounded-full bg-black/70 px-2 py-1 text-xs text-white">
+                    {media.nanoBanana3Result.isLayers
+                      ? `${media.nanoBanana3Result.images.length} layers`
+                      : media.nanoBanana3Result.mode === 'segment'
+                        ? `${media.nanoBanana3Result.images.length} cutouts`
+                        : media.nanoBanana3Result.svg
+                          ? 'SVG'
+                          : `${media.nanoBanana3Result.images.length} images`}
+                  </span>
+                )}
 
                 {/* Favorite Button Overlay */}
                 {!isReadOnly && !isSelectionMode && (
@@ -3214,7 +3227,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           <button onClick={(e) => { e.stopPropagation(); handleDownloadPNG(media); }} className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-gray-800/80 hover:bg-violet-600 rounded-lg text-white/90 hover:text-white transition-colors backdrop-blur-sm flex items-center justify-center`} title="Download Video"><Download className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} /></button>
                         ) : downloadMenuId === media.id ? (
                           <div className={`flex gap-0.5 ${aspectRatio < 1 ? '' : ''}`}>
-                            <button onClick={(e) => { e.stopPropagation(); handleDownloadPNG(media); }} className={`flex-1 ${aspectRatio < 1 ? 'p-1 text-[8px]' : 'p-1.5 text-[10px]'} bg-violet-600 hover:bg-violet-500 rounded-l-lg text-white transition-colors backdrop-blur-sm flex items-center justify-center font-bold`} title="Download original">{(media.seedreamOptions?.outputFormat || media.openaiImageOptions?.outputFormat || 'png').toUpperCase()}</button>
+                            <button onClick={(e) => { e.stopPropagation(); handleDownloadPNG(media); }} className={`flex-1 ${aspectRatio < 1 ? 'p-1 text-[8px]' : 'p-1.5 text-[10px]'} bg-violet-600 hover:bg-violet-500 rounded-l-lg text-white transition-colors backdrop-blur-sm flex items-center justify-center font-bold`} title="Download original">{(media.nanoBanana3Result?.svg && !media.nanoBanana3Result?.images?.length ? 'svg' : media.nanoBanana3Options?.outputFormat || media.seedreamOptions?.outputFormat || media.openaiImageOptions?.outputFormat || 'png').toUpperCase()}</button>
                             <button onClick={(e) => { e.stopPropagation(); handleDownloadJPEG(media); }} className={`flex-1 ${aspectRatio < 1 ? 'p-1 text-[8px]' : 'p-1.5 text-[10px]'} bg-violet-600 hover:bg-violet-500 rounded-r-lg text-white transition-colors backdrop-blur-sm flex items-center justify-center font-bold`} title="Download JPEG">JPG</button>
                           </div>
                         ) : (
@@ -3620,7 +3633,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                     <span className="text-[10px] font-bold text-gray-500 uppercase">{selectedMedia.generationCost?.source === 'provider_usage' ? 'Usage Cost' : 'Est. Cost'}</span>
                   </div>
                   <span className="text-sm font-semibold text-green-400">
-                    {selectedMedia.generationCost ? `$${selectedMedia.generationCost.usd.toFixed(4)}` : (isStoredOpenAIImageModel(selectedMedia.imageModel) || selectedMedia.imageModel === 'seedream-5.5' || selectedMedia.imageModel === 'gemini-nano-banana-2.1') || selectedMedia.generationProvider ? 'Unavailable' : `~$${estimateImageCost(
+                    {selectedMedia.generationCost ? `$${selectedMedia.generationCost.usd.toFixed(4)}` : (isStoredOpenAIImageModel(selectedMedia.imageModel) || selectedMedia.imageModel === 'seedream-5.5' || selectedMedia.imageModel === 'gemini-nano-banana-2.1' || selectedMedia.imageModel === NANO_BANANA_3_MODEL) || selectedMedia.generationProvider ? 'Unavailable' : `~$${estimateImageCost(
                       (selectedMedia.imageModel as keyof typeof IMAGE_COST_PER_GEN) || DEFAULT_IMAGE_MODEL,
                       selectedMedia.resolution,
                       1,
@@ -3639,19 +3652,40 @@ export const Gallery: React.FC<GalleryProps> = ({
               </div>
               )}
 
-              {selectedMedia.mediaType === 'image' && (selectedMedia.imageOperation || selectedMedia.seedreamOptions) && <div className="space-y-1 rounded-xl border border-gray-700/50 bg-gray-800/30 p-3 text-xs text-gray-400">
-                <div className="font-semibold text-gray-200">Image action: {selectedMedia.imageModel === 'seedream-5.5' && selectedMedia.seedreamOptions?.mode === 'layerize' ? 'Layerize' : selectedMedia.imageOperation === 'edit' || selectedMedia.imageModel === 'seedream-5.5' && selectedMedia.seedreamOptions?.mode === 'edit' ? 'Edit' : 'Generate'}</div>
+              {selectedMedia.mediaType === 'image' && (selectedMedia.imageOperation || selectedMedia.seedreamOptions || selectedMedia.nanoBanana3Options) && <div className="space-y-1 rounded-xl border border-gray-700/50 bg-gray-800/30 p-3 text-xs text-gray-400">
+                <div className="font-semibold text-gray-200">Image action: {selectedMedia.imageModel === NANO_BANANA_3_MODEL && selectedMedia.nanoBanana3Options
+                  ? NANO_BANANA_3_MODE_LABELS[normalizeNanoBanana3Options(selectedMedia.nanoBanana3Options).mode]
+                  : selectedMedia.imageModel === 'seedream-5.5' && selectedMedia.seedreamOptions?.mode === 'layerize' ? 'Layerize' : selectedMedia.imageOperation === 'edit' || selectedMedia.imageModel === 'seedream-5.5' && selectedMedia.seedreamOptions?.mode === 'edit' ? 'Edit' : 'Generate'}</div>
                 {selectedMedia.imageModel === 'seedream-5.5' && selectedMedia.seedreamOptions && <>
                   {selectedMedia.seedreamOptions.mode === 'layerize' ? <p>Requested up to {selectedMedia.seedreamOptions.maxImages ?? DEFAULT_SEEDREAM_OPTIONS.maxImages} layers · OCR {selectedMedia.seedreamOptions.enableTextRecognition ? 'on' : 'off'}</p>
                     : <p>Requested images: {selectedMedia.seedreamOptions.numImages ?? DEFAULT_SEEDREAM_OPTIONS.numImages} · Background: {selectedMedia.seedreamOptions.background || DEFAULT_SEEDREAM_OPTIONS.background}</p>}
                   <p>Output: {(selectedMedia.seedreamOptions.outputFormat || DEFAULT_SEEDREAM_OPTIONS.outputFormat).toUpperCase()}</p>
                 </>}
+                {selectedMedia.imageModel === NANO_BANANA_3_MODEL && selectedMedia.nanoBanana3Options && (() => {
+                  const nb3Opts = normalizeNanoBanana3Options(selectedMedia.nanoBanana3Options);
+                  return <>
+                    <p>Thinking: {nb3Opts.thinkingLevel} · Ratio: {nb3Opts.aspectRatio} · Resolution: {nb3Opts.resolution}</p>
+                    {(nb3Opts.mode === 'generate' || nb3Opts.mode === 'edit' || nb3Opts.mode === 'video-to-image') && (
+                      <p>Output: {nb3Opts.outputFormat.toUpperCase()} · Requested images: {nb3Opts.numImages}{nb3Opts.mode !== 'video-to-image' ? ` · Background: ${nb3Opts.background}` : ''}</p>
+                    )}
+                    {nb3Opts.mode === 'layer-decomposition' && <p>Requested layers: {nb3Opts.layers.filter(s => s.trim()).length || nb3Opts.numLayers}</p>}
+                    {nb3Opts.mode === 'segment' && <p>Placement: {nb3Opts.placement}{nb3Opts.objects.filter(s => s.trim()).length ? ` · Targets: ${nb3Opts.objects.filter(s => s.trim()).join(', ')}` : ''}</p>}
+                    {nb3Opts.mode === 'dense-perception' && <p>Task: {nb3Opts.perceptionTask}{nb3Opts.perceptionTarget.trim() ? ` · Target: ${nb3Opts.perceptionTarget}` : ''}</p>}
+                  </>;
+                })()}
               </div>}
 
               {!!selectedMedia.seedreamResult?.images.length && <div key={selectedMedia.id}>
                 <SeedreamResultDetails result={selectedMedia.seedreamResult}
                   onUseAsReference={isReadOnly ? undefined : url => onUseAsReference({ ...selectedMedia, url })} />
               </div>}
+
+              {selectedMedia.nanoBanana3Result && (selectedMedia.nanoBanana3Result.images.length > 0 || selectedMedia.nanoBanana3Result.svg || selectedMedia.nanoBanana3Result.description) && (
+                <div key={`nb3-${selectedMedia.id}`}>
+                  <NanoBanana3ResultDetails result={selectedMedia.nanoBanana3Result}
+                    onUseAsReference={isReadOnly ? undefined : url => onUseAsReference({ ...selectedMedia, url })} />
+                </div>
+              )}
 
               <ImageEditDetails media={selectedMedia} images={images} onOpenSource={id => { setEditingMediaId(null); setSelectedMediaId(id); }} />
 
@@ -3790,7 +3824,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   <button onClick={() => handleDownloadPNG(selectedMedia)} className="py-3 bg-gray-800 text-gray-200 rounded-xl flex items-center justify-center gap-2 hover:bg-gray-700 transition-colors border border-gray-700 font-medium"><Download className="w-4 h-4" /> Download Video</button>
                 ) : downloadMenuId === selectedMedia.id ? (
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button onClick={() => handleDownloadPNG(selectedMedia)} className="py-3 bg-violet-600 hover:bg-violet-500 text-white rounded-xl flex items-center justify-center gap-1.5 transition-colors font-bold text-sm"><Download className="w-4 h-4" /> {(selectedMedia.seedreamOptions?.outputFormat || selectedMedia.openaiImageOptions?.outputFormat || 'png').toUpperCase()}</button>
+                    <button onClick={() => handleDownloadPNG(selectedMedia)} className="py-3 bg-violet-600 hover:bg-violet-500 text-white rounded-xl flex items-center justify-center gap-1.5 transition-colors font-bold text-sm"><Download className="w-4 h-4" /> {(selectedMedia.nanoBanana3Result?.svg && !selectedMedia.nanoBanana3Result?.images?.length ? 'svg' : selectedMedia.nanoBanana3Options?.outputFormat || selectedMedia.seedreamOptions?.outputFormat || selectedMedia.openaiImageOptions?.outputFormat || 'png').toUpperCase()}</button>
                     <button onClick={() => handleDownloadJPEG(selectedMedia)} className="py-3 bg-violet-600 hover:bg-violet-500 text-white rounded-xl flex items-center justify-center gap-1.5 transition-colors font-bold text-sm"><Download className="w-4 h-4" /> JPG</button>
                   </div>
                 ) : (

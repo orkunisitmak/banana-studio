@@ -24,7 +24,7 @@ Uygulama [MIT lisansıyla](../../LICENSE) ücretsizdir. Yapay zekâ servisleri A
 
 Tek brief'ten **birbirinden farklı fikirler**, her fikir için de birden fazla görsel oluştur. Genel fikirler için **Simple**, kapak konseptleri için **YouTube** modunu seç. Fikir sayısı ve fikir başına görsel sayısı ayrıdır: beş fikir × dört görsel, yirmi sonuç üretir.
 
-**Önce 1 görsel**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; seçili sağlayıcının normal ücretine veya plan kotasına tabidir. Brainstorm metin kullanımı ayrıca ücretlendirilir. Durdurmak, prompt/ayar değiştirmek veya sayfayı yenilemek henüz gönderilmemiş kalanları iptal eder. Önceki gibi bütün partiyi göndermek için **Hepsini üret** seçeneğini kullan. Seedream’ın çoklu görsel veya katman çıktısı bu toplu modu gerektirir; tek çıktılı Seedream isteklerinde onay adımı kullanılabilir.
+**Önce 1 görsel**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; seçili sağlayıcının normal ücretine veya plan kotasına tabidir. Brainstorm metin kullanımı ayrıca ücretlendirilir. Durdurmak, prompt/ayar değiştirmek veya sayfayı yenilemek henüz gönderilmemiş kalanları iptal eder. Önceki gibi bütün partiyi göndermek için **Hepsini üret** seçeneğini kullan. Nano Banana 3 veya Seedream’ın çoklu görsel ya da katman çıktıları bu toplu modu gerektirir; tek çıktılı isteklerde onay adımı kullanılabilir.
 
 Brainstorm; brief'ini, seçtiğin People kayıtlarını ve referansların rollerini kullanır. YouTube kapaklarında okunabilir kompozisyon, kameraya bakan kişiler ve brief'te sabit kıyafet istemediysen fikirler arasında farklı kombinler için talimat verir. Kendi yaratıcı yönlendirmelerin de isteğin parçasıdır.
 
@@ -83,7 +83,7 @@ fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, 
 
 | Özellik | Ne işe yarar? |
 | --- | --- |
-| **Görsel üretimi** | Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst ve Seedream 5.5. Seedream bir kaynak görselden katman da çıkarabilir. |
+| **Görsel üretimi** | Nano Banana 3 (7 fal.ai modu, 8K, şeffaf PNG, SVG ve katmanlar), Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst ve Seedream 5.5. |
 | **Referanslar ve `@` etiketleri** | Görsel yükle veya yeniden kullan; kimlik, nesne, stil veya sahne rolü ver. Referans eklemek alan editini zorlamaz. |
 | **People** | Aynı kişinin kimlik fotoğraflarını grupla; birden fazla fotoğraf hâlâ tek kişiyi temsil eder. |
 | **Referans kütüphanesi ve şablonlar** | Kaynakları, kayıtlı prompt ve ayar kombinasyonlarını farklı projelerde yeniden kullan. |

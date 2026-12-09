@@ -15,6 +15,7 @@ import { isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from '../lib/ima
 import { MAGI2_ENDPOINTS, type Magi2Mode } from '../lib/video/magi2';
 import { videoTaskProvider } from '../lib/video/videoProviderName';
 import { resolveHappyWanTier } from '../lib/video/happyWan';
+import { NANO_BANANA_3_MODEL } from '../lib/images/nanoBanana3Model';
 
 const DB_NAME = 'NanoGenDB';
 const STORE_NAME = 'images';
@@ -125,6 +126,8 @@ const getStorageExtension = (mimeType: string, fallback = 'bin'): string => {
   if (mimeType.includes('mpeg')) return 'mp3';
   if (mimeType.includes('wav')) return 'wav';
   if (mimeType.includes('png')) return 'png';
+  if (mimeType.includes('pdf')) return 'pdf';
+  if (mimeType.includes('svg')) return 'svg';
   if (mimeType.includes('webp')) return 'webp';
   if (mimeType.includes('jpeg') || mimeType.includes('jpg')) return 'jpg';
   return fallback;
@@ -295,14 +298,41 @@ const canonicalSeedreamResult = (result: GeneratedMedia['seedreamResult']): Gene
   return { images: result.images.map(canonical), ...(Array.isArray(result.layers) ? { layers: result.layers.map(layer => ({ ...layer, image: canonical(layer.image) })) } : {}) };
 };
 
+const canonicalNanoBanana3Result = (result: GeneratedMedia['nanoBanana3Result']): GeneratedMedia['nanoBanana3Result'] => {
+  if (!result || !Array.isArray(result.images)) return undefined;
+  return {
+    ...result,
+    images: result.images.map(image => ({ ...image, url: persistMediaReference(image.url) || image.url })),
+    ...(result.svg ? { svg: { ...result.svg, url: persistMediaReference(result.svg.url) || result.svg.url } } : {}),
+  };
+};
+
 // Only remove derived artifacts in the selected generation's own archive.
-const extraOutputPaths = (id: string, userId: string, original: string, result?: GeneratedMedia['seedreamResult'], lastFrame?: string): string[] => {
+const extraOutputPaths = (
+  id: string,
+  userId: string,
+  original: string,
+  result?: GeneratedMedia['seedreamResult'],
+  lastFrame?: string,
+  nb3Result?: GeneratedMedia['nanoBanana3Result'],
+): string[] => {
   const paths: string[] = [];
   if (original.startsWith(`${userId}/seedream/`) && /\/[a-f0-9]{64}\/0\.(?:png|jpg)$/.test(original) && Array.isArray(result?.images)) {
     const directory = original.slice(0, original.lastIndexOf('/') + 1);
     for (const image of result.images) {
       const path = extractStoragePathFromUrl(image?.url);
       if (path && path !== original && path.startsWith(directory) && /^\d+\.(?:png|jpg)$/.test(path.slice(directory.length))) paths.push(path);
+    }
+  }
+  if (original.startsWith(`${userId}/nano-banana-3/`) && /\/[a-f0-9]{64}\/(?:0\.(?:png|jpg|webp)|vector\.svg)$/.test(original) && nb3Result) {
+    const directory = original.slice(0, original.lastIndexOf('/') + 1);
+    for (const image of nb3Result.images || []) {
+      const path = extractStoragePathFromUrl(image?.url);
+      if (path && path !== original && path.startsWith(directory) && /^\d+\.(?:png|jpg|webp)$/.test(path.slice(directory.length))) paths.push(path);
+    }
+    const svgPath = extractStoragePathFromUrl(nb3Result.svg?.url);
+    if (svgPath && svgPath !== original && svgPath.startsWith(directory) && svgPath.slice(directory.length) === 'vector.svg') {
+      paths.push(svgPath);
     }
   }
   if (extractStoragePathFromUrl(lastFrame) === `${userId}/${id}_last_frame`) paths.push(`${userId}/${id}_last_frame`);
@@ -436,7 +466,7 @@ export const clearLocalMediaCache = async (previousUserId?: string): Promise<voi
 
 const deriveLegacyThumbnailPath = (url: string | null | undefined, storagePath?: string | null): string | undefined => {
   const candidatePath = storagePath || extractStoragePathFromUrl(url);
-  if (!candidatePath || /\/seedream\/[a-f0-9]{64}\//.test(candidatePath)) return undefined;
+  if (!candidatePath || /\/(?:seedream|nano-banana-3)\/[a-f0-9]{64}\//.test(candidatePath)) return undefined;
 
   if (candidatePath.includes('_thumb.')) return candidatePath;
   return candidatePath.replace(/\.[^.]+$/, `._legacy_placeholder`).replace('._legacy_placeholder', `_thumb.${THUMBNAIL_EXTENSION}`);
@@ -819,6 +849,8 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     imageModel: isVideo ? undefined : (row.image_model || row.imageModel || RETIRED_GPT_IMAGE_25_MODEL),
     openaiImageOptions: meta.openaiImageOptions,
     imageOperation: meta.imageOperation,
+    nanoBanana3Options: meta.nanoBanana3Options,
+    nanoBanana3Result: meta.nanoBanana3Result,
     seedreamOptions: meta.seedreamOptions,
     // Private archive URLs are signed on demand, not all at once for a gallery page.
     seedreamResult: meta.seedreamResult,
@@ -969,6 +1001,7 @@ const putImageInIndexedDb = async (media: GeneratedMedia, expectedUserId?: strin
       const store = transaction.objectStore(STORE_NAME);
       const request = store.put({
         ...media, seedreamResult: canonicalSeedreamResult(media.seedreamResult),
+        nanoBanana3Result: canonicalNanoBanana3Result(media.nanoBanana3Result),
         falSeedanceResult: media.falSeedanceResult && { ...media.falSeedanceResult, lastFrameUrl: persistMediaReference(media.falSeedanceResult.lastFrameUrl) },
         url: persistMediaReference(media.url), thumbnailUrl: persistMediaReference(media.thumbnailUrl),
         referenceImages: media.referenceImages?.map(ref => withoutLegacyMask({ ...ref, data: persistMediaReference(ref.data) })),
@@ -1158,7 +1191,7 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
       // uploading, so a failed read cannot leave new storage objects without
       // the matching row update.
       let existingImageMetadata: Record<string, unknown> = {};
-      const hasImageMetadata = isStoredOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageEditSourceId
+      const hasImageMetadata = isStoredOpenAIImageModel(media.imageModel) || media.imageModel === 'seedream-5.5' || media.imageModel === NANO_BANANA_3_MODEL || media.imageEditSourceId
         || media.imageEditProtection || media.promptPreparation || media.youtubeSource || media.originalPrompt != null
         || media.imageOperation || media.generationProvider || media.generationCost
         || media.imageOutputSize != null || media.imageRequestedSize != null;
@@ -1174,7 +1207,8 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
       // Preserve the format and exact bytes of originals already archived by a worker.
       const alreadyStored = Boolean(media.storagePath && extractStoragePathFromUrl(downloadUrl) === storagePath
         && (isStoredOpenAIImageModel(media.imageModel) && storagePath.startsWith(`openai/${userId}/`)
-          || media.imageModel === 'seedream-5.5' && storagePath.startsWith(`${userId}/seedream/`)));
+          || media.imageModel === 'seedream-5.5' && storagePath.startsWith(`${userId}/seedream/`)
+          || media.imageModel === NANO_BANANA_3_MODEL && storagePath.startsWith(`${userId}/nano-banana-3/`)));
       await assertSameUser();
       if (!alreadyStored) {
         const res = await fetch(downloadUrl);
@@ -1226,7 +1260,9 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
           ...Object.fromEntries(Object.entries({
             promptPreparation: normalizePromptPreparation(media.promptPreparation), youtubeSource: normalizeYouTubeSource(media.youtubeSource),
             originalPrompt: media.originalPrompt, openaiImageOptions: media.openaiImageOptions, imageOperation: media.imageOperation,
-            seedreamOptions: media.seedreamOptions, seedreamResult: canonicalSeedreamResult(media.seedreamResult), imageEditMarkup: media.imageEditMarkup,
+            seedreamOptions: media.seedreamOptions, seedreamResult: canonicalSeedreamResult(media.seedreamResult),
+            nanoBanana3Options: media.nanoBanana3Options, nanoBanana3Result: canonicalNanoBanana3Result(media.nanoBanana3Result),
+            imageEditMarkup: media.imageEditMarkup,
             imageOutputSize: media.imageOutputSize, openaiUsage: media.openaiUsage, imageEditProtection: media.imageEditProtection,
             imageEditSourceId: media.imageEditSourceId, imageRequestedSize: media.imageRequestedSize, imageGenerationPrompt: media.imageGenerationPrompt,
             imageGenerationReferenceIds: media.imageGenerationReferenceIds, imagePromptCategory: media.imagePromptCategory,
@@ -1816,6 +1852,7 @@ export const createPendingImage = async (
     imageEditSourceId?: string;
     imageOperation?: GeneratedMedia['imageOperation'];
     openaiImageOptions?: GeneratedMedia['openaiImageOptions'];
+    nanoBanana3Options?: GeneratedMedia['nanoBanana3Options'];
     seedreamOptions?: GeneratedMedia['seedreamOptions'];
     generationProvider?: GeneratedMedia['generationProvider'];
   }
@@ -1844,7 +1881,7 @@ export const createPendingImage = async (
       status: 'pending',
       metadata: {
         imageOperation: config.imageOperation, openaiImageOptions: config.openaiImageOptions,
-        seedreamOptions: config.seedreamOptions, generationProvider: config.generationProvider,
+        seedreamOptions: config.seedreamOptions, nanoBanana3Options: config.nanoBanana3Options, generationProvider: config.generationProvider,
         originalPrompt: config.originalPrompt,
         promptPreparation: normalizePromptPreparation(config.promptPreparation),
         youtubeSource: normalizeYouTubeSource(config.youtubeSource),
@@ -1869,7 +1906,7 @@ export const setImageTaskInfo = async (
   id: string,
   requestId: string,
   endpoint: string,
-  promptContext: Pick<GeneratedMedia, 'originalPrompt' | 'imagePromptCategory' | 'imageEditSourceId' | 'promptPreparation' | 'youtubeSource' | 'openaiImageOptions' | 'seedreamOptions' | 'imageOperation' | 'falQueueEndpoint'> = {},
+  promptContext: Pick<GeneratedMedia, 'originalPrompt' | 'imagePromptCategory' | 'imageEditSourceId' | 'promptPreparation' | 'youtubeSource' | 'openaiImageOptions' | 'nanoBanana3Options' | 'seedreamOptions' | 'imageOperation' | 'falQueueEndpoint'> = {},
 ): Promise<void> => {
   if (!supabase) return;
   try {
@@ -1917,6 +1954,7 @@ export const updateImageStatus = async (
       } else {
         const merged = { ...(existing?.metadata || {}), ...updates.metadata };
         if (merged.seedreamResult) merged.seedreamResult = canonicalSeedreamResult(merged.seedreamResult);
+        if (merged.nanoBanana3Result) merged.nanoBanana3Result = canonicalNanoBanana3Result(merged.nanoBanana3Result);
         if (status === 'completed') {
           delete merged.error;
           delete merged.pollingWarning;
@@ -1985,7 +2023,7 @@ export const deleteImage = async (media: GeneratedMedia): Promise<void> => {
     try {
       const storagePath = media.storagePath || `${userId}/${getOriginalStoragePath(media.id)}`;
       const thumbnailPath = media.thumbnailPath || `${userId}/${getThumbnailStoragePath(media.id)}`;
-      const pathsToRemove = [storagePath, thumbnailPath, ...extraOutputPaths(media.id, userId, storagePath, media.seedreamResult, media.falSeedanceResult?.lastFrameUrl)];
+      const pathsToRemove = [storagePath, thumbnailPath, ...extraOutputPaths(media.id, userId, storagePath, media.seedreamResult, media.falSeedanceResult?.lastFrameUrl, media.nanoBanana3Result)];
 
       // Inputs can be shared by a batch, another saved result, or the open
       // composer. Deleting an output must never delete its reference files.
@@ -2173,7 +2211,7 @@ export const clearImages = async (): Promise<void> => {
       const ids = batch.map((r: any) => r.id);
       const filenames = batch.map((row: any) => row.storage_path || extractStoragePathFromUrl(row.url) || `${userId}/${row.id}.${row.type === 'video' ? 'mp4' : ORIGINAL_EXTENSION}`);
       const thumbFilenames = batch.map((row: any) => row.thumbnail_path || `${userId}/${getThumbnailStoragePath(row.id)}`);
-      const paths = [...new Set([...filenames, ...thumbFilenames, ...batch.flatMap((row, index) => extraOutputPaths(row.id, userId, filenames[index], row.metadata?.seedreamResult, row.metadata?.falSeedanceResult?.lastFrameUrl))])];
+      const paths = [...new Set([...filenames, ...thumbFilenames, ...batch.flatMap((row, index) => extraOutputPaths(row.id, userId, filenames[index], row.metadata?.seedreamResult, row.metadata?.falSeedanceResult?.lastFrameUrl, row.metadata?.nanoBanana3Result))])];
       for (let start = 0; start < paths.length; start += 1000) {
         const { error: storageError } = await supabase.storage.from(MEDIA_BUCKET_NAME).remove(paths.slice(start, start + 1000));
         if (storageError) console.warn("Storage clear failed (some files may already be gone):", storageError);
@@ -2399,7 +2437,7 @@ export const deleteFolder = async (folderId: string, onMediaIds?: (ids: string[]
           || (row.type === 'video' ? `${row.id}.mp4` : getOriginalStoragePath(row.id));
         storagePaths.add(originalPath);
         storagePaths.add(row.thumbnail_path || getThumbnailStoragePath(row.id));
-        for (const path of extraOutputPaths(row.id, userId, originalPath, row.metadata?.seedreamResult, row.metadata?.falSeedanceResult?.lastFrameUrl)) storagePaths.add(path);
+        for (const path of extraOutputPaths(row.id, userId, originalPath, row.metadata?.seedreamResult, row.metadata?.falSeedanceResult?.lastFrameUrl, row.metadata?.nanoBanana3Result)) storagePaths.add(path);
         // Like a single-output delete, never remove input objects: legacy
         // generations, templates and open drafts may still share them.
       }

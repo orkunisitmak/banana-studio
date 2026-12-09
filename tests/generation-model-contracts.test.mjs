@@ -32,7 +32,7 @@ test('retired Seedance 2.0 requests are rejected by fal input preparation', () =
 });
 
 test('public pickers have one logical ID per model, not an entry for each provider', () => {
-  assert.deepEqual(IMAGE_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
+  assert.deepEqual(IMAGE_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
   assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.5']);
 });
 

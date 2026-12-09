@@ -6,6 +6,16 @@ import { readStoredImage } from './imageStorage.js';
 import { MediaAccessError } from '../../src/lib/references/mediaAccess.js';
 import type { ImageJobMessage } from './imageJobQueue.js';
 import { buildSeedreamRequest, isSeedreamEndpoint, SEEDREAM_MODEL } from '../../src/lib/images/seedream55.js';
+import {
+  buildNanoBanana3Request,
+  isNanoBanana3Endpoint,
+  NANO_BANANA_3_MODEL,
+  normalizeNanoBanana3Options,
+} from '../../src/lib/images/nanoBanana3.js';
+import { getSunburstEditIntent, moveEditSourceFirst, prepareNanoBanana3Generation } from '../../src/lib/images/imagePrompting.js';
+import { copyEditRegion, editRegionPixels, isValidEditRegion } from '../../src/lib/images/imageEditRegion.js';
+import { buildBinaryEditMask, readEditSource } from './protectedImageEdit.js';
+import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
 import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
@@ -42,13 +52,14 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
     await finish(true,row.metadata,row.storage_path);
     return;
   }
-  if (row?.image_model === SEEDREAM_MODEL && row.task_id && isSeedreamEndpoint(row.metadata?.falEndpoint)) {
+  if ((row?.image_model === SEEDREAM_MODEL && row.task_id && isSeedreamEndpoint(row.metadata?.falEndpoint))
+    || (row?.image_model === NANO_BANANA_3_MODEL && row.task_id && isNanoBanana3Endpoint(row.metadata?.falEndpoint))) {
     // A gallery row is editable. Never use the service key to read a task
     // merely because a client copied its ID into that row.
     const {data:registered,error:lookup} = await db.from('provider_tasks').select('user_id').eq('provider','fal').eq('task_id',row.task_id).maybeSingle();
     if (lookup) throw new ImageJobWait(10);
     if (!registered || registered.user_id !== job.userId) {
-      await finish(false,undefined,undefined,'The saved Seedream task could not be authorized. No new request was sent.');
+      await finish(false,undefined,undefined,'The saved fal task could not be authorized. No new request was sent.');
       if (claim.audit) await finishAudit(db,claim.audit).finish('failed');
       return;
     }
@@ -86,7 +97,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
   if (claim?.action==='observe') return observeDispatchedJob(db,job,claim);
   if (claim?.action!=='prepare' || !claim.audit || !claim.payload) throw new Error('Invalid saved image claim.');
   const guard=finishAudit(db,claim.audit);
-  if (claim.payload.model !== SEEDREAM_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(claim.payload.model)) {
+  if (claim.payload.model !== SEEDREAM_MODEL && claim.payload.model !== NANO_BANANA_3_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(claim.payload.model)) {
     await guard.finish('rejected');
     await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,
       p_error:'The saved image model is no longer supported. No generation was submitted.'});
@@ -146,6 +157,103 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
         return;
       }
       return observeDispatchedJob(db,job,{claim:token,audit:claim.audit,dispatchedAt:Date.now()});
+    }
+    if (claim.payload.model === NANO_BANANA_3_MODEL) {
+      if (claim.payload.provider !== 'fal' || !process.env.FAL_KEY?.trim() || process.env.FAL_ENABLED === 'false') {
+        await guard.finish('rejected');
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:null,p_error:'The saved Nano Banana 3 provider is unavailable. No generation was submitted.'});
+        return;
+      }
+      const {error:tracking} = await db.from('provider_tasks').select('task_id').limit(0);
+      if (tracking) throw new Error('Private task tracking is unavailable.');
+      const nb3Options = normalizeNanoBanana3Options(claim.payload.nanoBanana3Options, claim.payload);
+      const settings = { ...claim.payload, imageModel: NANO_BANANA_3_MODEL, nanoBanana3Options: nb3Options };
+      const prepared = prepareNanoBanana3Generation(claim.payload.prompt, references, settings);
+      let genPrompt = prepared.prompt;
+      let genRefs = prepared.referenceImages;
+      let maskImageUrl: string | undefined;
+      let imageEditProtection: Record<string, unknown> | undefined;
+      if (nb3Options.mode === 'edit') {
+        const edit = getSunburstEditIntent(claim.payload.prompt, references, settings);
+        if (edit) {
+          const editRef = references[edit.sourceIndex];
+          if (editRef) {
+            const moved = moveEditSourceFirst(genPrompt, genRefs, genRefs.indexOf(editRef));
+            genPrompt = moved.prompt;
+            genRefs = moved.referenceImages;
+          }
+          if (!edit.wholeImage) {
+            if (!isValidEditRegion(editRef?.editRegion)) {
+              await guard.finish('rejected');
+              await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:null,p_error:'Select a valid Edit area before generating.'});
+              return;
+            }
+            const protectedSource = await readEditSource(db, editRef.data, job.userId);
+            maskImageUrl = await buildBinaryEditMask(protectedSource, editRef.editRegion);
+            imageEditProtection = {
+              version: 1,
+              mode: 'region',
+              sourceReferenceId: editRef.id,
+              sourceSha256: protectedSource.sha256,
+              sourceUrl: canonicalMediaUrl(claim.payload.referenceImages[edit.sourceIndex]?.data || editRef.data),
+              sourceSize: `${protectedSource.info.width}x${protectedSource.info.height}`,
+              region: copyEditRegion(editRef.editRegion),
+              pixelRegion: editRegionPixels(editRef.editRegion, protectedSource.info.width, protectedSource.info.height),
+              preservedOutsideRegion: true,
+            };
+          }
+        }
+      }
+      const urls = await Promise.all(genRefs.map(ref => providerImageUrl(db, ref.data)));
+      const videoUrl = nb3Options.mode === 'edit' || nb3Options.mode === 'video-to-image'
+        ? claim.payload.privateVideoPath
+          ? await providerImageUrl(db, await signedMediaUrl(db.storage.from('media'), claim.payload.privateVideoPath))
+          : nb3Options.videoUrl.trim() ? await providerImageUrl(db, nb3Options.videoUrl.trim()) : undefined
+        : undefined;
+      const pdfUrl = nb3Options.mode === 'edit'
+        ? claim.payload.privatePdfPath
+          ? await providerImageUrl(db, await signedMediaUrl(db.storage.from('media'), claim.payload.privatePdfPath))
+          : nb3Options.pdfUrl.trim() ? await providerImageUrl(db, nb3Options.pdfUrl.trim()) : undefined
+        : undefined;
+      const { endpoint, input } = buildNanoBanana3Request(nb3Options, genPrompt, urls, { maskImageUrl, videoUrl, pdfUrl });
+      const metadata = {
+        generationProvider: 'fal',
+        providerModel: endpoint,
+        falEndpoint: endpoint,
+        nanoBanana3Options: nb3Options,
+        imageOperation: claim.payload.imageOperation,
+        imageGenerationReferenceIds: genRefs.map(ref => ref.id),
+        imageGenerationPrompt: genPrompt,
+        ...(imageEditProtection ? { imageEditProtection } : {}),
+        generationStartedAt: Date.now(),
+      };
+      dispatched = await rpc(db, 'dispatch_image_job', { p_id: job.id, p_claim: token, p_metadata: metadata }) === true;
+      if (!dispatched) throw new ImageJobWait(5);
+      const falResponse = await fetch('https://queue.fal.run/' + endpoint, {
+        method: 'POST', redirect: 'error',
+        headers: { Authorization: 'Key ' + process.env.FAL_KEY, 'Content-Type': 'application/json', 'X-Fal-No-Retry': '1' },
+        body: JSON.stringify(input), signal: AbortSignal.timeout(45_000),
+      });
+      const accepted = await falResponse.json().catch(() => null);
+      if (!falResponse.ok || typeof accepted?.request_id !== 'string' || !accepted.request_id || accepted.request_id.length > 200) {
+        await guard.finish('failed', null, falResponse.status);
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_metadata: null, p_storage_path: null, p_error: 'Could not confirm the Nano Banana 3 submission. Check provider usage before generating again.' });
+        return;
+      }
+      const task = accepted.request_id;
+      try { await registerProviderTask(db, 'fal', task, job.userId); }
+      catch (error) {
+        await guard.finish('failed', task, falResponse.status);
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'The accepted Nano Banana 3 task could not be registered (' + task + '). No new request was sent.' });
+        throw error;
+      }
+      const bind = () => saveGenerationTask(db, job.id, job.userId, task).catch(() => false);
+      if (!await bind() && !await bind()) {
+        await guard.finish('failed', task, falResponse.status);
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'Could not save the registered Nano Banana 3 task (' + task + '). Contact an administrator before retrying.' });
+        return;
+      }
+      return observeDispatchedJob(db, job, { claim: token, audit: claim.audit, dispatchedAt: Date.now() });
     }
     await executeOpenAIImage({method:'POST',headers:{},body:{...claim.payload,referenceImages:references}} as VercelRequest,response,{
       user:{id:job.userId},db,guard,

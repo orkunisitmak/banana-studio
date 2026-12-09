@@ -1,6 +1,6 @@
 import type { GeneratedMedia } from '../../types';
 
-export function originalDownloadExtension(item: Pick<GeneratedMedia, 'mediaType' | 'openaiImageOptions' | 'seedreamOptions' | 'falSeedanceOptions'>, mime: string) {
+export function originalDownloadExtension(item: Pick<GeneratedMedia, 'mediaType' | 'openaiImageOptions' | 'seedreamOptions' | 'nanoBanana3Options' | 'falSeedanceOptions'>, mime: string) {
   if (item.mediaType === 'video') {
     if (mime === 'video/webm') return 'webm';
     return mime === 'video/quicktime' || item.falSeedanceOptions?.outputFormat === 'mov' ? 'mov' : 'mp4';
@@ -11,7 +11,9 @@ export function originalDownloadExtension(item: Pick<GeneratedMedia, 'mediaType'
     case 'image/svg+xml': return 'svg';
     case 'image/gif': return 'gif';
     case 'image/png': return 'png';
-    default: return item.seedreamOptions?.outputFormat === 'jpeg' ? 'jpg' : item.openaiImageOptions?.outputFormat || 'png';
+    default: return (item.seedreamOptions?.outputFormat === 'jpeg' || item.nanoBanana3Options?.outputFormat === 'jpeg')
+      ? 'jpg'
+      : item.nanoBanana3Options?.outputFormat || item.openaiImageOptions?.outputFormat || 'png';
   }
 }
 

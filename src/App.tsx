@@ -1231,7 +1231,7 @@ const AuthorizedWorkspace: React.FC<{
       youtubeSource: batchConfig.youtubeSource,
       aspectRatio: batchConfig.aspectRatio,
       resolution: batchConfig.resolution,
-      imageOperation: getImageOperation(batchConfig), seedreamOptions: batchConfig.seedreamOptions, generationProvider: batchConfig.imageProvider,
+      imageOperation: getImageOperation(batchConfig), seedreamOptions: batchConfig.seedreamOptions, nanoBanana3Options: batchConfig.nanoBanana3Options, generationProvider: batchConfig.imageProvider,
       imageModel: batchConfig.imageModel,
       openaiImageOptions: isOpenAIImageModel(batchConfig.imageModel) ? getOpenAIImageOptions(batchConfig.openaiImageOptions, batchConfig.imageModel) : undefined,
       imageRequestedSize: isOpenAIImageModel(batchConfig.imageModel) ? getOpenAIImageSize(batchConfig) : undefined,
@@ -1675,6 +1675,7 @@ const AuthorizedWorkspace: React.FC<{
             originalPrompt: full.originalPrompt ?? media.originalPrompt,
             imageOperation: full.imageOperation ?? media.imageOperation,
             seedreamOptions: full.seedreamOptions ?? media.seedreamOptions,
+            nanoBanana3Options: full.nanoBanana3Options ?? media.nanoBanana3Options,
             openaiImageOptions: full.openaiImageOptions ?? media.openaiImageOptions,
             referenceImages: full.referenceImages || [],
             youtubeSource: full.youtubeSource ?? media.youtubeSource,
@@ -1689,14 +1690,14 @@ const AuthorizedWorkspace: React.FC<{
       // Generate a variation of the prompt
       const imageProvider = await selectProvider(imageModel);
       resolveImageDraft({ ...config, count: 1, imageModel, mode: 'image', prompt: resolved.prompt, aspectRatio: resolved.aspectRatio, resolution: resolved.resolution,
-        openaiImageOptions: resolved.openaiImageOptions, seedreamOptions: resolved.seedreamOptions, imageOperation: resolved.imageOperation,
+        openaiImageOptions: resolved.openaiImageOptions, seedreamOptions: resolved.seedreamOptions, nanoBanana3Options: resolved.nanoBanana3Options, imageOperation: resolved.imageOperation,
         originalPrompt: resolved.originalPrompt, referenceImages: variationReferences, imageProvider }, true);
       await assertWorkspaceSession();
       const textOptions = await resolveTextModelPreferences('variation');
       const variedPrompt = await generatePromptVariation(
         resolved.prompt,
         variationReferences,
-        { imageModel, aspectRatio: resolved.aspectRatio, resolution: resolved.resolution, openaiImageOptions: resolved.openaiImageOptions, imagePromptCategory: resolved.imagePromptCategory },
+        { imageModel, aspectRatio: resolved.aspectRatio, resolution: resolved.resolution, openaiImageOptions: resolved.openaiImageOptions, nanoBanana3Options: resolved.nanoBanana3Options, imagePromptCategory: resolved.imagePromptCategory },
         textOptions,
       );
 
@@ -1714,7 +1715,7 @@ const AuthorizedWorkspace: React.FC<{
         aspectRatio: resolved.aspectRatio,
         resolution: resolved.resolution,
         imageModel,
-        imageProvider, imageOperation: resolved.imageOperation, seedreamOptions: resolved.seedreamOptions,
+        imageProvider, imageOperation: resolved.imageOperation, seedreamOptions: resolved.seedreamOptions, nanoBanana3Options: resolved.nanoBanana3Options,
         openaiImageOptions: resolved.openaiImageOptions,
         imagePromptCategory: resolved.imagePromptCategory,
         referenceImages: variationReferences,
@@ -1738,7 +1739,7 @@ const AuthorizedWorkspace: React.FC<{
         promptPreparation: variationConfig.promptPreparation,
         aspectRatio: variationConfig.aspectRatio,
         resolution: variationConfig.resolution,
-        imageOperation: getImageOperation(variationConfig), seedreamOptions: variationConfig.seedreamOptions, generationProvider: imageProvider,
+        imageOperation: getImageOperation(variationConfig), seedreamOptions: variationConfig.seedreamOptions, nanoBanana3Options: variationConfig.nanoBanana3Options, generationProvider: imageProvider,
         imageModel: variationConfig.imageModel,
         openaiImageOptions: isOpenAIImageModel(variationConfig.imageModel) ? getOpenAIImageOptions(variationConfig.openaiImageOptions, variationConfig.imageModel) : undefined,
         imageRequestedSize: isOpenAIImageModel(variationConfig.imageModel) ? getOpenAIImageSize(variationConfig) : undefined,

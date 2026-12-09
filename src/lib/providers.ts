@@ -15,6 +15,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'seedream-5.5': ['fal'],
   'gemini-3-pro-image-preview': ['fal', 'gemini', 'openrouter'],
   'gemini-nano-banana-2.1': ['fal', 'gemini', 'openrouter'],
+  'gemini-nano-banana-3': ['fal'],
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
   'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
   'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter'],

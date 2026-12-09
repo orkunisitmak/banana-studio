@@ -100,7 +100,7 @@ const controlsBundle = await build({
           };
         }
         if (args.path === 'storageService') {
-          return { contents: 'export const compressImage = async d => d; export const refreshMediaAccessUrl = async u => u; export const estimateBase64Size = () => 10; export const saveReferenceImage = async () => null; export const getReferenceGallery = async () => []; export const deleteReferenceImage = async () => {}; export const uploadVideoBlobToPublicUrl = async () => "https://example.test/v.mp4";' };
+          return { contents: 'export const compressImage = async d => d; export const refreshMediaAccessUrl = async u => u; export const estimateBase64Size = () => 10; export const saveReferenceImage = async () => null; export const getReferenceGallery = async () => []; export const deleteReferenceImage = async () => {}; export const uploadVideoBlobToPublicUrl = async () => "https://example.test/v.mp4"; export const uploadBlobToPublicUrl = async () => "https://example.test/b.bin";' };
         }
         if (args.path === 'authService') {
           return { contents: 'export const logUsage = async () => {}; export const supabase = null;' };

@@ -4,6 +4,7 @@ import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, NATIVE_IMAGE_JOB_MODELS, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError } from '../lib/images/openaiImage';
 import { SEEDREAM_MODEL, getSeedreamDraftError } from '../lib/images/seedream55';
+import { getNanoBanana3DraftError, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
 import { getImageOperation } from '../lib/images/imageOperation';
 import { supabase, getSession } from './authService';
 import { isTransientReadError } from '../lib/shared/transientRead';
@@ -120,14 +121,19 @@ export const generateOpenAIImage = async (
   context?: ImageGenerationContext,
   onProgress?: (progress: number) => void,
 ): Promise<GeneratedMedia> => {
-  if (config.imageModel !== SEEDREAM_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(config.imageModel)) throw new Error('Unsupported image model.');
+  if (config.imageModel !== SEEDREAM_MODEL && config.imageModel !== NANO_BANANA_3_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(config.imageModel)) throw new Error('Unsupported image model.');
   config = structuredClone(config);
   config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
   if (config.referenceImages?.some(ref => typeof ref.data !== 'string' || !ref.data.trim())) throw new Error('A reference image is missing its source data. Attach it again.');
   const imageOperation = getImageOperation(config);
+  const nb3Options = config.imageModel === NANO_BANANA_3_MODEL ? normalizeNanoBanana3Options(config.nanoBanana3Options, config) : undefined;
   if (config.imageModel === SEEDREAM_MODEL) {
     const error = getSeedreamDraftError(config.seedreamOptions, prompt, config.referenceImages || []);
     if (error) throw new Error(error);
+  } else if (config.imageModel === NANO_BANANA_3_MODEL) {
+    const error = getNanoBanana3DraftError(nb3Options, prompt, config.referenceImages || []);
+    if (error) throw new Error(error);
+    if (config.referenceImages?.some(ref => ref.editRegion != null)) validateImageGenerationReferences({ ...config, imageOperation, prompt });
   } else validateImageGenerationReferences({ ...config, imageOperation, prompt });
   const options = getOpenAIImageOptions(isOpenAIImageModel(config.imageModel) ? config.openaiImageOptions : undefined, config.imageModel);
   const optionError = validateOpenAIImageOptions(options, config.imageModel) || validateOpenAIImageSize(getOpenAIImageSize({ ...config, openaiImageOptions: options }),options.outputFormat) || getOpenAIImageOutputError(options, imageOperation, config.referenceImages?.length || 0);
@@ -146,7 +152,7 @@ export const generateOpenAIImage = async (
     const pending: GeneratedMedia = { id, url: '', prompt: config.prompt, originalPrompt: config.originalPrompt,
       createdAt: Date.now(), imageQueue: { version: 1, queuedAt: Date.now() }, imageStage: 'queued', status: 'pending',
       mediaType: 'image', imageModel: config.imageModel, aspectRatio: config.aspectRatio, resolution: config.resolution,
-      seedreamOptions:config.seedreamOptions,imageOperation, generationProvider:config.imageProvider,
+      seedreamOptions: config.seedreamOptions, nanoBanana3Options: nb3Options, imageOperation, generationProvider: config.imageProvider,
       folderId: context?.folderId, referenceImages: refs };
     const accepted = await imageGenerationQueue.run(initialSession.user?.id || initialSession.access_token, id, async () => {
       await assertImageSession(owner);
@@ -168,6 +174,7 @@ export const generateOpenAIImage = async (
             originalPrompt: config.originalPrompt, promptPreparation: normalizePromptPreparation(config.promptPreparation), youtubeSource: config.youtubeSource,
             aspectRatio: config.aspectRatio, resolution: config.resolution, imagePromptCategory: config.imagePromptCategory,
             imageOperation, seedreamOptions: config.imageModel === SEEDREAM_MODEL ? config.seedreamOptions : undefined,
+            nanoBanana3Options: config.imageModel === NANO_BANANA_3_MODEL ? nb3Options : undefined,
             options, referenceImages, folderId: context?.folderId }),
         });
       } catch {

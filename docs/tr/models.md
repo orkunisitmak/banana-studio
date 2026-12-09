@@ -22,6 +22,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 
 | Tür | Model | Auto sırası (ilk sağlayıcı aynı zamanda varsayılandır) |
 | --- | --- | --- |
+| Görsel | Nano Banana 3 | fal.ai |
 | Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -44,6 +45,22 @@ yeni istek için 2.6 seçilir. İlk kayıtta görseli üreten modelin adı korun
 ### Görsel üretimi, düzenleme ve katmanlar
 
 Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliğinden açmaz. Kaynağın kalanını korumak için düzenlenecek alanı açıkça seç. Uygulama yalnızca o alanı orijinal görsele yerleştirir; en-boy oranı uyuşmayan sonucu reddeder. Alan seçmemiş olsan bile sağlayıcının referans kabul eden API'si “edit” adını taşıyabilir.
+
+**Nano Banana 3** (yalnızca fal.ai, `FAL_KEY`) yedi özel uç noktada çalışır:
+
+| Mod | fal.ai uç noktası | Başlıca girdi ve çıktılar |
+| --- | --- | --- |
+| **Generate** | [`google/nano-banana-3`](https://fal.ai/models/google/nano-banana-3/api) | Metinden veya en fazla 14 referanstan (`image_urls`) üretim, `1K`–`8K`, 1–4 görsel, şeffaf PNG (`background: "transparent"`), `thinking_level`, Web Search / Image Search, `system_prompt`, opsiyonel `pdf_url` |
+| **Edit** | [`google/nano-banana-3/edit`](https://fal.ai/models/google/nano-banana-3/edit/api) | Referanslar (`image_urls`), alan editinde `mask_image_url` (ikili maske) veya iki görselli `marked_image_url` modu |
+| **SVG Layering** | [`google/nano-banana-3/svg-layering`](https://fal.ai/models/google/nano-banana-3/svg-layering/api) | Metinden veya referanstan düzenlenebilir katmanlı SVG (`vector.svg`) + önizleme görselleri |
+| **Layer Decomposition** | [`google/nano-banana-3/layer-decomposition`](https://fal.ai/models/google/nano-banana-3/layer-decomposition/api) | Tek kaynaktan (`image_url`) 3–6 şeffaf RGBA katman ve sahne düzenleme planı |
+| **Object Segment** | [`google/nano-banana-3/segment`](https://fal.ai/models/google/nano-banana-3/segment/api) | Tek kaynaktan (`image_url`) en fazla 10 nesneyi (`objects`, virgülle ayrılı veya boşluklu liste) `original` ya da `centered` yerleşimle keser |
+| **Dense Perception** | [`google/nano-banana-3/dense-perception`](https://fal.ai/models/google/nano-banana-3/dense-perception/api) | Tek kaynak üzerinde `instance_segmentation`, `metric_depth` veya `surface_normals` (+ opsiyonel `target`) analizi |
+| **Video to Image** | [`google/nano-banana-3/video-to-image`](https://fal.ai/models/google/nano-banana-3/video-to-image/api) | Kaynak videodan (`video_url`, ≤15 MB) doğrudan sahne veya kare çıkarımı + opsiyonel referans görseller |
+
+- **Önemli parametreler:** `aspect_ratio` (`auto`, `21:9`, `16:9`, `3:2`, `4:3`, `5:4`, `1:1`, `4:5`, `3:4`, `2:3`, `9:16`, `4:1`, `1:4`, `8:1`, `1:8`), `resolution` (`1K`, `2K`, `4K`, `8K`), `thinking_level` (`minimal`, `medium`, `high`), `output_format` (`png`, `jpeg`, `webp`), `background` (`auto`, `opaque`, `transparent`), `num_images` (`1`–`4`), `safety_tolerance` (`1`–`6`), `limit_generations`, `enable_web_search`, `enable_image_search`, `seed`, `system_prompt`.
+- **Fiyatlandırma önizlemesi ve ihtiyat:** fal.ai token tarifesi (girdi $1,764 / 1M, düşünme/metin çıktısı $8,823 / 1M, görsel çıktısı $35,294 / 1M) ve sabit çözünürlük tokenları (`1K=1120` ≈ $0,040, `2K=1680` ≈ $0,059, `4K=3780` ≈ $0,133, `8K=11340` ≈ $0,400) temel alınarak çıktı maliyeti tahmin edilir. Tamamlanan fal işi sonrası gerçekleşen tutar `usage_logs` kaydına yazılır; maliyetsiz eski/eksik kayıtlarda aylık bütçe koruması `0,50 $` ihtiyat uygular.
+- **Prompt rehberi:** **Enhance** ve **Brainstorm**, Google’ın [Nano Banana 3 dokümantasyonuna](https://ai.google.dev/gemini-api/docs/image-generation) uygun olarak sahneyi özneler, kamera/kadraj, ışık ve materyallerle betimler; şeffaf arka planda sahte dama/renkli fon yerine gerçek alfa şeffaflığı ister ve seçili moda (`edit`, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception`, `video-to-image`) göre referans/katman/hedef yönergesi hazırlar.
 
 **Seedream 5.5** ile görsel üretebilir, sırasını belirlediğin en fazla on referans görselle düzenleme yapabilir veya **Layerize** ile tek bir kaynaktan katman çıkarabilirsin. Katman sayısına taban görsel de dahildir. Şeffaf çıktı için PNG gerekir. Katman çıkarma ayrı görseller üretir; kaynak üzerinde korumalı alan düzenlemesi yapmaz.
 

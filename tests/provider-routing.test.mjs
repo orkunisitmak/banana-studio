@@ -35,6 +35,7 @@ test('every key combination selects only a configured route for the same model',
     assert.throws(() => resolveProvider('seedance-2.0', provider, {openai:true,fal:true,openrouter:true,evolink:true}), /Unsupported/);
   }
   assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
+  assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal']);
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {

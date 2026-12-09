@@ -50,6 +50,12 @@ DO $$ DECLARE prefs jsonb; BEGIN
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'happy-wan','evolink'); RAISE EXCEPTION 'Foreign provider saved for Happy Wan';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','fal');
+ PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','auto');
+ PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','off');
+ BEGIN
+  PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','gemini'); RAISE EXCEPTION 'Foreign provider saved for Nano Banana 3';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'gpt-image-2.5-sunburst','openai'); RAISE EXCEPTION 'Retired model route saved';
  EXCEPTION WHEN check_violation THEN NULL; END;
@@ -96,7 +102,7 @@ SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002'
 DO $$ DECLARE snapshot jsonb; BEGIN
  PERFORM public.save_provider_preference(auth.uid(),'magi-2','evolink');
  snapshot := public.get_provider_preferences(auth.uid(),true);
- IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off","happy-wan":"off"}'::jsonb
+ IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off","happy-wan":"off","gemini-nano-banana-3":"off"}'::jsonb
     OR snapshot->'personal'->>'minimax-h3' IS DISTINCT FROM 'evolink'
     OR snapshot->'policy'->>'seedance-2.5' IS DISTINCT FROM 'fal'
     OR public.get_provider_preferences() IS DISTINCT FROM snapshot->'preferences' THEN RAISE EXCEPTION 'Effective workspace policy is inconsistent'; END IF;
@@ -109,7 +115,7 @@ SELECT public.save_workspace_provider_policy(auth.uid(),'minimax-h3',NULL);
 SELECT public.save_workspace_provider_policy(auth.uid(),'magi-2',NULL);
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
 DO $$ BEGIN
- IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
+ IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off","gemini-nano-banana-3":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
 END $$;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',false);
 SELECT set_config('request.jwt.claims','{"email":"outsider@example.invalid"}',false);
@@ -228,6 +234,21 @@ BEGIN
   IF public.resolve_folder_share(token_hash,0,'share-png')->'images' IS DISTINCT FROM '[]'::jsonb THEN
     RAISE EXCEPTION 'Folder share did not bind the task owner';
   END IF;
+  -- Nano Banana 3 primary raster resolves while extra outputs/descriptions stay private.
+  task := 'synthetic-nb3-task/webp';
+  prefix := member::text || '/nano-banana-3/' || encode(sha256(convert_to(task,'UTF8')),'hex') || '/';
+  primary_path := prefix || '0.webp';
+  INSERT INTO public.provider_tasks(provider,task_id,user_id) VALUES('fal',task,member);
+  INSERT INTO storage.objects(bucket_id,name,metadata) VALUES
+    ('media',primary_path,'{"mimetype":"image/webp"}'),
+    ('media',prefix || 'vector.svg','{"mimetype":"image/svg+xml"}');
+  INSERT INTO public.generations(id,user_id,task_id,image_model,folder_id,created_at,storage_path,thumbnail_path,metadata)
+    VALUES('share-nb3',member,task,'gemini-nano-banana-3','test-share',3,primary_path,'test-reference.png',
+      '{"nanoBanana3Result":{"mode":"generate","description":"private-desc"}}');
+  IF public.resolve_folder_share(token_hash,0,'share-nb3')->'images' IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+    'id','share-nb3','storagePath',primary_path,'thumbnailPath',NULL)) THEN
+    RAISE EXCEPTION 'Nano Banana 3 share did not resolve primary webp';
+  END IF;
   UPDATE public.folder_shares SET expires_at = now() - interval '1 second' WHERE folder_id = 'test-share';
   IF public.resolve_folder_share(token_hash) IS NOT NULL OR public.resolve_folder_share(legacy_hash) IS NOT NULL THEN
     RAISE EXCEPTION 'Expired share resolved';
@@ -314,4 +335,23 @@ RESET ROLE;
 DO $$ BEGIN
  IF (SELECT count(*) FROM public.usage_logs WHERE user_id='00000000-0000-4000-8000-000000000002' AND estimated_cost IS NULL)<>4
   THEN RAISE EXCEPTION 'usage_logs.estimated_cost did not stay NULL';END IF;
+END $$;
+
+-- Durable image queue trigger and spending reserve both cover gemini-nano-banana-3.
+DO $$ DECLARE s jsonb; member uuid:='00000000-0000-4000-8000-000000000002'; BEGIN
+  PERFORM public.enqueue_image_job(member, NULL, 'nb3-queue-test', '{"model":"gemini-nano-banana-3","prompt":"Train"}'::jsonb, '{"imageModel":"gemini-nano-banana-3"}'::jsonb);
+  BEGIN
+    PERFORM public.enqueue_image_job(member, NULL, 'bad-queue-test', '{"model":"unknown-model"}'::jsonb, '{}'::jsonb);
+    RAISE EXCEPTION 'Invalid model queued into private.image_jobs';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at)
+    VALUES(member,'generate','gemini-nano-banana-3',1,NULL,now());
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+  PERFORM set_config('request.jwt.claims','{"email":"owner@example.invalid"}',true);
+  s := public.get_spending_status(member);
+  IF (s->>'spentUsd')::numeric <> 8.14 THEN
+    RAISE EXCEPTION 'Nano Banana 3 conservative reserve ($0.50) did not apply: %', s;
+  END IF;
 END $$;

@@ -1,5 +1,6 @@
 import type { AspectRatio, GeneratedMedia, GenerationConfig, OpenAIImageOptions, ReferenceImage, Resolution } from '../../types.js';
 import { SEEDREAM_MODEL } from './seedreamModel.js';
+import { NANO_BANANA_3_MODEL } from './nanoBanana3Model.js';
 
 /** Historical identifier; never use it to submit a new image job. */
 export const RETIRED_GPT_IMAGE_25_MODEL = 'gpt-image-2.5-sunburst' as const;
@@ -20,7 +21,7 @@ export const RECOVERABLE_IMAGE_MODELS: readonly string[] = [...NATIVE_IMAGE_JOB_
  * together with the provider prompt by prepareSunburstGeneration. */
 export const getSunburstReferences = (refs: ReferenceImage[]): ReferenceImage[] => refs;
 
-type ImagePromptContext = Pick<GenerationConfig, 'imageModel' | 'referenceImages' | 'imagePromptCategory' | 'seedreamOptions'>;
+type ImagePromptContext = Pick<GenerationConfig, 'imageModel' | 'referenceImages' | 'imagePromptCategory' | 'seedreamOptions' | 'nanoBanana3Options'>;
 
 export const getImagePromptContextKey = (config: ImagePromptContext): string => {
   const sunburst = isOpenAIImageModel(config.imageModel);
@@ -30,6 +31,13 @@ export const getImagePromptContextKey = (config: ImagePromptContext): string => 
     references: refs.map(ref => [ref.id, !!ref.isSubjectImage, !!ref.isSecondPerson, ref.personId, ref.personName, !!ref.isDraftImage, !!ref.isVideoContext, !!ref.editRegion, !!ref.isThumbnailStyle, ref.editScope]),
     ...(sunburst ? { promptPolicyVersion: 11, category: config.imagePromptCategory } : {}),
     ...(config.imageModel === SEEDREAM_MODEL ? { seedreamMode: config.seedreamOptions?.mode ?? 'text-to-image' } : {}),
+    ...(config.imageModel === NANO_BANANA_3_MODEL ? {
+      nanoBanana3Mode: config.nanoBanana3Options?.mode ?? 'generate',
+      nanoBanana3Background: config.nanoBanana3Options?.background ?? 'auto',
+      nanoBanana3Placement: config.nanoBanana3Options?.placement ?? 'original',
+      nanoBanana3PerceptionTask: config.nanoBanana3Options?.perceptionTask ?? 'instance_segmentation',
+      nanoBanana3UseMarkedSecondImage: Boolean(config.nanoBanana3Options?.useMarkedSecondImage),
+    } : {}),
   });
 };
 
@@ -44,6 +52,11 @@ export const isImagePromptContextCurrent = (savedKey: string, config: ImagePromp
       promptPolicyVersion: saved.promptPolicyVersion,
       category: saved.category,
       seedreamMode: saved.seedreamMode,
+      nanoBanana3Mode: saved.nanoBanana3Mode,
+      nanoBanana3Background: saved.nanoBanana3Background,
+      nanoBanana3Placement: saved.nanoBanana3Placement,
+      nanoBanana3PerceptionTask: saved.nanoBanana3PerceptionTask,
+      nanoBanana3UseMarkedSecondImage: saved.nanoBanana3UseMarkedSecondImage,
     }) === getImagePromptContextKey(config);
   } catch {
     return false;
@@ -211,7 +224,11 @@ export const getImageOutputRatio = (size?: string): string | undefined => {
 };
 
 /** A generic resolution preset is not the actual size of an adaptive image. */
-export const getImageResolutionLabel = (media: Pick<GeneratedMedia, 'imageModel' | 'resolution' | 'imageOutputSize' | 'imageRequestedSize' | 'seedreamOptions'>): string => {
+export const getImageResolutionLabel = (media: Pick<GeneratedMedia, 'imageModel' | 'resolution' | 'imageOutputSize' | 'imageRequestedSize' | 'seedreamOptions' | 'nanoBanana3Options'>): string => {
+  if (media.imageModel === NANO_BANANA_3_MODEL) {
+    if (media.imageOutputSize) return media.imageOutputSize;
+    return media.nanoBanana3Options?.resolution || media.resolution || '2K';
+  }
   if (media.imageModel === SEEDREAM_MODEL) {
     if (media.imageOutputSize) return media.imageOutputSize;
     const size = media.seedreamOptions?.mode === 'layerize' ? media.seedreamOptions.layerSize : media.seedreamOptions?.imageSize;

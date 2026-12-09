@@ -8,11 +8,15 @@ import { createTaskDeadline, waitForTask } from '../shared/asyncTask';
 import { createPromptPreparation } from '../prompts/promptPreparation';
 import { MODEL_ROUTES, type AIProvider } from '../providers';
 import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from '../images/seedream55';
+import { getNanoBanana3OutputCountBounds, NANO_BANANA_3_MODEL } from '../images/nanoBanana3';
 
 export type BrainstormGenerationMode = 'all' | 'sample_first';
 
 /** A native multi-output request cannot pause after its first output. */
-export const getBrainstormSampleError = (settings: Pick<GenerationConfig, 'imageModel' | 'seedreamOptions'>): string | null => {
+export const getBrainstormSampleError = (settings: Pick<GenerationConfig, 'imageModel' | 'seedreamOptions' | 'nanoBanana3Options'>): string | null => {
+  if (settings.imageModel === NANO_BANANA_3_MODEL && getNanoBanana3OutputCountBounds(settings.nanoBanana3Options).max > 1) {
+    return 'Önce 1 görsel için Nano Banana 3 tek görsel üretmeli. Çoklu görsel veya katman çıktısı için Hepsini üret seçeneğini kullan.';
+  }
   const options = { ...DEFAULT_SEEDREAM_OPTIONS, ...settings.seedreamOptions };
   return settings.imageModel === SEEDREAM_MODEL && (options.mode === 'layerize' || options.numImages !== 1)
     ? 'Önce 1 görsel için Seedream tek görsel üretmeli. Çoklu görsel veya katman çıktısı için Hepsini üret seçeneğini kullan.' : null;
@@ -79,6 +83,7 @@ export const createBrainstormBatch = (request: BrainstormGenerationRequest, fold
     id: `${id}-${index}`, url: '', prompt: settings.prompt, aspectRatio: settings.aspectRatio, resolution: settings.resolution,
     imageModel: settings.imageModel, referenceImages: settings.referenceImages, imagePromptCategory: request.category,
     youtubeSource: settings.youtubeSource, generationProvider: settings.imageProvider, imageOperation: settings.imageOperation, seedreamOptions: settings.seedreamOptions,
+    nanoBanana3Options: settings.nanoBanana3Options,
     openaiImageOptions: isOpenAIImageModel(settings.imageModel) ? getOpenAIImageOptions(settings.openaiImageOptions, settings.imageModel) : undefined,
     imageRequestedSize: isOpenAIImageModel(settings.imageModel) ? getOpenAIImageSize(settings) : undefined,
     createdAt, folderId, isLoading: true, isFavorite: false, mediaType: 'image', status: 'pending',

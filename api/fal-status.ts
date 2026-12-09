@@ -3,6 +3,7 @@ import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
 import { requireProviderTask } from './_lib/providerTasks.js';
 
 import { SEEDREAM_ENDPOINTS, isSeedreamEndpoint } from '../src/lib/images/seedream55.js';
+import { isNanoBanana3Endpoint, NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/images/nanoBanana3.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { readFalImageStatus } from './_lib/falImageStatus.js';
@@ -16,6 +17,7 @@ const ALLOWED_ENDPOINTS = new Set([
   'fal-ai/nano-banana-pro/edit',
   'google/nano-banana-2.1',
   'google/nano-banana-2.1/edit',
+  ...NANO_BANANA_3_ALL_ENDPOINTS,
   ...Object.values(SEEDREAM_ENDPOINTS),
   ...['2.5/sunburst','2.6/sunburst','2.6/flare'].flatMap(model => ['text-to-image','edit'].map(action => 'openai/gpt-image-' + model + '/' + action)),
   // Historical Nano Banana 2 jobs/billing remain available.
@@ -44,7 +46,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!await requireProviderTask(req, res, 'fal', requestId)) return;
 
   try {
-    const {http, body} = await readFalImageStatus(endpoint, requestId, process.env.FAL_KEY, user.id, isSeedreamEndpoint(endpoint) ? createUserScopedClient(req) : null);
+    const {http, body} = await readFalImageStatus(endpoint, requestId, process.env.FAL_KEY, user.id, (isSeedreamEndpoint(endpoint) || isNanoBanana3Endpoint(endpoint)) ? createUserScopedClient(req) : null);
     return res.status(http).json(body);
   } catch (error: any) {
     console.error('fal status error:', error.message);

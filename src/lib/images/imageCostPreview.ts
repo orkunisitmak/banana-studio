@@ -1,6 +1,7 @@
 import { estimateImageCost, type GeneratedMedia, type GenerationConfig, type OpenAIImageOptions } from '../../types';
 import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, GPT_IMAGE_26_SUNBURST_MODEL, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage';
 import { estimateNanoBanana21OutputCost, NANO_BANANA_21_MODEL } from './nanoBanana21';
+import { estimateNanoBanana3OutputCost, getNanoBanana3OutputCountBounds, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3';
 import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55';
 import { getSeedreamCostBounds } from './seedreamPricing';
 
@@ -69,7 +70,7 @@ const getGpt26CostPreview = (config: CostConfig, options: OpenAIImageOptions, si
   };
 };
 
-type CostConfig = Pick<GenerationConfig, 'imageProvider' | 'imageModel' | 'resolution' | 'aspectRatio' | 'openaiImageOptions' | 'seedreamOptions' | 'referenceImages' | 'count'>;
+type CostConfig = Pick<GenerationConfig, 'imageProvider' | 'imageModel' | 'resolution' | 'aspectRatio' | 'openaiImageOptions' | 'seedreamOptions' | 'nanoBanana3Options' | 'referenceImages' | 'count'>;
 export const getImageCostPreview = (config: CostConfig, count = config.count, history: ImageCostSample[] = []): ImageCostPreview => {
   // Reject invalid draft counts before selecting a model-specific estimator.
   // Otherwise zero, fractional, negative or non-finite counts can display a
@@ -97,6 +98,27 @@ export const getImageCostPreview = (config: CostConfig, count = config.count, hi
     return { min: cost, max: cost, label: cost == null ? 'Usage-based' : `~${dollars(cost)} output`,
       description: `Representative output-image estimate for ${count} image${count === 1 ? '' : 's'}. Nano Banana 2.1 bills tokens: prompt, reference images and High thinking cost extra for every image. This is not a total price or spending limit; the queue does not return final token usage.`,
       note: 'Input and thinking extra', basis: cost == null ? 'unknown' : 'output' };
+  }
+  if (config.imageModel === NANO_BANANA_3_MODEL) {
+    const options = normalizeNanoBanana3Options(config.nanoBanana3Options, config);
+    const bounds = getNanoBanana3OutputCountBounds(options);
+    const min = estimateNanoBanana3OutputCost(options.resolution, bounds.min * count);
+    const max = estimateNanoBanana3OutputCost(options.resolution, bounds.max * count);
+    const totalLabel = min == null || max == null
+      ? 'Usage-based'
+      : min === max
+        ? `~${dollars(min)} output`
+        : `~${dollars(min)}–${dollars(max)} output`;
+    const isSvg = options.mode === 'svg-layering';
+    return {
+      min, max,
+      label: totalLabel,
+      note: 'Input & thinking extra · fal.ai',
+      basis: min == null ? 'unknown' : 'output',
+      description: isSvg
+        ? `Representative ${options.resolution} output estimate for ${count} SVG layering request${count === 1 ? '' : 's'} ($35.294 / 1M output image tokens, $8.823 / 1M text/SVG/thinking tokens, $1.764 / 1M input tokens).`
+        : `Representative ${options.resolution} output-image estimate for ${count} request${count === 1 ? '' : 's'} (${bounds.min === bounds.max ? `${bounds.min * count}` : `${bounds.min * count}–${bounds.max * count}`} output image${bounds.max * count === 1 ? '' : 's'} at $35.294 / 1M output image tokens: 1K=1,120, 2K=1,680, 4K=3,780, 8K=11,340 tokens). Prompt, attached media ($1.764 / 1M) and ${options.thinkingLevel} thinking ($8.823 / 1M) are billed extra by fal.ai.`,
+    };
   }
   if (!isOpenAIImageModel(config.imageModel)) {
     const cost = estimateImageCost(config.imageModel, config.resolution, count, config.aspectRatio, config.referenceImages.length > 0);

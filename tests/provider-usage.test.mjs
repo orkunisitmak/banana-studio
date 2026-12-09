@@ -406,3 +406,29 @@ test('all ten Happy Wan routes (standard and Prime) are batched at <=50 endpoint
   assert.match(failed.body.warnings.join(' '), /unavailable/);
   assert.equal(falCalls().length, 2);
 });
+
+test('all seven Nano Banana 3 endpoints are billed as images without duplication', async () => {
+  reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
+  const nb3Endpoints = [
+    'google/nano-banana-3',
+    'google/nano-banana-3/edit',
+    'google/nano-banana-3/svg-layering',
+    'google/nano-banana-3/layer-decomposition',
+    'google/nano-banana-3/segment',
+    'google/nano-banana-3/dense-perception',
+    'google/nano-banana-3/video-to-image',
+  ];
+  state.falHandler = () => ({
+    ok: true,
+    status: 200,
+    json: async () => page(nb3Endpoints.map(endpoint_id => row({ endpoint_id, cost_total: 0.1, quantity: 1, unit: 'image' }))),
+  });
+  const { body } = await run();
+  assert.equal(body.falStatus, 'ok');
+  assert.ok(Math.abs(body.fal.imageActualCostUsd - 0.7) < 1e-9);
+  assert.ok(Math.abs(body.fal.actualCostUsd - 0.7) < 1e-9);
+  assert.equal(body.fal.videoActualCostUsd, 0);
+  const filter = falFilterEndpoints();
+  assert.equal(new Set(filter).size, filter.length);
+  for (const endpoint of nb3Endpoints) assert.ok(filter.includes(endpoint), endpoint);
+});

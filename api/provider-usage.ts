@@ -3,6 +3,7 @@ import { applyCors, createServiceRoleClient, requireAdmin } from './_lib/auth.js
 import { H3_MAX_ENDPOINTS } from '../src/lib/video/h3Max.js';
 import { reconcileH3Usage } from './_lib/h3Usage.js';
 import { SEEDREAM_ENDPOINTS } from '../src/lib/images/seedream55.js';
+import { NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/images/nanoBanana3.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
@@ -12,6 +13,7 @@ const FAL_PLATFORM_BASE = 'https://api.fal.ai';
 const OPENAI_BASE = 'https://api.openai.com';
 const EVOLINK_CREDITS_PER_USD = 68;
 const FAL_IMAGE_ENDPOINTS = new Set([
+  ...NANO_BANANA_3_ALL_ENDPOINTS,
   ...Object.values(SEEDREAM_ENDPOINTS),
   'fal-ai/nano-banana-pro',
   'fal-ai/nano-banana-pro/edit',

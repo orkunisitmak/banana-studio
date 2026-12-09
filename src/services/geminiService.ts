@@ -11,6 +11,7 @@ import { compressBase64Image } from "./imageCompression";
 import { generateOpenAIImage, type ImageGenerationContext } from "./openaiImageService";
 import { getSunburstReferences, isOpenAIImageModel } from "../lib/images/openaiImage";
 import { SEEDREAM_MODEL } from '../lib/images/seedreamModel';
+import { NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
 import { applyBrainstormTextPolicy, buildBrainstormTextInstruction } from '../lib/prompts/brainstormText';
 import { assembleSunburstBrainstormIdea, buildReferenceGenerationRule, buildSunburstGuidance, prepareImagePromptResult, buildYouTubeCameraGazeRule, buildYouTubeWardrobeRule, buildYouTubeEditorialRule, buildYouTubeStyleReferenceRule, describeSunburstReference, getSunburstEditIntent, isYouTubeChannelBannerPrompt, isYouTubeThumbnailPrompt, normalizeSunburstPrompt, preserveSunburstEditBrief, preserveSunburstSourceBrief, preserveSunburstThumbnailBrief, stripLegacyOutputCanvas, type ImagePromptSettings } from "../lib/images/imagePrompting";
 import { logUsage } from "./authService";
@@ -68,6 +69,7 @@ const isSupportedImageModel = (model: unknown): model is ImageModelId => {
   return model === 'gemini-3-pro-image-preview'
     || model === 'gemini-3.1-flash-image-preview'
     || model === 'gemini-nano-banana-2.1'
+    || model === NANO_BANANA_3_MODEL
     || model === 'seedream-5.5' || isOpenAIImageModel(model);
 };
 
@@ -83,7 +85,8 @@ export const isFalImageModel = (model: ImageModelId): boolean => {
   return (
     model === 'gemini-3-pro-image-preview' ||
     model === 'gemini-3.1-flash-image-preview' ||
-    model === 'gemini-nano-banana-2.1'
+    model === 'gemini-nano-banana-2.1' ||
+    model === NANO_BANANA_3_MODEL
   );
 };
 
@@ -252,7 +255,9 @@ const runImagePromptTask = async (
     prompt = stripYouTubeCameraGaze(prompt);
     if (customInstructions) customInstructions = stripYouTubeCameraGaze(customInstructions);
   }
-  const compactBrainstorm = task === 'brainstorm' && isOpenAIImageModel(settings.imageModel);
+  const isNb3Compact = settings.imageModel === NANO_BANANA_3_MODEL
+    && (!settings.nanoBanana3Options?.mode || settings.nanoBanana3Options.mode === 'generate' || settings.nanoBanana3Options.mode === 'edit');
+  const compactBrainstorm = task === 'brainstorm' && (isOpenAIImageModel(settings.imageModel) || isNb3Compact);
   if (compactBrainstorm) {
     prompt = flattenPreparedImageBrief(prompt);
     if (customInstructions) customInstructions = flattenPreparedImageBrief(customInstructions);
@@ -304,7 +309,7 @@ export const enhancePrompt = async (
 ): Promise<string> => {
   const options = await captureTextSettings('enhance', taskOptions);
   options.onStage?.('preparing');
-  if (settings && (settings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(prompt, referenceImages, settings)?.wholeImage)) {
+  if (settings && (settings.imageModel === SEEDREAM_MODEL || settings.imageModel === NANO_BANANA_3_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(prompt, referenceImages, settings)?.wholeImage)) {
     return runImagePromptTask('enhance', prompt, referenceImages, settings, undefined, undefined, undefined, options);
   }
   const ai = getGeminiClient();
@@ -866,7 +871,7 @@ export const generatePromptVariation = async (
 ): Promise<string> => {
   const options = await captureTextSettings('variation', taskOptions);
   options.onStage?.('preparing');
-  if (settings && (settings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(originalPrompt, referenceImages, settings)?.wholeImage)) {
+  if (settings && (settings.imageModel === SEEDREAM_MODEL || settings.imageModel === NANO_BANANA_3_MODEL || isOpenAIImageModel(settings.imageModel) || getSunburstEditIntent(originalPrompt, referenceImages, settings)?.wholeImage)) {
     return runImagePromptTask('variation', originalPrompt, referenceImages, settings, undefined, undefined, undefined, options);
   }
   const ai = getGeminiClient();
@@ -1029,6 +1034,7 @@ export const generateMedia = async (
   const selectedImageModel = isSupportedImageModel(config.imageModel) ? config.imageModel : IMAGE_MODEL_NAME;
 
   if (selectedImageModel === 'seedream-5.5') return generateOpenAIImage(config,config.prompt.trim(),context,onProgress);
+  if (selectedImageModel === NANO_BANANA_3_MODEL) return generateOpenAIImage(config, config.prompt.trim(), context, onProgress);
   const requestPrompt = config.prompt.trim() || (!isOpenAIImageModel(selectedImageModel) && config.referenceImages?.length
     ? 'Create a new image using the attached references.' : config.prompt);
   return generateOpenAIImage({ ...config, imageModel: selectedImageModel }, normalizeSunburstPrompt(requestPrompt, config.referenceImages || []), context, onProgress);
@@ -1199,15 +1205,17 @@ const brainstormIdeasInternal = async (
   const wardrobeRequired = needsBrainstormWardrobe(combinedBrief, referenceImages, targetSettings, category, normalizedIdeaCount);
   const cameraGaze = buildYouTubeCameraGazeRule(combinedBrief, referenceImages, targetSettings,
     category === 'youtube_thumbnail' || isYouTubeThumbnailPrompt(combinedBrief, referenceImages, targetSettings));
-  if (targetSettings.imageModel === SEEDREAM_MODEL || isOpenAIImageModel(targetSettings.imageModel) || getSunburstEditIntent(combinedBrief, referenceImages, targetSettings)?.wholeImage || category === 'simple' || category === 'youtube_thumbnail') {
+  if (targetSettings.imageModel === SEEDREAM_MODEL || targetSettings.imageModel === NANO_BANANA_3_MODEL || isOpenAIImageModel(targetSettings.imageModel) || getSunburstEditIntent(combinedBrief, referenceImages, targetSettings)?.wholeImage || category === 'simple' || category === 'youtube_thumbnail') {
     const response = await runImagePromptTask('brainstorm', userBrief || '', referenceImages, targetSettings, category, normalizedIdeaCount, customInstructions, options);
     const brief = [userBrief, customInstructions].filter(Boolean).join('\n\n');
+    const isNb3Compact = targetSettings.imageModel === NANO_BANANA_3_MODEL
+      && ['generate', 'edit'].includes(normalizeNanoBanana3Options(targetSettings.nanoBanana3Options, targetSettings).mode);
     return parseBrainstormIdeas(response, normalizedIdeaCount,
       wardrobeRequired ? referenceImages : undefined, brief)
       .map(idea => {
         const text = getSunburstEditIntent(brief, referenceImages, settings)
         ? preserveSunburstEditBrief(idea.text, brief, referenceImages, settings)
-        : isOpenAIImageModel(settings?.imageModel)
+        : (isOpenAIImageModel(settings?.imageModel) || isNb3Compact)
         ? assembleSunburstBrainstormIdea(idea.text, userBrief || '', referenceImages, customInstructions, !isYouTubeChannelBannerPrompt(brief) && (category === 'youtube_thumbnail' || isYouTubeThumbnailPrompt(brief, referenceImages, settings)))
         : isYouTubeChannelBannerPrompt(brief)
         ? preserveSunburstSourceBrief(idea.text, userBrief || '', referenceImages, customInstructions)

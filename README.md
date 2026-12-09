@@ -26,7 +26,7 @@ The app is free under the [MIT license](LICENSE). AI providers bill their API us
 
 Turn one brief into **multiple distinct concepts**, then generate multiple images per concept. Choose **Simple** for general ideas or **YouTube** for cover concepts. Idea count and images per idea are separate controls: five ideas × four images produces twenty results.
 
-**Önce 1 görsel** generates the first requested image and waits for approval in the gallery before submitting the rest. That image counts toward the total and uses the selected provider's normal fee or plan quota; Brainstorm text usage is separate. Stop or change the prompt/settings to discard the unsubmitted remainder. Reloading also discards that pending approval. Choose **Hepsini üret** to submit the whole batch as before. Seedream requests that return multiple images or layers require that full-batch mode; single-output Seedream requests can use the approval step.
+**Önce 1 görsel** generates the first requested image and waits for approval in the gallery before submitting the rest. That image counts toward the total and uses the selected provider's normal fee or plan quota; Brainstorm text usage is separate. Stop or change the prompt/settings to discard the unsubmitted remainder. Reloading also discards that pending approval. Choose **Hepsini üret** to submit the whole batch as before. Multi-image or layer/vector outputs on Nano Banana 3 and Seedream require that full-batch mode; single-output requests can use the approval step.
 
 Brainstorm uses your brief, selected People and the roles of your references. For YouTube covers it directs the model to use readable composition, camera-facing people and different wardrobe plans across ideas, unless your brief specifies a fixed outfit. Your own creative instructions remain part of the request.
 
@@ -85,7 +85,7 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 | Feature | What it does |
 | --- | --- |
-| **Image generation** | Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst and Seedream 5.5. Seedream also extracts layers from a source image. |
+| **Image generation** | Nano Banana 3 (7 fal.ai modes, 8K, transparent PNG, SVG & layers), Nano Banana Pro / 2.1, GPT Image 2.6 Sunburst and Seedream 5.5. |
 | **References and `@` mentions** | Upload or reuse images; assign identity, object, style or scene roles. Attaching a reference does not force an area edit. |
 | **People** | Save grouped identity photos; several photos of one person still represent one person. |
 | **Reference library and templates** | Reuse source material and saved prompt/settings combinations across projects. |

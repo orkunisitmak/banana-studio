@@ -132,6 +132,17 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                     )}
                     {img.generationProvider && <span className="text-[10px] text-gray-400">{PROVIDER_LABELS[img.generationProvider]}</span>}
                     {!!img.seedreamResult?.images.length && <span className="text-[10px] text-violet-300">{img.seedreamResult.images.length} {img.seedreamResult.layers ? 'layers' : 'images'}</span>}
+                    {img.nanoBanana3Result && (img.nanoBanana3Result.images.length > 1 || img.nanoBanana3Result.svg) && (
+                      <span className="text-[10px] text-violet-300">
+                        {img.nanoBanana3Result.isLayers
+                          ? `${img.nanoBanana3Result.images.length} layers`
+                          : img.nanoBanana3Result.mode === 'segment'
+                            ? `${img.nanoBanana3Result.images.length} cutouts`
+                            : img.nanoBanana3Result.svg
+                              ? 'SVG'
+                              : `${img.nanoBanana3Result.images.length} images`}
+                      </span>
+                    )}
                     {img.referenceImages && img.referenceImages.length > 0 && (
                        <span className="text-[10px] font-mono bg-violet-900/30 text-violet-400 px-1.5 py-0.5 rounded border border-violet-500/20 flex items-center gap-1">
                          {img.referenceImages.length > 1 ? <Layers className="w-2.5 h-2.5" /> : <ImageIcon className="w-2.5 h-2.5" />}

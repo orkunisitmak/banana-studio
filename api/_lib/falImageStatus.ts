@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isSeedreamEndpoint, type SeedreamResult } from '../../src/lib/images/seedream55.js';
 import { archiveSeedreamResult, readArchivedSeedreamResult, SeedreamArchiveRejected } from './seedreamResultStorage.js';
+import { isNanoBanana3Endpoint, type NanoBanana3Result } from '../../src/lib/images/nanoBanana3.js';
+import { archiveNanoBanana3Result, NanoBanana3ArchiveRejected, readArchivedNanoBanana3Result } from './nanoBanana3ResultStorage.js';
 
 const FAL_QUEUE_BASE = 'https://queue.fal.run';
 /**
@@ -31,7 +33,7 @@ const extractFalErrorMessage = (raw: unknown, fallback = 'Image generation faile
 
 // Bound the decoded response, not merely Content-Length: layer results may
 // repeat inline image data in both the flattened and the structured lists.
-const MAX_SEEDREAM_RESULT_BYTES = 160 * 1024 * 1024;
+const MAX_SEEDREAM_RESULT_BYTES = 200 * 1024 * 1024;
 async function readCompletedSeedreamJson(response: Response): Promise<unknown> {
   const tooLarge = () => new SeedreamArchiveRejected('The completed Seedream result exceeds the archive size limit.');
   if (Number(response.headers.get('content-length')) > MAX_SEEDREAM_RESULT_BYTES) {
@@ -57,15 +59,28 @@ async function readCompletedSeedreamJson(response: Response): Promise<unknown> {
 
 
 const seedreamSuccess = (result: SeedreamResult) => ({status:'SUCCEEDED',progress:1,output:result.images.map(image=>image.url),...result});
+const nanoBanana3Success = (result: NanoBanana3Result) => ({
+  status: 'SUCCEEDED',
+  progress: 1,
+  output: result.images.length ? result.images.map(image => image.url) : result.svg ? [result.svg.url] : [],
+  nanoBanana3Result: result,
+});
 
 /** The caller must authorize the task owner and allowlist the endpoint before entering here. */
 export async function readFalImageStatus(endpoint:string, requestId:string, apiKey:string | undefined, owner:string, db:SupabaseClient | null) {
-  const report = (http:number, body:{status?:string;error?:string;requestId?:string;output?:string[];progress?:number;stage?:string;queuePosition?:number|null}) => ({http,body});
+  const report = (http:number, body:{status?:string;error?:string;requestId?:string;output?:string[];progress?:number;stage?:string;queuePosition?:number|null;nanoBanana3Result?:NanoBanana3Result}) => ({http,body});
   const rejected = (message: string) => report(200,{status:'FAILED',requestId,progress:0,error:message + ' The accepted task ID was retained; no new generation was submitted.'});
-  const seedreamDb = isSeedreamEndpoint(endpoint) ? db : null;
-  if (seedreamDb) {
-    const archived = await readArchivedSeedreamResult(seedreamDb,owner,requestId,endpoint);
-    if (archived) return report(200,seedreamSuccess(archived));
+  const isSeedream = isSeedreamEndpoint(endpoint);
+  const isNb3 = isNanoBanana3Endpoint(endpoint);
+  const archiveDb = (isSeedream || isNb3) ? db : null;
+  if (archiveDb) {
+    if (isSeedream) {
+      const archived = await readArchivedSeedreamResult(archiveDb,owner,requestId,endpoint);
+      if (archived) return report(200,seedreamSuccess(archived));
+    } else if (isNb3) {
+      const archived = await readArchivedNanoBanana3Result(archiveDb,owner,requestId,endpoint);
+      if (archived) return report(200,nanoBanana3Success(archived));
+    }
   }
   if (!apiKey) return report(503,{error:'fal.ai is not configured.'});
   const queueBase = endpoint.split('/').slice(0,2).join('/');
@@ -91,7 +106,7 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
     );
     // A status lookup can fail because of credentials, rate limits, or
     // ownership/expiry. None of those proves the generation itself failed.
-    if (!seedreamDb && [400,404,422].includes(statusRes.status)) return report(200,{status:'FAILED',error:msg,progress:0});
+    if (!archiveDb && [400,404,422].includes(statusRes.status)) return report(200,{status:'FAILED',error:msg,progress:0});
     return report(statusRes.status, { error: msg });
   }
 
@@ -110,29 +125,33 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
     );
     let resultData: Record<string,unknown> | null;
     try {
-      resultData = seedreamDb && resultRes.ok
+      resultData = archiveDb && resultRes.ok
         ? await readCompletedSeedreamJson(resultRes) as Record<string,unknown> | null
         : await resultRes.json();
     } catch (error) {
-      if (error instanceof SeedreamArchiveRejected) return rejected(error.message);
+      if (error instanceof SeedreamArchiveRejected || error instanceof NanoBanana3ArchiveRejected) return rejected(error.message);
       return report(502, { error: 'Could not read the fal.ai result. Reconnect to the saved task to retry.' });
     }
     if (!resultRes.ok) {
       const msg = extractFalErrorMessage(resultData?.detail ?? resultData?.error ?? resultData?.message ?? resultData, 'fal.ai result lookup failed (' + resultRes.status + ')');
-      // Legacy image tasks treated missing handles as terminal. A Seedream
+      // Legacy image tasks treated missing handles as terminal. An archived
       // lookup failure isn't evidence of the outcome of its accepted job.
-      if (resultRes.status === 422 || resultRes.status === 499 || (!seedreamDb && [400,404].includes(resultRes.status))) {
+      if (resultRes.status === 422 || resultRes.status === 499 || (!archiveDb && [400,404].includes(resultRes.status))) {
         return report(200, { status: resultRes.status === 499 ? 'CANCELLED' : 'FAILED', error: msg, progress: 0 });
       }
       return report(resultRes.status, { error: msg });
     }
 
-    if (seedreamDb) {
+    if (archiveDb) {
       try {
-        const archived = await archiveSeedreamResult(seedreamDb, owner, requestId, endpoint, resultData);
-        return report(200, seedreamSuccess(archived));
+        if (isSeedream) {
+          const archived = await archiveSeedreamResult(archiveDb, owner, requestId, endpoint, resultData);
+          return report(200, seedreamSuccess(archived));
+        }
+        const archived = await archiveNanoBanana3Result(archiveDb, owner, requestId, endpoint, resultData);
+        return report(200, nanoBanana3Success(archived));
       } catch (error) {
-        if (error instanceof SeedreamArchiveRejected) return rejected(error.message);
+        if (error instanceof SeedreamArchiveRejected || error instanceof NanoBanana3ArchiveRejected) return rejected(error.message);
         throw error; // A storage, signing or network failure can be retried on this same task.
       }
     }

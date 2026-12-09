@@ -19,6 +19,7 @@ export const UNKNOWN_COST_RESERVE_USD = Object.freeze({
   'seedream-5.5': 0.17,
   'gemini-3-pro-image-preview': 0.30,
   'gemini-nano-banana-2.1': 0.30,
+  'gemini-nano-banana-3': 0.50,
   'gpt-image-2-beta': 0.84,
   'gpt-image-2.5-sunburst': 1.00,
   'gpt-image-2.6-sunburst': 1.00,

@@ -4,7 +4,7 @@ import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptH
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
 import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
 import { getImageOperation } from '../images/imageOperation.js';
-import { resolveHappyWanTier } from '../video/happyWan.ts';
+import { resolveHappyWanTier } from '../video/happyWan.js';
 
 /** Keep only still-editable Seedance options; drop retired codec, bitrate, last-frame, task and seed flags. */
 export const sanitizeFalSeedanceOptions = (options?: FalSeedanceOptions | null): FalSeedanceOptions | undefined => {

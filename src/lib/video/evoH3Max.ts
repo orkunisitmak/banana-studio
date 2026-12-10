@@ -1,4 +1,4 @@
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 /** EvoLink OpenAPI (not the fal.ai H3 Max queue contracts):
  * https://evolink.ai/docs/en/api-manual/video-series/minimax/minimax-h3/h3-max/minimax-h3-max-text-to-video.md
  * https://evolink.ai/docs/en/api-manual/video-series/minimax/minimax-h3/h3-max/minimax-h3-max-image-to-video.md

@@ -1,6 +1,6 @@
-import { getPersonId } from '../references/personReferences.ts';
+import { getPersonId } from '../references/personReferences.js';
 import type { GenerationConfig, ImageOperation, ReferenceImage } from '../../types.js';
-import { SEEDREAM_MODEL } from './seedream55.ts';
+import { SEEDREAM_MODEL } from './seedream55.js';
 import { NANO_BANANA_3_MODEL } from './nanoBanana3Model.js';
 
 export const IMAGE_OPERATION_OPTIONS: { label: string; value: ImageOperation }[] = [

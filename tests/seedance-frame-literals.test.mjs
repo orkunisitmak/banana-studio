@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSeedanceFrameTags, prepareSeedanceFramePrompt } from '../src/lib/video/seedanceFrames.ts';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const compiled = await build({
+  entryPoints: [fileURLToPath(new URL('../src/lib/video/seedanceFrames.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { normalizeSeedanceFrameTags, prepareSeedanceFramePrompt } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 const frames = [
   { id: 'start', isFirstFrame: true, isLastFrame: false },

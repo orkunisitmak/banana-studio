@@ -1,5 +1,5 @@
 import type { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, VideoOperation, SeedanceVideoModelId } from '../../types.js';
-import { getSeedanceFrameError } from './seedanceFrames.ts';
+import { getSeedanceFrameError } from './seedanceFrames.js';
 
 export type SeedanceModel = SeedanceVideoModelId;
 export type SeedanceMode = 'text_only' | 'image_to_video' | 'reference_to_video' | 'video_edit' | 'video_extend';

@@ -1,4 +1,4 @@
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 /** Sand.ai MAGI-2 through EvoLink's /v1/videos/generations endpoint. */
 export const MAGI2_MODEL = 'magi-2';
 export const MAGI2_ENDPOINTS = {

@@ -1,9 +1,9 @@
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 import type { GenerationConfig, ReferenceImage } from '../../types.js';
-import { MAGI2_LIMITS, getMagi2AspectRatios, isMagi2Duration, isMagi2PublicUrl, validateMagi2Durations, validateMagi2MediaCounts, type Magi2Mode } from './magi2.ts';
-import { getSeedanceFrameError } from './seedanceFrames.ts';
-import { EVO_H3_CLIP_MIME, normalizeEvoH3Prompt } from './evoH3MaxConfig.ts';
-import { getStableImageTag, mapUnquotedPrompt } from '../references/referenceTokens.ts';
+import { MAGI2_LIMITS, getMagi2AspectRatios, isMagi2Duration, isMagi2PublicUrl, validateMagi2Durations, validateMagi2MediaCounts, type Magi2Mode } from './magi2.js';
+import { getSeedanceFrameError } from './seedanceFrames.js';
+import { EVO_H3_CLIP_MIME, normalizeEvoH3Prompt } from './evoH3MaxConfig.js';
+import { getStableImageTag, mapUnquotedPrompt } from '../references/referenceTokens.js';
 
 // Both EvoLink models accept native MP4/MOV and WAV/MP3 references, without transcoding.
 export const MAGI2_CLIP_MIME = EVO_H3_CLIP_MIME;

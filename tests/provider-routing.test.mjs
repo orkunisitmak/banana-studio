@@ -4,17 +4,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MODEL_ROUTES, PROVIDER_LABELS, resolveProvider } from '../src/lib/providers.ts';
-import { openRouterSeedanceInput, seedanceProviderError } from '../src/lib/video/seedanceProviders.ts';
-import { buildFalSeedanceInput } from '../src/lib/video/falSeedance25.ts';
 import { resizePixels } from '../src/lib/images/resizePixels.ts';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { LocalWorkspace } from '../desktop/server/store.mjs';
+import { createMediaUploader } from '../desktop/server/uploads.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const seedanceCompiled = await build({
+  stdin: {
+    contents: `
+      export { openRouterSeedanceInput, seedanceProviderError } from './src/lib/video/seedanceProviders.ts';
+      export { buildFalSeedanceInput } from './src/lib/video/falSeedance25.ts';
+    `,
+    resolveDir: root,
+    loader: 'ts',
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { openRouterSeedanceInput, seedanceProviderError, buildFalSeedanceInput } = await import(`data:text/javascript;base64,${Buffer.from(seedanceCompiled.outputFiles[0].text).toString('base64')}`);
 const compiled = await build({entryPoints:[fileURLToPath(new URL('../src/lib/images/imageEditPixels.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'node'});
 const {compositeEditPixels} = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const costCompiled = await build({entryPoints:[fileURLToPath(new URL('../src/lib/images/imageCostPreview.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'node'});
 const {getImageCostPreview} = await import('data:text/javascript;base64,'+Buffer.from(costCompiled.outputFiles[0].text).toString('base64'));
-import { LocalWorkspace } from '../desktop/server/store.mjs';
-import { createMediaUploader } from '../desktop/server/uploads.mjs';
 
 test('every key combination selects only a configured route for the same model',()=>{
   const providers=Object.keys(PROVIDER_LABELS);

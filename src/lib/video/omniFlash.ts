@@ -6,8 +6,8 @@
  * Google announcement: https://blog.google/innovation-and-ai/technology/developers-tools/introducing-gemini-omni-1-2-flash/
  */
 import type { GenerationConfig, ReferenceImage, ReferenceVideo, VideoCost, VideoOperation, VideoQuality } from '../../types.js';
-import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.ts';
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.js';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 
 export const OMNI_MODEL = 'gemini-omni-1.2-flash' as const;
 export const OMNI_LABEL = 'Gemini Omni 1.2 Flash';

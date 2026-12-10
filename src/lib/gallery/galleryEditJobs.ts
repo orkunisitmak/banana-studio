@@ -1,5 +1,5 @@
 import type { GeneratedMedia, ReferenceImage } from '../../types';
-import { isStoredOpenAIImageModel } from '../images/openaiImage.ts';
+import { isStoredOpenAIImageModel } from '../images/openaiImage.js';
 
 export const getGalleryEditSourceId = (references: ReferenceImage[] = []): string | undefined => {
   const source = references.find(ref => ref.isEditSource && ref.editRegion);

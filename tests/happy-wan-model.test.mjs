@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const compiled = await build({
+  stdin: {
+    contents: `
+      export * from './src/lib/video/happyWan.ts';
+      export { buildHappyWanPromptGuide, HAPPY_WAN_PROMPT_EXAMPLES } from './src/lib/video/happyWanPromptGuide.ts';
+    `,
+    resolveDir: root,
+    loader: 'ts',
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const {
   buildHappyWanInput,
   DEFAULT_HAPPY_WAN_OPTIONS,
   estimateHappyWanCost,
@@ -33,11 +51,9 @@ import {
   normalizeHappyWanPrompt,
   parseHappyWanEndpoint,
   resolveHappyWanTier,
-} from '../src/lib/video/happyWan.ts';
-import {
   buildHappyWanPromptGuide,
   HAPPY_WAN_PROMPT_EXAMPLES,
-} from '../src/lib/video/happyWanPromptGuide.ts';
+} = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 const imgUrl = 'https://media.example.com/ref.png';
 const endUrl = 'https://media.example.com/end.jpg';

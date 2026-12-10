@@ -1,5 +1,5 @@
 import type { ReferenceImage, VideoOperation } from '../../types.js';
-import { mapUnquotedPrompt } from '../references/referenceTokens.ts';
+import { mapUnquotedPrompt } from '../references/referenceTokens.js';
 
 /** Frame roles are endpoint constraints, not ordinary reference-image hints. */
 export const getSeedanceFrameError = (

@@ -100,6 +100,21 @@ test('the gallery batch download passes the signed URL renewer', () => {
   assert.match(gallery, /collectBatchDownload\(ids, manifestMedia\.map\(entry => entry\.media\), undefined, url => refreshMediaAccessUrl\(url, false\)\)/);
 });
 
+test('a media request that never sends headers does not block the other ZIP files', { timeout: 1000 }, async () => {
+  let stalledSignal;
+  const fetchMedia = (url, options) => {
+    if (url.endsWith('/expired')) {
+      stalledSignal = options?.signal;
+      return new Promise(() => {});
+    }
+    return fetcher(url);
+  };
+  const { files, failed } = await collectBatchDownload(['a', 'b', 'v'], media, fetchMedia, undefined, undefined, 20);
+  assert.deepEqual(files.map(file => file.name), ['banana-a.jpg', 'banana-v.mp4']);
+  assert.equal(failed, 1);
+  assert.equal(stalledSignal?.aborted, true);
+});
+
 
 test('Seedream exports every output and layer metadata without sharing signed access URLs', async () => {
   const images = ['mock-a', 'mock-b'].map(url => ({ url }));

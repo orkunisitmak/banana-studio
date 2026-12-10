@@ -3,7 +3,7 @@ import { PROVIDER_LABELS, type StoredAIProvider } from '../providers';
 /** Encoded task identity wins over a mutable provider preference. Legacy raw
  * IDs predate provider selection: H3 used fal; Seedance used EvoLink. */
 export const videoTaskProvider = (taskId?: string, saved?: StoredAIProvider, legacyH3 = false): StoredAIProvider | undefined =>
-  taskId?.startsWith('bs_fal_') ? 'fal' : taskId?.startsWith('bs_openrouter_') ? 'openrouter'
+  taskId?.startsWith('bs_fal_') ? 'fal' : taskId?.startsWith('bs_openrouter_') ? 'openrouter' : taskId?.startsWith('bs_local_') ? 'comfyui'
     : taskId?.startsWith('bs_evolink_') ? 'evolink' : saved ?? (legacyH3 ? 'fal' : taskId ? 'evolink' : undefined);
 
 export const videoProviderName = (taskId?: string, legacyH3 = false, savedProvider?: StoredAIProvider): string =>

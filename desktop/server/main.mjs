@@ -26,6 +26,11 @@ import youtubeStatus from '../../api/youtube-status.ts';
 import seedanceVideo from '../../api/seedance-video.ts';
 import { admitProvider } from '../../api/_lib/providerConfiguration.ts';
 import { seedanceProviderError } from '../../src/lib/video/seedanceProviders.ts';
+import { applyComfyConfig, applyGpuSharing, applyLocalConfig, localComfyRoute, localConfigRoute, localDownloadsRoute, localPullRoute, localSystemRoute } from './localModels.mjs';
+import localTextGenerate, { localTextWarm } from './localText.mjs';
+import localVideoRoute from './localVideo.mjs';
+import { autoStartRuntimes, localRuntimesRoute, stopAllRuntimes } from './localRuntimes.mjs';
+import { localHubRoute } from './huggingFace.mjs';
 
 const KEY_NAMES=new Set(['OPENAI_API_KEY','OPENROUTER_API_KEY','ANTHROPIC_API_KEY','GEMINI_API_KEY','YOUTUBE_API_KEY','FAL_KEY','EVOLINK_API_KEY']);
 const io=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -35,7 +40,7 @@ if(!launch||typeof launch.dataDirectory!=='string'||!path.isAbsolute(launch.data
 const updateKeys=keys=>{for(const name of KEY_NAMES){delete process.env[name];const value=keys?.[name];if(typeof value==='string'&&value.length<4096&&value.trim())process.env[name]=value.trim();}};
 process.env.BANANA_RUNTIME='local';
 updateKeys(launch.keys);
-const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);
+const workspace=new LocalWorkspace(launch.dataDirectory);setWorkspace(workspace);applyLocalConfig(workspace);applyComfyConfig(workspace);void applyGpuSharing();
 const active=new Set();let closing=false;
 const wake=()=>{
   if(closing||active.size>=2)return;
@@ -54,6 +59,9 @@ const routes = {
  'gemini-generate':geminiGenerate, 'gemini-status':geminiStatus, 'fal-status':falStatus,
  'openai-image-generate':openaiImage, 'openai-image-enqueue':openaiEnqueue, 'openai-image-recover':openaiRecover,
  'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
+ // Free models on this computer (Ollama / LM Studio). Desktop only.
+ 'local-system':localSystemRoute, 'local-config':localConfigRoute, 'local-pull':localPullRoute, 'local-text-generate':localTextGenerate, 'local-text-warm':localTextWarm,
+ 'local-comfy':localComfyRoute, 'local-downloads':localDownloadsRoute, 'local-hub':localHubRoute, 'local-runtimes':localRuntimesRoute, 'local-video':localVideoRoute,
 };
 const prepareMedia=createMediaUploader(workspace);
 // Local references must reach only the provider selected for this model. Read
@@ -88,6 +96,8 @@ const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,rou
 process.env.SUPABASE_URL=http.origin;
 process.stdout.write(JSON.stringify({event:'ready',origin:http.origin})+'\n');
 const timer=setInterval(wake,5_000);wake();
+// Engines the person set to start with Banana Studio; they stop with it too.
+autoStartRuntimes();process.on('exit',stopAllRuntimes);
 io.on('line',line=>{try{const message=JSON.parse(line);if(message.action==='keys')updateKeys(message.keys);if(message.action==='shutdown')void shutdown();}catch{ /* Do not log configuration or credentials. */ }});
-const shutdown=async()=>{if(closing)return;closing=true;clearInterval(timer);await http.close();workspace.close();process.exit(0);};
+const shutdown=async()=>{if(closing)return;closing=true;clearInterval(timer);stopAllRuntimes();await http.close();workspace.close();process.exit(0);};
 io.on('close',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());process.on('SIGINT',()=>void shutdown());

@@ -20,6 +20,7 @@ import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Lay
 import { SpendingMeter } from './SpendingLimitSettings';
 import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
+import { LocalDownloadsIndicator } from './LocalDownloads';
 import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, getVideoModelLabel, TEXT_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
@@ -112,6 +113,8 @@ interface GalleryProps {
   onSignOut?: () => void;
   onOpenAdmin?: () => void;
   onOpenAiSettings?: () => void;
+  /** Desktop only: the free local models window, opened from the download indicator. */
+  onOpenLocalModels?: () => void;
   spendingStatus?: SpendingStatus | null;
   galleryOwner?: AdminUserSummary | null;
   isReadOnly?: boolean;
@@ -859,6 +862,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   onSignOut,
   onOpenAdmin,
   onOpenAiSettings,
+  onOpenLocalModels,
   spendingStatus = null,
   galleryOwner = null,
   isReadOnly = false,
@@ -2460,6 +2464,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                 <SpendingMeter status={spendingStatus} compact />
               </button>
             )}
+
+            {isLocalWorkspace() && onOpenLocalModels && <LocalDownloadsIndicator onOpen={onOpenLocalModels} />}
 
             {isLocalWorkspace() && (
               <button

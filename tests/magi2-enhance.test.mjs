@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 const adapters = {
   authService: 'export const supabase = {auth:{getSession:async()=>({data:{session:null}})}}; export const logUsage=async()=>{};',
   storageService: 'export const refreshMediaAccessUrl=async url=>url;',
-  providerRouting: 'export const selectProvider=async()=>"openai";',
+  providerRouting: 'export const selectProvider=async()=>"openai"; export const getProviderPreferences=async()=>({}); export const getProviderAvailability=async()=>({});',
   imageCompression: 'export const compressBase64Image=async data=>({data});',
   openaiImageService: 'export function generateOpenAIImage(){throw Error("unexpected image generation")}',
 };

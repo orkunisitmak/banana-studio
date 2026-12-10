@@ -1,15 +1,25 @@
 /** First route is the default. Explicit Auto chooses a configured route before
  * submission; accepted work stays pinned to its original provider. */
-export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink';
+export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink' | 'local' | 'comfyui';
 /** Historical receipts can name a provider that no longer accepts submissions. */
 export type StoredAIProvider = AIProvider | 'codex';
 export type ProviderChoice = AIProvider | 'auto' | 'off';
 export const PROVIDER_LABELS: Record<StoredAIProvider, string> = {
-  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', codex: 'ChatGPT plan (Codex)',
+  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', local: 'Local model', comfyui: 'ComfyUI (this computer)', codex: 'ChatGPT plan (Codex)',
 };
 export const PROVIDER_KEYS: Record<AIProvider, string> = {
   openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY', fal: 'FAL_KEY', evolink: 'EVOLINK_API_KEY',
+  // Not a secret: the desktop server sets it when a local model is selected.
+  local: 'LOCAL_TEXT_MODEL',
+  comfyui: 'LOCAL_COMFY_ORIGIN',
 };
+/** Providers that run on this computer; only the desktop workspace offers them. */
+export const LOCAL_PROVIDERS: readonly AIProvider[] = ['local', 'comfyui'];
+/** Runs on this computer through Ollama or LM Studio. Desktop workspace only. */
+export const LOCAL_TEXT_MODEL_ID = 'local-text';
+export const LOCAL_IMAGE_MODEL_ID = 'local-image';
+export const LOCAL_VIDEO_MODEL_ID = 'local-video';
+export const LOCAL_ONLY_MODELS: readonly string[] = [LOCAL_TEXT_MODEL_ID, LOCAL_IMAGE_MODEL_ID, LOCAL_VIDEO_MODEL_ID];
 export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'gpt-image-2.6-sunburst': ['fal', 'openai'],
   'seedream-5.5': ['fal'],
@@ -25,6 +35,9 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'gemini-omni-1.2-flash': ['fal'],
   'happy-wan': ['fal'],
   'magi-2': ['evolink'],
+  [LOCAL_TEXT_MODEL_ID]: ['local'],
+  [LOCAL_IMAGE_MODEL_ID]: ['comfyui'],
+  [LOCAL_VIDEO_MODEL_ID]: ['comfyui'],
 };
 export const isProviderChoice = (model: string, choice: unknown): choice is ProviderChoice => (
   typeof model === 'string' && Object.hasOwn(MODEL_ROUTES, model) && (choice === 'auto' || choice === 'off' || MODEL_ROUTES[model].includes(choice as AIProvider))
@@ -75,6 +88,9 @@ export function parseProviderPreferences(data: unknown): ProviderPreferences {
   return active as ProviderPreferences;
 }
 export type ProviderAvailability = Partial<Record<AIProvider, boolean>>;
+const localSetupMessage = (provider: AIProvider) => provider === 'comfyui'
+  ? 'Start ComfyUI and choose a model in AI settings → Local models. No API key is needed.'
+  : 'Choose a local model in AI settings → Local models. No API key is needed.';
 export function resolveProvider(model: string, choice: unknown, available: ProviderAvailability): AIProvider {
   const routes = MODEL_ROUTES[model];
   if (!Array.isArray(routes)) throw new Error('Unsupported model.');
@@ -82,12 +98,22 @@ export function resolveProvider(model: string, choice: unknown, available: Provi
   choice ??= routes[0];
   if (choice !== 'auto') {
     if (!routes.includes(choice as AIProvider)) throw new Error('This provider does not serve the selected model.');
+    if (LOCAL_PROVIDERS.includes(choice as AIProvider) && !available[choice as AIProvider]) throw new Error(localSetupMessage(choice as AIProvider));
     if (!available[choice as AIProvider]) throw new Error(`Add your ${PROVIDER_LABELS[choice as AIProvider]} key in Provider keys, or choose Auto in AI settings.`);
     return choice as AIProvider;
   }
   const selected = routes.find(provider => available[provider]);
+  if (!selected && routes.length === 1 && LOCAL_PROVIDERS.includes(routes[0])) throw new Error(localSetupMessage(routes[0]));
   if (!selected) throw new Error(`This model needs ${routes.map(provider => PROVIDER_LABELS[provider]).join(' or ')}. Add one key in Provider keys; the other keys are optional.`);
   return selected;
+}
+
+// Keeps the saved text model when it can run, otherwise falls back to the
+// local text model when one is ready. Used only on the desktop app.
+export function pickTextModel(model: string, preferences: Partial<Record<string, unknown>>, available: ProviderAvailability): string {
+  try { resolveProvider(model, preferences[model], available); return model; } catch { /* try the local model */ }
+  if (preferences[LOCAL_TEXT_MODEL_ID] === 'off' || !available.local) return model;
+  return LOCAL_TEXT_MODEL_ID;
 }
 
 export const OPENROUTER_MODELS: Record<string, string> = {

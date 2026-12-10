@@ -7,7 +7,7 @@ import { SpendingLimitSettings } from './SpendingLimitSettings';
 export { useSpendingStatus } from './SpendingLimitSettings';
 
 /** Modal dialog hosting AI text model, spending limit, and provider routing settings. */
-export function WorkspaceSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function WorkspaceSettingsDialog({ open, onClose, children }: { open: boolean; onClose: () => void; children?: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -30,7 +30,7 @@ export function WorkspaceSettingsDialog({ open, onClose }: { open: boolean; onCl
             <X size={20} />
           </button>
         </div>
-        {open && <><TextModelSettings /><SpendingLimitSettings /><ProviderRoutingSettings /></>}
+        {open && <>{children}<TextModelSettings /><SpendingLimitSettings /><ProviderRoutingSettings /></>}
       </section>
     </dialog>
   );

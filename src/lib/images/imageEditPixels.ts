@@ -136,3 +136,17 @@ export const buildBinaryEditMaskPixels = (width: number, height: number, region:
   }
   return pixels;
 };
+
+/** Local inpainting: the source with alpha 0 inside the selection. ComfyUI's
+ * LoadImage turns transparent pixels into its inpaint mask. RGB is kept so
+ * the sampler still sees the original content under the mask. */
+export const punchEditSelection = (source: Uint8Array | Uint8ClampedArray, width: number, height: number, region: ImageEditRegion): Uint8ClampedArray => {
+  if (source.length !== width * height * 4) throw new Error('Edit pixel dimensions do not match.');
+  const { bounds, selected } = rasterizeEditSelection(region, width, height, false);
+  const pixels = new Uint8ClampedArray(source);
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255;
+  for (let y = 0; y < bounds.height; y++) for (let x = 0; x < bounds.width; x++) {
+    if (selected[y * bounds.width + x]) pixels[((bounds.top + y) * width + bounds.left + x) * 4 + 3] = 0;
+  }
+  return pixels;
+};

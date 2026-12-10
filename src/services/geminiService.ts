@@ -48,7 +48,7 @@ const DEFAULT_IMAGE_THINKING_LEVEL = ThinkingLevel.HIGH;
 
 // On the desktop app a computer with no provider keys still has the local
 // text model, so text features use it when the saved model cannot run.
-const usableTextModel = async (model: string, signal?: AbortSignal): Promise<string> => {
+export const usableTextModel = async (model: string, signal?: AbortSignal): Promise<string> => {
   if (!showsLocalModels() || model === LOCAL_TEXT_MODEL_ID) return model;
   try {
     const [preferences, available] = await Promise.all([getProviderPreferences(), getProviderAvailability(signal)]);
@@ -56,10 +56,16 @@ const usableTextModel = async (model: string, signal?: AbortSignal): Promise<str
   } catch { return model; }
 };
 
+/** Whether this feature will run on the local text model, counting the
+ * fallback used when the saved model has no key. */
+export const usesLocalText = async (feature: TextFeature): Promise<boolean> =>
+  await usableTextModel((await resolveTextModelPreferences(feature)).model) === LOCAL_TEXT_MODEL_ID;
+
 // Enhance / brainstorm / variations run on the configurable text
 // model and thinking settings are captured before preparing references.
 const captureTextSettings = async (feature: TextFeature, options: TextTaskOptions = {}): Promise<TextTaskOptions> => {
-  if (options.model && options.reasoningEffort && options.thinkingLevel) return { ...options };
+  // A caller's chosen model still falls back to the local one when it cannot run.
+  if (options.model && options.reasoningEffort && options.thinkingLevel) return { ...options, model: await usableTextModel(options.model, options.signal) };
   const preferences = await resolveTextModelPreferences(feature);
   options.signal?.throwIfAborted();
   return { ...options, model: options.model || await usableTextModel(preferences.model, options.signal),

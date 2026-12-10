@@ -499,3 +499,12 @@ test('text features fall back to the local text model when the saved model canno
   assert.equal(pickTextModel(saved, {}, {}), saved);
   assert.equal(pickTextModel(saved, { 'local-text': 'off' }, { local: true }), saved);
 });
+
+test('Enhance and the prompt warm-up fall back to the local text model when the saved model has no key', () => {
+  const service = fs.readFileSync(path.join(root, 'src/services/geminiService.ts'), 'utf8');
+  const controls = fs.readFileSync(path.join(root, 'src/components/Controls.tsx'), 'utf8');
+  // A caller that already picked a model (the Enhance button does) still gets the fallback.
+  assert.match(service, /if \(options\.model && options\.reasoningEffort && options\.thinkingLevel\) return \{ \.\.\.options, model: await usableTextModel\(options\.model, options\.signal\) \};/);
+  assert.match(controls, /model: await usableTextModel\(preferences\.model\)/, 'the Enhance label names the model that runs');
+  assert.match(controls, /usesLocalText\(config\.mode === 'video' \? 'video_enhance' : 'enhance'\)/, 'focusing the prompt warms the local model when Enhance will use it');
+});

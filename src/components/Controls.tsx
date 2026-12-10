@@ -5,7 +5,7 @@ import { getReferenceImageLimit, imageReferenceError, toggleWholeImageEditSource
 import { useProviderWorkspace } from './ProviderRoutingSettings';
 import { resolveImageDraft } from '../lib/images/imageDraftValidation';
 import { videoDraftError } from '../lib/video/videoDraftValidation';
-import { resolveProvider, PROVIDER_LABELS, LOCAL_ONLY_MODELS, LOCAL_IMAGE_MODEL_ID, LOCAL_TEXT_MODEL_ID, LOCAL_VIDEO_MODEL_ID } from '../lib/providers';
+import { resolveProvider, PROVIDER_LABELS, LOCAL_ONLY_MODELS, LOCAL_IMAGE_MODEL_ID, LOCAL_VIDEO_MODEL_ID } from '../lib/providers';
 import { showsLocalModels } from '../lib/config/runtimeConfig';
 import { LOCAL_VIDEO_ASPECT_RATIOS, LOCAL_VIDEO_MODEL, LOCAL_VIDEO_QUALITIES, selectLocalVideo } from '../lib/video/localVideo';
 import { LOCAL_VIDEO_DURATIONS } from '../lib/localModels/catalog';
@@ -33,7 +33,7 @@ import React, { useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Sparkles, Pencil, X, Wand2, Plus, Minus, Loader2, ImagePlus, ChevronDown, ChevronUp, Check, Ratio, Scan, LayoutTemplate, Save, Trash2, RefreshCw, Eraser, Lightbulb, User, Users, Zap, Image as ImageIcon, Play, FileImage, FolderOpen, GripVertical, Video, Clock, Volume2, Music, Film, DollarSign, SkipForward, Rewind, FastForward, RotateCcw, AlertTriangle } from 'lucide-react';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, Template, BrainstormCategory, SavedReferenceImage, IMAGE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_ASPECT_RATIO_OPTIONS, DEFAULT_VIDEO_MODEL, GenerationMode, VideoModelId, VideoOperation, VideoPromptIntent, VideoAspectRatio, VideoQuality, VideoDuration, estimateVideoCost, getVideoPromptIntent, getPromptEnhancementTarget, isEnhancedPromptStale } from '../types';
-import { enhancePrompt, enhanceVideoPrompt } from '../services/geminiService';
+import { enhancePrompt, enhanceVideoPrompt, usableTextModel, usesLocalText } from '../services/geminiService';
 import { compressImage, refreshMediaAccessUrl, estimateBase64Size, saveReferenceImage, getReferenceGallery, deleteReferenceImage, uploadVideoBlobToPublicUrl } from '../services/storageService';
 import { YouTubeChannelRef } from './YouTubeChannelRef';
 import { resolveTextModelPreferences } from '../lib/prompts/textModels';
@@ -459,8 +459,8 @@ export const Controls: React.FC<ControlsProps> = ({
   const warmLocalText = () => {
     if (Date.now() - warmCheckRef.current < 60_000) return;
     warmCheckRef.current = Date.now();
-    void Promise.resolve(resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance'))
-      .then(preferences => { if (preferences.model === LOCAL_TEXT_MODEL_ID) warmLocalTextModel(); }).catch(() => {});
+    void usesLocalText(config.mode === 'video' ? 'video_enhance' : 'enhance')
+      .then(local => { if (local) warmLocalTextModel(); }).catch(() => {});
   };
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
@@ -1271,7 +1271,9 @@ export const Controls: React.FC<ControlsProps> = ({
     setIsEnhancing(true);
     try {
       if (config.mode === 'image') resolveImageDraft(config, true);
-      const textOptions = { ...await resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance'), onStage: setEnhanceStage, onText: setEnhanceDraft };
+      const preferences = await resolveTextModelPreferences(config.mode === 'video' ? 'video_enhance' : 'enhance');
+      // Without a key for the saved model, Enhance runs on the local model; the label says which.
+      const textOptions = { ...preferences, model: await usableTextModel(preferences.model) as typeof preferences.model, onStage: setEnhanceStage, onText: setEnhanceDraft };
       checkTextSubmission(textOptions.model, isH3VideoConfig);
       setEnhanceModelLabel(getTextModelLabel(textOptions.model));
       let enhanced: string;

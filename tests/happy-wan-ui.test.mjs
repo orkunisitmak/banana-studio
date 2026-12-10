@@ -96,6 +96,8 @@ const controlsBundle = await build({
             contents: `
               export const enhancePrompt = async (...args) => globalThis.__hwEnhance('image', args);
               export const enhanceVideoPrompt = async (...args) => globalThis.__hwEnhance('video', args);
+              export const usableTextModel = async model => model;
+              export const usesLocalText = async () => false;
             `,
           };
         }

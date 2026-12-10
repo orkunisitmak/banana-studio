@@ -6,11 +6,14 @@ import { GEMINI_TEXT_MODEL, isGeminiTextModel } from '../types';
 import { OPENAI_TEXT_MODEL } from '../lib/prompts/openaiText';
 import { OPENROUTER_TEXT_MODEL } from '../lib/prompts/openrouterText';
 import { hasYouTubeFootage } from '../lib/prompts/youtubeFootage';
+import { LOCAL_TEXT_MODEL_ID } from '../lib/providers';
 
 export type TextTaskStage = 'preparing' | 'connecting' | 'generating' | 'finishing';
 export interface TextTaskOptions {
   signal?: AbortSignal;
   onStage?: (stage: TextTaskStage) => void;
+  /** The answer so far, while a local model writes it. */
+  onText?: (text: string) => void;
   model?: string;
   reasoningEffort?: OpenAIReasoningEffort;
   thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
@@ -44,6 +47,8 @@ export interface GenerateContentRequest {
   brainstormFormat?: 'wardrobe';
   brainstormCount?: number;
   outputFormat?: 'youtube_analysis';
+  /** Local prompt director step: the server sets the temperature and output limit. */
+  localStep?: 'brief' | 'prompt';
   usageContext?: { action: 'enhance' | 'video_enhance' | 'brainstorm' | 'variation'; prompt: string };
 }
 
@@ -142,6 +147,7 @@ const generateContent = async (
               return event.result as GenerateContentResponse;
             }
             if (event.type === 'status' && ['generating', 'finishing'].includes(event.stage)) reportStage(event.stage);
+            if (event.type === 'text' && typeof event.text === 'string') options.onText?.(event.text);
           }
           if (done) throw new Error('Model bağlantısı yanıt tamamlanmadan kapandı. İstek otomatik olarak tekrarlanmadı.');
         }
@@ -172,7 +178,8 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
     reasoningEffort: request.reasoningEffort || ({ LOW: 'low', MEDIUM: 'medium', HIGH: 'high' } as const)[config?.thinkingConfig?.thinkingLevel as 'LOW' | 'MEDIUM' | 'HIGH'],
     usageContext: request.usageContext || { action: 'enhance' as const, prompt: footage ? '[youtube-video-brief]' : '[text-task]' },
   };
-  const endpoint = isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
+  const endpoint = request.model === LOCAL_TEXT_MODEL_ID ? '/api/local-text-generate'
+    : isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
     : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
     : request.model === OPENAI_TEXT_MODEL || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;
@@ -189,6 +196,17 @@ export const getGeminiClient = () => ({
 export const getOpenAITextClient = () => ({
   models: { generateContent: routeTextContent },
 });
+
+/** Asks the desktop app to load the local text model ahead of use. At most
+ * once a minute; failures are ignored, as the next request loads it anyway. */
+let lastWarm = 0;
+export const warmLocalTextModel = (): void => {
+  if (Date.now() - lastWarm < 60_000) return;
+  lastWarm = Date.now();
+  void (async () => {
+    try { await fetch('/api/local-text-warm', { method: 'POST', headers: { ...await getAuthHeaders(new AbortController().signal), 'Content-Type': 'application/json' }, body: '{}' }); } catch { /* Best effort. */ }
+  })();
+};
 
 export const isGeminiConfigured = async (): Promise<boolean> => {
   try {

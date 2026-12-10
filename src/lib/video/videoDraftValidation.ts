@@ -9,6 +9,7 @@ import { getMagi2Error } from './magi2Config';
 import { getHappyWanConfigError, HAPPY_WAN_MODEL } from './happyWan';
 import { getEvoH3MaxError } from './evoH3MaxConfig';
 import { getH3MaxConfigError } from './h3MaxConfig';
+import { getLocalVideoConfigError, LOCAL_VIDEO_MODEL } from './localVideo';
 
 function falSeedanceDraftError(config: GenerationConfig, mode: SeedanceMode) {
   const images = config.referenceImages, videos = config.referenceVideos || [], audios = config.referenceAudios || [];
@@ -34,6 +35,7 @@ export function videoDraftError(config: GenerationConfig): string | null | undef
   if (model === MAGI2_MODEL) return getMagi2Error(config);
   if (model === OMNI_MODEL) return getOmniConfigError(config);
   if (model === HAPPY_WAN_MODEL) return getHappyWanConfigError(config);
+  if (model === LOCAL_VIDEO_MODEL) return getLocalVideoConfigError(config);
   if (model === 'minimax-h3') return config.videoProvider === 'evolink' ? getEvoH3MaxError(config) : getH3MaxConfigError(config);
   if (!isSeedanceModel(model)) return 'Unsupported video model.';
   const images = config.referenceImages, videos = config.referenceVideos || [], audios = config.referenceAudios || [];

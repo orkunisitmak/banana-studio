@@ -145,7 +145,8 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     imageOperation, ...(markup ? {imageEditMarkup:true} : {}),
     openaiImageOptions: !isOpenAIImageModel(model) ? undefined : protectedSource ? { ...options, size: 'custom', width: protectedSource.info.width, height: protectedSource.info.height } : options,
     openaiStartedAt: startedAt, generationStartedAt: startedAt,
-    imagePromptCategory: body.imagePromptCategory, imageGenerationPrompt: generationPrompt,
+    // ComfyUI receives the user's prompt itself (see below), so that is what Re-create must load.
+    imagePromptCategory: body.imagePromptCategory, imageGenerationPrompt: provider === 'comfyui' ? body.prompt : generationPrompt,
     imageGenerationReferenceIds: generationReferences.map(ref => ref.id), imageRequestedSize: isOpenAIImageModel(model) || protectedSource ? size : `${body.resolution} · ${body.aspectRatio}`, openaiAuditId: guard.id };
   if (editReference?.id.startsWith('gallery-')) metadata.imageEditSourceId = editReference.id.slice(8);
   try {
@@ -167,6 +168,11 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       background: options.background, output_format: options.outputFormat, moderation: options.moderation,
       user: user.id,
     };
+    if (provider === 'comfyui') {
+      // Diffusion text encoders read a short description, not the reference contract.
+      input.prompt = body.prompt;
+      if (protectedSource && editReference?.editRegion) input.local_edit = { index: generationReferences.indexOf(editReference), region: editReference.editRegion };
+    }
     if (isOpenAIImageModel(model)) {
       input.complexity = options.complexity || 'high';
       if (options.outputFormat === 'gif') {input.frame_count = options.gifFrameCount; input.frame_duration_ms = options.gifFrameDurationMs;}

@@ -7,7 +7,7 @@ import { EPISODE_THUMBNAIL_SCOPE } from '../youtube/youtubeEditorial.js';
  * brief and its constraints, never substitute the original pre-Brainstorm brief. */
 const editableProductionPrompt = (prompt: string): string => {
   const text = prompt.replace(/\r\n/g, '\n');
-  if (!/^(?:REFERENCE-BASED GENERATION\n|REFERENCE ROLES(?: \([^\n]*\))?\n|LOCAL IMAGE EDIT\n|YOUTUBE THUMBNAIL DIRECTION\n|CREATIVE BRIEF\n)/.test(text)) return prompt;
+  if (!/^(?:TONE AND TEXTURE\n|REFERENCE-BASED GENERATION\n|REFERENCE ROLES(?: \([^\n]*\))?\n|LOCAL IMAGE EDIT\n|YOUTUBE THUMBNAIL DIRECTION\n|CREATIVE BRIEF\n)/.test(text)) return prompt;
   const marker = /(?:^|\n\n)(?:CREATIVE BRIEF|REQUESTED EDIT)\n/g;
   let prepared = text;
   // Older re-creations may have nested the same envelope. Peel every known layer.
@@ -16,7 +16,7 @@ const editableProductionPrompt = (prompt: string): string => {
     const match = marker.exec(prepared);
     if (!match) break;
     prepared = prepared.slice(match.index + match[0].length);
-    if (!/^(?:REFERENCE-BASED GENERATION|REFERENCE ROLES|LOCAL IMAGE EDIT|YOUTUBE THUMBNAIL DIRECTION|CREATIVE BRIEF)\n/.test(prepared)
+    if (!/^(?:TONE AND TEXTURE|REFERENCE-BASED GENERATION|REFERENCE ROLES|LOCAL IMAGE EDIT|YOUTUBE THUMBNAIL DIRECTION|CREATIVE BRIEF)\n/.test(prepared)
       && !prepared.startsWith('REFERENCE ROLES (')) break;
   }
   // These sections are regenerated from the current refs on every submission.

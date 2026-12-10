@@ -5,6 +5,7 @@ import { providerImageData } from './providerMedia.js';
 import { isOpenAIImageModel, NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { buildNanoBananaRequest, NANO_BANANA_21_MODEL, NANO_BANANA_PRO_MODEL, NANO_BANANA_21_ENDPOINT, NANO_BANANA_PRO_ENDPOINT } from '../../src/lib/images/nanoBanana21.js';
 import { falGptImageEndpoint, falGptImageInput } from './falGptImage.js';
+import { requestComfyImage } from './comfyImage.js';
 
 export const imageProviderModel = (provider: AIProvider, model: string, references: boolean): string => {
   if (provider === 'openrouter') return OPENROUTER_MODELS[model];
@@ -20,6 +21,7 @@ export async function requestImage(provider: AIProvider, model: string, input: R
   if (!NATIVE_IMAGE_JOB_MODELS.includes(model) || !MODEL_ROUTES[model].includes(provider) || input.model !== model) throw new Error('Unsupported image provider route.');
   const signal = AbortSignal.timeout(250_000);
   const { resolution, aspect_ratio, ...openaiInput } = input;
+  if (provider === 'comfyui') return requestComfyImage(input, db, signal);
   if (provider === 'openai') return fetch(`https://api.openai.com/v1/images/${input.images?.length ? 'edits' : 'generations'}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Client-Request-Id': auditId }, body: JSON.stringify(openaiInput),

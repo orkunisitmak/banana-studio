@@ -1,5 +1,6 @@
 import { isLocalWorkspace } from './lib/config/runtimeConfig';
 import { WorkspaceSettingsDialog, useSpendingStatus } from './components/WorkspaceBar';
+import { LocalModelsDialog, LocalModelsEntry } from './components/LocalModelsDialog';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Controls, galleryVideoDuration } from './components/Controls';
@@ -10,6 +11,7 @@ import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
 import { AdminPanel } from './components/AdminPanel';
 import { useToast } from './components/Toast';
+import { LOCAL_NOTIFY_EVENT, type LocalNotice } from './lib/localModels/localActivity';
 import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
@@ -166,6 +168,7 @@ const AuthorizedWorkspace: React.FC<{
   const updateImageStatus = withWorkspaceSession(workspaceStorage.updateImageStatus);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
+  const [isLocalModelsOpen, setIsLocalModelsOpen] = useState(false);
   const spendingStatus = useSpendingStatus(isLocalWorkspace() || !!userProfile);
   const [adminGalleryUser, setAdminGalleryUser] = useState<AdminUserSummary | null>(null);
   const [adminGalleryMedia, setAdminGalleryMedia] = useState<GeneratedMedia[]>([]);
@@ -262,6 +265,17 @@ const AuthorizedWorkspace: React.FC<{
 
   // Toast notifications
   const toast = useToast();
+  // Local engines, downloads and models announce every change here.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  useEffect(() => {
+    const show = (event: Event) => {
+      const notice = (event as CustomEvent<LocalNotice>).detail;
+      if (notice?.title) toastRef.current[notice.type](notice.title, notice.message);
+    };
+    window.addEventListener(LOCAL_NOTIFY_EVENT, show);
+    return () => window.removeEventListener(LOCAL_NOTIFY_EVENT, show);
+  }, []);
 
   const [config, setConfig] = useState<GenerationConfig>({
     prompt: '',
@@ -1982,7 +1996,10 @@ const AuthorizedWorkspace: React.FC<{
   return (
     <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
 
-      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
+      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)}>
+        {isLocalWorkspace() && <LocalModelsEntry onOpen={() => { setIsAiSettingsOpen(false); setIsLocalModelsOpen(true); }} />}
+      </WorkspaceSettingsDialog>
+      {isLocalWorkspace() && <LocalModelsDialog open={isLocalModelsOpen} onClose={() => setIsLocalModelsOpen(false)} />}
       {/* Admin Panel */}
       {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
         isOpen={isAdminPanelOpen}
@@ -2029,6 +2046,7 @@ const AuthorizedWorkspace: React.FC<{
         onSignOut={handleSignOut}
         onOpenAdmin={() => setIsAdminPanelOpen(true)}
         onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+        onOpenLocalModels={() => setIsLocalModelsOpen(true)}
         spendingStatus={spendingStatus}
         galleryOwner={adminGalleryUser}
         isReadOnly={!!adminGalleryUser}

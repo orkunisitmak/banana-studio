@@ -135,3 +135,12 @@ test('Gallery.tsx renders a single responsive top header with unified workspace 
   assert.ok(gallerySource.includes("isLocalWorkspace() ? 'Close workspace' : 'Sign out'"));
   assert.ok(gallerySource.includes('SpendingMeter'));
 });
+
+test('the desktop workspace keeps its free local models entry points in the unified top bar', () => {
+  const appSource = readFileSync(`${root}/src/App.tsx`, 'utf8');
+  const gallerySource = readFileSync(`${root}/src/components/Gallery.tsx`, 'utf8');
+  assert.ok(appSource.includes('{isLocalWorkspace() && <LocalModelsEntry'), 'AI settings opens the local models window');
+  assert.ok(appSource.includes('{isLocalWorkspace() && <LocalModelsDialog'));
+  assert.ok(appSource.includes('onOpenLocalModels={() => setIsLocalModelsOpen(true)}'));
+  assert.ok(gallerySource.includes('{isLocalWorkspace() && onOpenLocalModels && <LocalDownloadsIndicator'), 'downloads stay visible in the top bar');
+});

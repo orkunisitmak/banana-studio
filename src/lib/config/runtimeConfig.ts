@@ -13,6 +13,8 @@ export function getWorkspaceConfig(): WorkspaceConfig {
   return window.__BANANA_STUDIO_CONFIG__;
 }
 export const isLocalWorkspace = () => getWorkspaceConfig().mode === 'local';
+/** Local-only models (Ollama, ComfyUI) are offered only in the desktop app; never throws. */
+export const showsLocalModels = () => typeof window !== 'undefined' && window.__BANANA_STUDIO_CONFIG__?.mode === 'local';
 export function getCloudPublicConfig(): CloudPublicConfig {
   const config=getWorkspaceConfig();if(config.mode!=='cloud')throw new Error('A cloud workspace is required.');return config;
 }

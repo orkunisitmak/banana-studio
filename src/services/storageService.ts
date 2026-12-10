@@ -106,7 +106,7 @@ const resolveVideoModel = (value: unknown): VideoModelId => {
   if (value === 'seedance-2.0' || value === 'seedance2') return 'seedance-2.0';
   if (value === 'seedance-2.5' || value === 'seedance2.5') return 'seedance-2.5';
   if (value === 'minimax-h3' || value === 'minimax/h3') return 'minimax-h3';
-  if (value === 'gemini-omni-1.2-flash' || value === 'magi-2' || value === HAPPY_WAN_MODEL) return value;
+  if (value === 'gemini-omni-1.2-flash' || value === 'magi-2' || value === HAPPY_WAN_MODEL || value === 'local-video') return value;
   return DEFAULT_VIDEO_MODEL;
 };
 

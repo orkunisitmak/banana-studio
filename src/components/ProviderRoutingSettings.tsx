@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { MODEL_ROUTES, PROVIDER_LABELS, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderChoice, type ProviderSettings } from '../lib/providers';
+import { LOCAL_ONLY_MODELS, MODEL_ROUTES, PROVIDER_LABELS, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderChoice, type ProviderSettings } from '../lib/providers';
 import { getProviderAvailability, readProviderSettings, saveProviderPreference, saveWorkspaceProviderPolicy } from '../services/providerRouting';
 import { Dropdown } from './ControlDropdown';
-import { isLocalWorkspace } from '../lib/config/runtimeConfig';
+import { isLocalWorkspace, showsLocalModels } from '../lib/config/runtimeConfig';
 import { IMAGE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, TEXT_MODEL_OPTIONS } from '../types';
 
 const EVENT = 'banana-provider-routes-changed';
+// Same name as LocalModelsSettings' event; a newly selected local model changes availability.
+const LOCAL_MODEL_EVENT = 'banana-local-model-changed';
 const MODELS: Record<string,string> = Object.fromEntries(
   [...IMAGE_MODEL_OPTIONS,...VIDEO_MODEL_OPTIONS,...TEXT_MODEL_OPTIONS].map(({value,label}) => [value,label]),
 );
+/** Local models run beside the desktop server only; hosted workspaces never list them. */
+const visibleModels = () => Object.keys(MODELS).filter(model => showsLocalModels() || !LOCAL_ONLY_MODELS.includes(model));
 interface SettingsSnapshot extends ProviderSettings { loading: boolean; userId?: string; error?: string }
 const emptySettings: ProviderSettings = {preferences:{},personal:{},policy:{},canManage:false};
 interface AvailabilitySnapshot { available: ProviderAvailability; error?: string }
@@ -43,8 +47,8 @@ export function useAvailability() {
         if (!signal.aborted) setState({ available });
       }, error => { if (!signal.aborted) setState({ available:{},error:error.message }); });
     };
-    refresh(); window.addEventListener('focus',refresh);
-    return () => { controller.abort(); window.removeEventListener('focus',refresh); };
+    refresh(); window.addEventListener('focus',refresh); window.addEventListener(LOCAL_MODEL_EVENT,refresh);
+    return () => { controller.abort(); window.removeEventListener('focus',refresh); window.removeEventListener(LOCAL_MODEL_EVENT,refresh); };
   },[]);
   return state;
 }
@@ -61,7 +65,7 @@ function modelRoute(model: string, settings: SettingsSnapshot, availability: Ava
 }
 export function useProviderWorkspace(model: string) {
   const settings = useProviderPreferences(), availability = useAvailability();
-  return { settings,route:modelRoute(model,settings,availability) };
+  return { settings,route:modelRoute(model,settings,availability),available:availability.available };
 }
 export function useProviderRoute(model: string) {
   return useProviderWorkspace(model).route;
@@ -90,7 +94,7 @@ function RouteControl({ route, compact = false, showError = true, workspace = fa
   const value = workspace ? route.policy ?? 'inherit' : route.personal;
   const policyLabel = route.policy === 'off' ? 'Off' : route.policy && route.policy !== 'auto' ? PROVIDER_LABELS[route.policy] : '';
   const options = [workspace ? {value:'inherit',label:'Let people choose'} : {value:'auto',label:`Auto${route.provider && route.choice === 'auto' ? ` · ${PROVIDER_LABELS[route.provider]}` : ''}`}, {value:'off',label:'Off'},
-    ...(MODEL_ROUTES[model] || []).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : ' · key needed'}`}))];
+    ...(MODEL_ROUTES[model] || []).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : provider === 'local' ? ' · choose a model' : ' · key needed'}`}))];
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
     {compact ? <><span className="text-gray-500">Provider</span><Dropdown label="Provider" value={value} options={options} onSelect={value => void save(value)} disabled={saving || !route.userId} compact /></> : <label className="flex items-center gap-2 text-gray-400">{workspace ? 'Workspace' : 'Provider'}
       <select aria-label={`${MODELS[model] || model} ${workspace ? 'workspace policy' : 'provider'}`} value={value} disabled={saving || !route.userId}
@@ -109,11 +113,11 @@ export function ProviderRoutingSettings() {
     <div><h3 id="provider-routing-title" className="font-semibold">Provider routing</h3>
       <p className="mt-2 text-xs leading-relaxed text-gray-400">Choose where each model runs. Off prevents new requests; a running request keeps its original provider. Auto uses the first configured provider in the list. {isLocalWorkspace() ? 'These choices stay in this desktop workspace.' : 'These choices are saved to your account.'}</p></div>
     {(settings.error || availability.error) && <p role="status" className="text-amber-300">{settings.error || availability.error}</p>}
-    {Object.keys(MODELS).map(model => <div key={model}><p className="mb-1.5 text-sm text-gray-200">{MODELS[model]}</p><RouteControl route={modelRoute(model,settings,availability)} showError={false} /></div>)}
+    {visibleModels().map(model => <div key={model}><p className="mb-1.5 text-sm text-gray-200">{MODELS[model]}</p><RouteControl route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     {settings.canManage && !isLocalWorkspace() && <details className="rounded-lg border border-white/10 p-3">
       <summary className="cursor-pointer text-sm font-semibold">Workspace policy</summary>
       <p className="my-3 text-xs text-gray-400">Apply a provider or turn a model off for everyone. Let people choose restores their saved routes. A personal Off still blocks new requests.</p>
-      {Object.keys(MODELS).map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
+      {visibleModels().map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     </details>}
     <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.</p>
   </section>;

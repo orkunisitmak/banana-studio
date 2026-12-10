@@ -39,7 +39,7 @@ test('every key combination selects only a configured route for the same model',
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
-    assert.equal(routes[0],model === 'magi-2' ? 'evolink' : 'fal');
+    assert.equal(routes[0],model === 'magi-2' ? 'evolink' : model === 'local-text' ? 'local' : model === 'local-image' || model === 'local-video' ? 'comfyui' : 'fal');
     assert.throws(()=>resolveProvider(model,'off',Object.fromEntries(routes.map(route=>[route,true]))),/turned off/);
     if(routes.length>1)assert.throws(()=>resolveProvider(model,undefined,{[routes[1]]:true}),/Auto/, 'default is pinned; only explicit Auto may choose another provider');
   }

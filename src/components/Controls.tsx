@@ -42,6 +42,7 @@ import { isBrainstormOwnerCurrent, updateBrainstormOwner } from '../lib/brainsto
 import { getOriginalImagePrompt } from '../lib/prompts/promptHistory';
 import { updateImageDraftPrompt, getSunburstEditIntent, supportsWholeImageEdit } from '../lib/images/imagePrompting';
 import { isValidEditRegion } from '../lib/images/imageEditRegion';
+import { handleCardActivationKey } from '../lib/gallery/cardKeyboard';
 import { MAX_VIDEO_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_MB } from '../lib/references/mediaUploadLimits';
 import { useUnloadWarning } from '../lib/shared/unloadWarning';
 import { assignSeedanceFrames } from '../lib/video/seedanceFrames';
@@ -281,10 +282,12 @@ interface RefActionPopoverProps {
   items: RefActionItem[];
   children?: React.ReactNode;
   compactActions?: boolean;
+  /** Opened from the keyboard: focus the first available action once the panel is shown. */
+  focusOnOpen?: boolean;
   onClose: () => void;
 }
 
-const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchorRect, items, children, compactActions, onClose }) => {
+const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchorRect, items, children, compactActions, focusOnOpen, onClose }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   // Compute an initial anchored position from the anchor rect so the element is rendered
   // at (approximately) the correct place on the very first paint. Using transform(-50%, ...)
@@ -355,6 +358,10 @@ const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchorRect, items, 
     setCaretLeft(Math.max(10, Math.min(panelWidth - 10, anchorCenterX - panelLeftEdge)));
     setReady(true);
   }, [anchorRect, children, compactActions]);
+
+  useEffect(() => {
+    if (ready && focusOnOpen) panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [ready, focusOnOpen]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -654,13 +661,30 @@ export const Controls: React.FC<ControlsProps> = ({
 
   // Reference tile action popover state
   type RefPopoverKind = 'image' | 'video' | 'audio';
-  const [activeRefPopover, setActiveRefPopover] = useState<{ kind: RefPopoverKind; id: string; rect: DOMRect } | null>(null);
+  const [activeRefPopover, setActiveRefPopover] = useState<{ kind: RefPopoverKind; id: string; rect: DOMRect; fromKeyboard: boolean } | null>(null);
   const [editAreaSourceId, setEditAreaSourceId] = useState<string | null>(null);
-  const openRefPopover = (kind: RefPopoverKind, id: string, e: React.MouseEvent<HTMLElement>) => {
+  const refPopoverOpenerRef = useRef<HTMLElement | null>(null);
+  const openRefPopover = (kind: RefPopoverKind, id: string, e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    setActiveRefPopover(prev => (prev && prev.kind === kind && prev.id === id ? null : { kind, id, rect }));
+    const fromKeyboard = e.type === 'keydown';
+    refPopoverOpenerRef.current = fromKeyboard ? e.currentTarget : null;
+    setActiveRefPopover(prev => (prev && prev.kind === kind && prev.id === id ? null : { kind, id, rect, fromKeyboard }));
   };
   const closeRefPopover = () => setActiveRefPopover(null);
+  // Enter or Space on a focused tile opens its actions. Ctrl, Cmd and Alt combinations stay with the composer
+  // shortcuts, so Ctrl/Cmd+Enter still generates.
+  const handleRefTileKeyDown = (kind: RefPopoverKind, id: string, e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    handleCardActivationKey(e, () => openRefPopover(kind, id, e));
+  };
+  // A tile opened from the keyboard gets focus back when its actions close, unless focus moved elsewhere. As a layout
+  // effect this runs before a dialog opened from the actions (Edit area) records where to return focus on close.
+  useLayoutEffect(() => {
+    if (activeRefPopover) return;
+    const opener = refPopoverOpenerRef.current;
+    refPopoverOpenerRef.current = null;
+    if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus({ preventScroll: true });
+  }, [activeRefPopover]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -3053,10 +3077,15 @@ export const Controls: React.FC<ControlsProps> = ({
                 {displayedImages.map((img, index) => (
                     <div
                         key={img.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-haspopup="menu"
+                        aria-expanded={activeRefPopover?.kind === 'image' && activeRefPopover.id === img.id}
                         draggable
                         onDragStart={(e) => { handleDragStart(e, img, index); closeRefPopover(); }}
                         onDragEnd={handleDragEnd}
                         onClick={(e) => openRefPopover('image', img.id, e)}
+                        onKeyDown={(e) => handleRefTileKeyDown('image', img.id, e)}
                         className={`relative w-12 h-12 rounded-lg bg-gray-800 overflow-hidden group shrink-0 shadow-lg border-2 transition-colors cursor-pointer active:cursor-grabbing ${
                             isVideoMode
                               ? (isH3VideoConfig
@@ -3098,14 +3127,25 @@ export const Controls: React.FC<ControlsProps> = ({
                 ))}
 
                 {/* Video Reference Thumbnails */}
-                {isVideoMode && config.referenceVideos && config.referenceVideos.map((vid, index) => (
+                {isVideoMode && config.referenceVideos && config.referenceVideos.map((vid, index) => {
+                    const label = isMuseVideo2 ? museVideoLabel(index)
+                      : isH3VideoConfig ? (h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`)
+                      : isHappyWan ? ((happyWanMode === 'edit' || happyWanMode === 'extend') && index === 0 ? 'Source video (Video 1)' : `Video ${index + 1}`)
+                      : vid.isContinuation ? 'Continue from this video' : 'Reference video';
+                    return (
                     <div
                         key={vid.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-haspopup="menu"
+                        aria-expanded={activeRefPopover?.kind === 'video' && activeRefPopover.id === vid.id}
+                        aria-label={label}
                         onClick={(e) => openRefPopover('video', vid.id, e)}
+                        onKeyDown={(e) => handleRefTileKeyDown('video', vid.id, e)}
                         className={`relative w-12 h-12 rounded-lg bg-gray-800 overflow-hidden group shrink-0 shadow-lg border-2 transition-colors cursor-pointer ${
                           vid.isContinuation ? 'border-lime-500' : 'border-purple-500'
                         } ${activeRefPopover?.kind === 'video' && activeRefPopover.id === vid.id ? 'ring-2 ring-violet-500' : ''}`}
-                        title={isMuseVideo2 ? `${museVideoLabel(index)} — click for actions` : isH3VideoConfig ? `${h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`} — click for actions` : isHappyWan ? `${(happyWanMode === 'edit' || happyWanMode === 'extend') && index === 0 ? 'Source video (Video 1)' : `Video ${index + 1}`} — click for actions` : vid.isContinuation ? 'Continue from this video — click for actions' : 'Reference video — click for actions'}
+                        title={`${label} — click for actions`}
                     >
                         <video src={vid.url} muted preload="metadata" className="w-full h-full object-cover pointer-events-none"
                           onLoadedData={(e) => { (e.target as HTMLVideoElement).currentTime = 0.1; }}
@@ -3117,22 +3157,32 @@ export const Controls: React.FC<ControlsProps> = ({
                           <div className="absolute top-0 left-0 bg-purple-500 text-white px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">{isMagi2 ? `Video ${index + 1}` : (falMode === 'video_edit' || falMode === 'video_extend' || (isHappyWan && (happyWanMode === 'edit' || happyWanMode === 'extend'))) && index === 0 ? 'Source' : isHappyWan ? `Video ${index + 1}` : 'Vid'}</div>
                         )}
                     </div>
-                ))}
+                    );
+                })}
 
                 {/* Audio Reference Thumbnails */}
-                {isVideoMode && config.referenceAudios && config.referenceAudios.map((aud, index) => (
+                {isVideoMode && config.referenceAudios && config.referenceAudios.map((aud, index) => {
+                    const label = isMuseVideo2 ? museAudioLabel(index) : isH3VideoConfig && h3State.targetSoundtrack ? 'Target soundtrack' : aud.name || `Audio ${index + 1}`;
+                    return (
                     <div
                         key={aud.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-haspopup="menu"
+                        aria-expanded={activeRefPopover?.kind === 'audio' && activeRefPopover.id === aud.id}
+                        aria-label={label}
                         onClick={(e) => openRefPopover('audio', aud.id, e)}
+                        onKeyDown={(e) => handleRefTileKeyDown('audio', aud.id, e)}
                         className={`relative w-12 h-12 rounded-lg bg-green-900/20 overflow-hidden group shrink-0 shadow-lg border-2 border-green-500 flex items-center justify-center cursor-pointer ${activeRefPopover?.kind === 'audio' && activeRefPopover.id === aud.id ? 'ring-2 ring-violet-500' : ''}`}
-                        title={`${isMuseVideo2 ? museAudioLabel(index) : isH3VideoConfig && h3State.targetSoundtrack ? 'Target soundtrack' : aud.name || `Audio ${index + 1}`} — click for actions`}
+                        title={`${label} — click for actions`}
                     >
                         <Music className="w-5 h-5 text-green-400" />
                         <div className={`absolute top-0 left-0 bg-green-500 text-black px-1 py-0.5 font-bold rounded-br pointer-events-none ${isMuseVideo2 ? 'text-[8px]' : 'text-[6px] uppercase'}`}>
                           {isMuseVideo2 ? museAudioLabel(index) : isMagi2 || isHappyWan ? `Audio ${index + 1}` : isH3VideoConfig ? h3State.targetSoundtrack ? 'TARGET' : `Audio ${index + 1}` : 'Aud'}
                         </div>
                     </div>
-                ))}
+                    );
+                })}
             </div>
 
             {/* Reference Tile Action Popover */}
@@ -3207,6 +3257,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 return (
                   <RefActionPopover
                     anchorRect={activeRefPopover.rect}
+                    focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}
                     compactActions
                     onClose={closeRefPopover}
@@ -3249,6 +3300,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 return (
                   <RefActionPopover
                     anchorRect={activeRefPopover.rect}
+                    focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}
                     onClose={closeRefPopover}
                   />
@@ -3272,6 +3324,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 return (
                   <RefActionPopover
                     anchorRect={activeRefPopover.rect}
+                    focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}
                     onClose={closeRefPopover}
                   />

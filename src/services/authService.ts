@@ -199,7 +199,7 @@ const estimateUsageCost = (
     return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
   }
 
-  if (metadata?.textProvider === 'fal' || metadata?.textProvider === 'evolink' || metadata?.textProvider === 'anthropic') {
+  if (metadata?.textProvider === 'fal' || metadata?.textProvider === 'evolink' || metadata?.textProvider === 'anthropic' || metadata?.textProvider === 'antigravity') {
     const cost = metadata.providerCost;
     return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
   }

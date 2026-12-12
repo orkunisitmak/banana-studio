@@ -1607,7 +1607,7 @@ export const Controls: React.FC<ControlsProps> = ({
   // Brainstorm writes the actual per-idea prompts; an image-only concept is valid there.
   const referenceError = config.mode === 'image' ? imageReferenceError(config.imageModel, config.referenceImages) : null;
   const seedreamError = isSeedream ? getSeedreamDraftError(config.seedreamOptions, config.prompt, config.referenceImages, isBrainstormActive) : null;
-  const nanoBanana3Error = isNanoBanana3 ? getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive) : null;
+  const nanoBanana3Error = isNanoBanana3 ? getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive, providerRoute.provider) : null;
   const hasBrainstormInput = brainstormCategory === 'simple' || config.youtubeSource
     ? Boolean(config.prompt.trim() || config.referenceImages.length) : config.referenceImages.length > 0;
   const handleBrainstorm = async () => {

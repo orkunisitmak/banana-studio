@@ -25,7 +25,7 @@ internal sealed class WorkspaceProcess : IDisposable
         };
         // Never inherit provider keys, NODE_OPTIONS, proxies or other shell configuration.
         start.Environment.Clear();
-        foreach (var key in new[] { "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA" })
+        foreach (var key in new[] { "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ANTIGRAVITY_HOME", "AGY_BIN" })
             if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
         start.ArgumentList.Add(Path.Combine(root, "workspace", "server.mjs"));
         process = new Process { StartInfo = start, EnableRaisingEvents = true };

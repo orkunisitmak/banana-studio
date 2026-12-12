@@ -22,7 +22,7 @@ try {
  const encode=pixels=>Buffer.from(codec({operation:'encode',data:pixels.toString('base64'),width,height}).data,'base64');
  const sourcePNG=encode(sourcePixels),providerPNG=encode(generatedPixels);fs.writeFileSync(path.join(root,'provider.png'),providerPNG,{mode:0o600});
  const preload=path.join(root,'mock-provider.mjs');
- fs.copyFileSync(new URL('./provider-test-preload.mjs',import.meta.url),preload);runtimeEnv.BANANA_TEST_ROOT=root;
+ fs.copyFileSync(new URL('./provider-test-preload.mjs',import.meta.url),preload);runtimeEnv.BANANA_TEST_ROOT=root;runtimeEnv.ANTIGRAVITY_ENABLED='false';
  const bootstrap=randomBytes(32).toString('hex');
  child=spawn(runtime,['--import',pathToFileURL(preload).href,path.join(resources,'workspace/server.mjs')],{cwd:path.join(resources,'workspace'),env:runtimeEnv,stdio:['pipe','pipe','pipe']});
  child.stdout.on('data',data=>output+=data);child.stderr.on('data',data=>diagnostics+=data);

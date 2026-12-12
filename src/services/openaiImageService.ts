@@ -131,7 +131,7 @@ export const generateOpenAIImage = async (
     const error = getSeedreamDraftError(config.seedreamOptions, prompt, config.referenceImages || []);
     if (error) throw new Error(error);
   } else if (config.imageModel === NANO_BANANA_3_MODEL) {
-    const error = getNanoBanana3DraftError(nb3Options, prompt, config.referenceImages || []);
+    const error = getNanoBanana3DraftError(nb3Options, prompt, config.referenceImages || [], false, config.imageProvider);
     if (error) throw new Error(error);
     if (config.referenceImages?.some(ref => ref.editRegion != null)) validateImageGenerationReferences({ ...config, imageOperation, prompt });
   } else validateImageGenerationReferences({ ...config, imageOperation, prompt });

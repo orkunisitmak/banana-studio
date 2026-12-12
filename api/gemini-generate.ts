@@ -3,8 +3,10 @@ import { GoogleGenAI } from '@google/genai';
 import { applyCors, requireUser } from './_lib/auth.js';
 import { startOpenAIRequest, startPaidRequest } from './_lib/openaiGuard.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
+import { antigravityAvailable, antigravityErrorMessage } from './_lib/antigravityImage.js';
+import { generateAntigravityChat } from './_lib/antigravityText.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
-import { PROVIDER_KEYS, type AIProvider } from '../src/lib/providers.js';
+import { PROVIDER_KEYS, type AIProvider, type KeyedProvider } from '../src/lib/providers.js';
 import { HYDROGEN, NEON, isGeminiTextModel, type TextChatInput } from './_lib/textRouting.js';
 import { buildGeminiChat, generateGeminiChat } from './_lib/geminiTextChat.js';
 import { hasYouTubeFootage } from '../src/lib/prompts/youtubeFootage.js';
@@ -113,11 +115,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   const vendor = await admitProvider(req, res, model, footage || !text ? 'gemini' : body.provider, footage ? 'youtube' : undefined);
   if (!vendor) return;
-  if (vendor !== 'gemini' && (!text || (vendor !== 'fal' && vendor !== 'evolink' && vendor !== 'openrouter'))) {
+  if (vendor !== 'gemini' && (!text || (vendor !== 'fal' && vendor !== 'evolink' && vendor !== 'openrouter' && vendor !== 'antigravity'))) {
     return res.status(409).json({ error: 'Unsupported Gemini route.' });
   }
-  const apiKey = process.env[PROVIDER_KEYS[vendor]]?.trim();
-  if (!apiKey) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
+  let apiKey = '';
+  if (vendor === 'antigravity') {
+    if (process.env.BANANA_RUNTIME !== 'local' || !antigravityAvailable()) {
+      return res.status(503).json({ error: 'Antigravity CLI (agy) is unavailable on this computer. Sign in to agy or switch provider in AI settings.' });
+    }
+  } else {
+    apiKey = process.env[PROVIDER_KEYS[vendor as KeyedProvider]]?.trim() || '';
+    if (!apiKey) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
+  }
   let chat: TextChatInput | undefined;
   if (vendor !== 'gemini') {
     try { chat = buildGeminiChat(contents, safeConfig, brainstorm, wardrobe, body.brainstormCount); }
@@ -158,7 +167,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const response = vendor === 'gemini' ? await waitForTask(new GoogleGenAI({ apiKey }).models.generateContent({
       model, contents, config: { ...safeConfig, abortSignal: provider.signal, httpOptions: { timeout: 250_000 } },
     } as Parameters<GoogleGenAI['models']['generateContent']>[0]), provider.signal)
-      : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model), provider.signal);
+      : vendor === 'antigravity'
+        ? await waitForTask(generateAntigravityChat(chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model), provider.signal)
+        : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model), provider.signal);
     await guard.finish('completed');
 
     // Surfaced in `vercel logs` so we can see how long each Gemini call took
@@ -188,7 +199,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.info(`[gemini-generate] model=${model} kind=${kind} stage=cancelled ms=${Date.now() - startedAt}`);
       return;
     }
-    const message = geminiErrorMessage(error?.message).replaceAll(apiKey, '[redacted]');
+    const rawMessage = vendor === 'antigravity' ? antigravityErrorMessage(error) : geminiErrorMessage(error?.message);
+    const message = apiKey ? rawMessage.replaceAll(apiKey, '[redacted]') : rawMessage;
     const status = error?.name === 'TimeoutError' ? 504 : typeof error?.status === 'number' ? error.status : 500;
     console.error(
       `Gemini proxy error: model=${model} kind=${kind} ms=${Date.now() - startedAt} msg=${message}`,

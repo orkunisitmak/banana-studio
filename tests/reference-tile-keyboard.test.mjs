@@ -52,8 +52,8 @@ function render(config, popover = null) {
   const runtimes = ['react/jsx-runtime', 'react/jsx-dev-runtime'].map(name => req(name));
   const real = runtimes.map(rt => ({ jsx: rt.jsx, jsxs: rt.jsxs, jsxDEV: rt.jsxDEV }));
   const realUseState = React.useState, realUseEffect = React.useEffect, realUseLayoutEffect = React.useLayoutEffect;
-  const elements = [], updates = [], effects = [], layoutEffects = [];
-  runtimes.forEach(rt => ['jsx', 'jsxs', 'jsxDEV'].forEach(k => { const orig = rt[k]; if (orig) rt[k] = (type, props, ...rest) => { if (typeof type === 'string') elements.push({ type, props }); return orig(type, props, ...rest); }; }));
+  const elements = [], menus = [], updates = [], effects = [], layoutEffects = [];
+  runtimes.forEach(rt => ['jsx', 'jsxs', 'jsxDEV'].forEach(k => { const orig = rt[k]; if (orig) rt[k] = (type, props, ...rest) => { if (typeof type === 'string') elements.push({ type, props }); else if (type?.name === 'RefActionPopover') menus.push({ key: rest[0], props }); return orig(type, props, ...rest); }; }));
   React.useState = init => { const [value] = realUseState(init); return [value, update => updates.push(update)]; };
   React.useEffect = effect => { effects.push(effect); };
   React.useLayoutEffect = effect => { layoutEffects.push(effect); };
@@ -65,7 +65,7 @@ function render(config, popover = null) {
     React.useState = realUseState; React.useEffect = realUseEffect; React.useLayoutEffect = realUseLayoutEffect;
     runtimes.forEach((rt, i) => Object.assign(rt, real[i]));
   }
-  return { html, elements, updates, effects, layoutEffects, tile: title => elements.find(e => (e.props.title || '').startsWith(title)) };
+  return { html, elements, menus, updates, effects, layoutEffects, tile: title => elements.find(e => (e.props.title || '').startsWith(title)) };
 }
 const tag = (html, title) => html.match(new RegExp(`<div[^>]*title="${title}[^"]*"[^>]*>`))?.[0];
 const keydown = (el, key, extra = {}) => ({ key, type: 'keydown', target: el, currentTarget: el, repeat: false, shiftKey: false, preventDefault() { this.defaultPrevented = true; }, ...extra });
@@ -116,8 +116,10 @@ test('Enter and Space on a focused tile open its actions from the keyboard; othe
 
 test('actions opened from the keyboard focus their first available button and mark their tile expanded', () => {
   for (const [config, title, kind, id] of tiles) for (const fromKeyboard of [true, false]) {
-    const { html, elements, effects } = render(config, { kind, id, rect, fromKeyboard });
+    const { html, elements, menus, effects } = render(config, { kind, id, rect, fromKeyboard });
     assert.match(tag(html, title), /aria-expanded="true"/, `${kind} tile`);
+    // A fresh menu per tile, so moving the open actions to another tile from the keyboard focuses them again.
+    assert.deepEqual(menus.map(menu => menu.key), [`${kind}:${id}`], `${kind} actions are not keyed by their tile`);
     assert.match(tag(html, 'Reference 2 — click for actions'), /aria-expanded="false"/);
     const menu = elements.find(e => e.props.role === 'menu');
     assert.ok(menu, `${kind} actions menu not rendered`);

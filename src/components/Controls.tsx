@@ -3256,6 +3256,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 });
                 return (
                   <RefActionPopover
+                    key={`${activeRefPopover.kind}:${activeRefPopover.id}`}
                     anchorRect={activeRefPopover.rect}
                     focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}
@@ -3299,6 +3300,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 ];
                 return (
                   <RefActionPopover
+                    key={`${activeRefPopover.kind}:${activeRefPopover.id}`}
                     anchorRect={activeRefPopover.rect}
                     focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}
@@ -3323,6 +3325,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 ];
                 return (
                   <RefActionPopover
+                    key={`${activeRefPopover.kind}:${activeRefPopover.id}`}
                     anchorRect={activeRefPopover.rect}
                     focusOnOpen={activeRefPopover.fromKeyboard}
                     items={items}

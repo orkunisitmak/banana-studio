@@ -3168,6 +3168,7 @@ export const Controls: React.FC<ControlsProps> = ({
             <div className={PROMPT_INPUT_CLASS}>
                 <button
                     type="button"
+                    role="separator"
                     className={`${promptResizeClass(isResizingPrompt)} disabled:cursor-not-allowed disabled:opacity-40`}
                     disabled={!h3PromptSupported}
                     onPointerDown={handlePromptResizeStart}

@@ -793,7 +793,11 @@ export interface AdminUserSummary {
   display_name: string;
   avatar_url: string | null;
   role: string;
+  total_requests: number;
   total_generations: number;
+  /** Request counts are independent of output counts: one request may return zero or many images. */
+  image_requests: number;
+  video_requests: number;
   total_images: number;
   total_videos: number;
   total_enhances: number;
@@ -802,5 +806,8 @@ export interface AdminUserSummary {
   video_cost: number;
   enhance_cost: number;
   model_usage?: AdminModelUsageSummary[];
-  unknown_cost_requests?: number;
+  unknown_cost_requests: number;
+  unknown_image_cost_requests: number;
+  unknown_video_cost_requests: number;
+  unknown_enhance_cost_requests: number;
 }

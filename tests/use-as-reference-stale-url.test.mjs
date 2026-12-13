@@ -8,7 +8,7 @@ const start = source.indexOf('  const handleUseAsReference = async');
 const end = source.indexOf('  // --- Template Handlers ---', start);
 assert.ok(start >= 0 && end > start);
 const compiled = transformSync(`module.exports = env => {
-  const { flushSync, setConfig, toast, getReferenceImageLimit, FileReader, console, workspaceStorage } = env;
+  const { flushSync, setConfig, toast, getReferenceImageLimit, FileReader, console, workspaceStorage, recreateLoadIdRef, galleryVideoDuration } = env;
   ${source.slice(start, end)}
   return handleUseAsReference;
 };`, { loader: 'ts', format: 'cjs' }).code;
@@ -16,8 +16,9 @@ const compiled = transformSync(`module.exports = env => {
 const base = 'https://project.example/storage/v1/object/sign/media/user/a.png';
 const stale = `${base}?token=expired`, fresh = `${base}?token=renewed`;
 
-const createHandler = (t, { failRefresh = false } = {}) => {
+const createHandler = (t, { failRefresh = false, onRead, galleryVideoDuration } = {}) => {
   const fetched = [], toasts = [], added = [];
+  const recreateLoadIdRef = { current: 0 };
   t.mock.method(globalThis, 'fetch', async url => {
     fetched.push(String(url));
     return String(url) === fresh
@@ -25,13 +26,21 @@ const createHandler = (t, { failRefresh = false } = {}) => {
       : new Response('expired', { status: 400 });
   });
   class FileReader {
-    readAsDataURL() { this.result = 'data:image/png;base64,eA=='; this.onloadend(); }
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,eA==';
+      if (onRead) onRead(this);
+      else this.onloadend();
+    }
   }
   const module = { exports: {} };
   new Function('module', compiled)(module);
   const handler = module.exports({
+    recreateLoadIdRef, galleryVideoDuration,
     flushSync: fn => fn(),
-    setConfig: update => added.push(...(update({ referenceImages: [], mode: 'image' }).referenceImages || [])),
+    setConfig: update => {
+      const next = update({ referenceImages: [], mode: 'image' });
+      added.push(...next.referenceImages, ...(next.referenceVideos || []));
+    },
     toast: {
       success: (...a) => toasts.push(['success', ...a]),
       warning: (...a) => toasts.push(['warning', ...a]),
@@ -47,7 +56,7 @@ const createHandler = (t, { failRefresh = false } = {}) => {
       },
     },
   });
-  return { handler, fetched, toasts, added };
+  return { handler, fetched, toasts, added, recreateLoadIdRef };
 };
 
 test('Use as reference renews an expired signed link before downloading it', async t => {
@@ -56,6 +65,25 @@ test('Use as reference renews an expired signed link before downloading it', asy
   assert.deepEqual(fetched, [fresh]);
   assert.equal(added.length, 1);
   assert.deepEqual(toasts, [['success', 'Reference Added', 'Image added as reference.']]);
+});
+
+test('a cleared or replaced draft ignores a late gallery image decode', async t => {
+  let pending;
+  const { handler, recreateLoadIdRef, added, toasts } = createHandler(t, { onRead: reader => { pending = reader; } });
+  await handler({ id: 'a', mediaType: 'image', url: stale });
+  recreateLoadIdRef.current++;
+  pending.onloadend();
+  assert.deepEqual(added, []);
+  assert.deepEqual(toasts, []);
+});
+
+test('a late gallery duration probe cannot switch a newer image draft to video', async t => {
+  const { handler, recreateLoadIdRef, added, toasts } = createHandler(t, {
+    galleryVideoDuration: async () => { recreateLoadIdRef.current++; return 4; },
+  });
+  await handler({ id: 'v', mediaType: 'video', url: 'https://example.invalid/v.mp4' });
+  assert.deepEqual(added, []);
+  assert.deepEqual(toasts, []);
 });
 
 test('Use as reference still reports a failed download when the link cannot be renewed', async t => {

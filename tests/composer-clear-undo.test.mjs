@@ -7,6 +7,12 @@ import { build, transformSync } from 'esbuild';
 
 // Run the actual model switch, Clear, Undo and Revert handlers with the real reference helpers.
 const source = readFileSync(new URL('../src/components/Controls.tsx', import.meta.url), 'utf8');
+const limitsStart = source.indexOf('const getH3ReferenceLimits =');
+const limitsEnd = source.indexOf('const isH3MetadataOnlyUpdate =', limitsStart);
+const readsStart = source.indexOf('  const readAttachments =');
+const readsEnd = source.indexOf('  // --- Upload Handlers ---', readsStart);
+const audioStart = source.indexOf('  const processAudioFiles =');
+const audioEnd = source.indexOf('  const handleAudioFileUpload =', audioStart);
 const modelStart = source.indexOf('  const updateVideoModel =');
 const modelEnd = source.indexOf('  const updateH3Mode =', modelStart);
 assert.ok(modelStart > 0 && modelEnd > modelStart);
@@ -31,26 +37,41 @@ const code = transformSync(`module.exports = env => {
     getPersonDefinitions, getPersonId, removeH3MaxReferenceImages, isH3VideoConfig, isEvoH3, getEvoH3Limits,
     latestConfigRef, enabled, settings, providerRoute, resolveProvider, MAGI2_MODEL, HAPPY_WAN_MODEL, selectHappyWan,
     h3PromptSupported, preEnhancePrompt, maxReferenceVideos, maxReferenceAudios, setAttachmentError, getH3MaxUIState,
-    insertUploadDraftRef, insertSourceUploadRef, getReferenceImageLimit, galleryDropEpochRef } = env;
+    insertUploadDraftRef, insertSourceUploadRef, getReferenceImageLimit, galleryDropEpochRef, galleryDropChainRef,
+    currentDraft, onClearDraft, readFileAsBase64, readAudioDuration } = env;
+  ${source.slice(limitsStart, limitsEnd)}
+  const isMagi2 = false, isHappyWan = false, falCaps = null;
+  const attachLimitsRef = { get current() {
+    const draft = currentDraft();
+    const capacity = isH3VideoConfig ? getH3ReferenceLimits(draft)
+      : { images: getReferenceImageLimit(draft), audios: maxReferenceAudios, videos: maxReferenceVideos };
+    return { ...capacity, epoch: galleryDropEpochRef.current };
+  } };
+  const maxReferenceImages = attachLimitsRef.current.images;
+  const getMimeType = file => file.type, flushSync = apply => apply(), estimateBase64Size = data => data.length;
+  const addAttachmentError = message => setAttachmentError(message);
+  ${source.slice(readsStart, readsEnd)}
+  ${source.slice(audioStart, audioEnd)}
   ${source.slice(modelStart, modelEnd)}
   ${source.slice(start, end)}
   return { clear: handleClearAll, undo: handleUndo, remove: handleRemoveImage, revert: handleRevertEnhancedPrompt,
-    switchToHappyWan: () => updateVideoModel(HAPPY_WAN_MODEL) };
+    switchToHappyWan: () => updateVideoModel(HAPPY_WAN_MODEL), processImageFiles, processAudioFiles };
 };`, { loader: 'ts', format: 'cjs' }).code;
 const mod = { exports: {} };
 new Function('module', code)(mod);
 
-function scenario(initial, provider = initial.videoProvider ?? 'fal') {
+function scenario(initial, provider = initial.videoProvider ?? 'fal', readers = {}) {
   let config = structuredClone(initial), undoStack = [];
   let shown = null;
   const errors = [], limits = { videos: 4, audios: 3 };
   // Also allow the pending upload-invalidation change (#168) to clear its refs.
   const insertUploadDraftRef = { current: { token: {} } }, insertSourceUploadRef = { current: null };
+  const galleryDropEpochRef = { current: 0 }, galleryDropChainRef = { current: Promise.resolve() };
   const api = () => mod.exports({ ...helpers, config, undoStack,
     onChange: update => { config = typeof update === 'function' ? update(config) : update; },
     setUndoStack: update => { undoStack = update(undoStack); },
     setEnhanceError() {}, refInputRef: { current: null },
-    insertUploadDraftRef, insertSourceUploadRef, galleryDropEpochRef: { current: 0 },
+    insertUploadDraftRef, insertSourceUploadRef, galleryDropEpochRef, galleryDropChainRef, currentDraft: () => config, ...readers,
     maxReferenceVideos: limits.videos, maxReferenceAudios: limits.audios, setAttachmentError: update => { shown = typeof update === 'function' ? update(shown) : update; errors.push(shown); },
     latestConfigRef: { current: config }, enabled: model => model === helpers.HAPPY_WAN_MODEL,
     settings: { preferences: {} }, providerRoute: { provider, available: { fal: true } },
@@ -60,6 +81,7 @@ function scenario(initial, provider = initial.videoProvider ?? 'fal') {
   });
   return { clear: () => api().clear(), undo: () => api().undo(), remove: id => api().remove(id),
     switchToHappyWan: () => api().switchToHappyWan(),
+    images: files => api().processImageFiles(files), audio: files => api().processAudioFiles(files),
     revert: () => api().revert(), shown: () => shown, setShown: value => { shown = value; }, state: () => config, entries: () => undoStack,
     change: update => { config = update(config); }, limits, errors };
 }
@@ -183,6 +205,63 @@ test('later attachments cannot make Undo exceed the current media limit or consu
 
 const images = count => Array.from({ length: count }, (_, index) => image(`image-${index}`));
 const clips = (kind, count) => Array.from({ length: count }, (_, index) => ({ id: `${kind}-${index}`, url: `https://media.invalid/${kind}-${index}` }));
+
+test('Clear and Undo cannot resurrect pending reads or revoke a newer audio reference', async t => {
+  const gate = Promise.withResolvers(), imageStarted = Promise.withResolvers();
+  let abandoned;
+  const f = scenario(base, 'fal', {
+    readFileAsBase64: async () => { imageStarted.resolve(); await gate.promise; return 'late'; },
+    readAudioDuration: async url => { abandoned = url; await gate.promise; return 5; },
+  });
+  const pending = [f.images([new File(['image'], 'late.png', { type: 'image/png' })]),
+    f.audio([new File(['audio'], 'late.wav', { type: 'audio/wav' })])];
+  await imageStarted.promise;
+  const current = URL.createObjectURL(new Blob(['new']));
+  t.after(() => { URL.revokeObjectURL(current); URL.revokeObjectURL(abandoned); });
+  f.clear();
+  f.change(draft => ({ ...draft, referenceAudios: [{ id: 'new', url: current }] }));
+  f.undo();
+  gate.resolve();
+  await Promise.all(pending);
+  assert.deepEqual(f.state().referenceImages, base.referenceImages);
+  assert.deepEqual(f.state().referenceAudios, [...base.referenceAudios, { id: 'new', url: current }]);
+  assert.ok(resolveObjectURL(current));
+  assert.equal(resolveObjectURL(abandoned), undefined);
+});
+
+test('an image finishing after Undo cannot overfill the fal H3 shared reference pool', async () => {
+  const gate = Promise.withResolvers();
+  const initial = { ...base, referenceImages: images(8), referenceVideos: clips('video', 3) };
+  const f = scenario(initial, 'fal', { readFileAsBase64: () => gate.promise });
+  f.clear();
+  const pending = f.images([new File(['image'], 'late.png', { type: 'image/png' })]);
+  f.undo();
+  gate.resolve('late');
+  await pending;
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+  assert.match(f.shown(), /Limit reached: 8 images/);
+});
+
+test('Undo in image mode preserves fal keyframes for the return to video', () => {
+  const h3MaxOptions = { startImageId: 'image-0', middleImageId: 'image-1', endImageId: 'image-2', middleFrameTime: 2 };
+  const initial = { ...base, videoProvider: 'fal', h3MaxOptions, referenceImages: images(3) };
+  const f = scenario(initial);
+  f.clear();
+  f.change(draft => ({ ...draft, mode: 'image' }));
+  f.undo();
+  assert.deepEqual(f.state().h3MaxOptions, h3MaxOptions);
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+});
+
+test('Undo observes the resolved OpenRouter image cap before a saved Seedance route updates', () => {
+  const initial = { ...base, videoModel: 'seedance-2.5', videoProvider: 'evolink', referenceImages: images(10), referenceVideos: [], referenceAudios: [] };
+  const f = scenario(initial, 'openrouter');
+  f.clear();
+  f.undo();
+  assert.equal(f.entries().length, 1);
+  assert.deepEqual(f.state().referenceImages, []);
+  assert.match(f.shown(), /could not undo clear/i);
+});
 
 test('Happy Wan trimming keeps blobs used by pending Clear and older image removal entries', t => {
   const blobUrl = () => {

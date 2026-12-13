@@ -101,7 +101,12 @@ export const getOriginalImagePrompt = (prompt: string, originalPrompt?: string):
     // outer header. Revert should never restore a dangling application footer.
     let outer = start;
     while (outer > 0) {
-      const inner = sourceEnd(text, stop);
+      // A re-used no-text idea may still have its own policy here, or just
+      // the line breaks left when dispatch moved that policy to the end.
+      let innerEnd = stop;
+      while (text.endsWith('\n\n', innerEnd)) innerEnd -= 2;
+      if (text.endsWith(noTextEnding, innerEnd)) innerEnd -= noTextEnding.length;
+      const inner = sourceEnd(text, innerEnd);
       if (inner < 0) break;
       outer = text.lastIndexOf(sourceHeader, outer - 1);
       if (outer < 0) break;

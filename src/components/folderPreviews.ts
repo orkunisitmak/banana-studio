@@ -32,7 +32,7 @@ const indexPreviewFolders = (folders: Folder[], images: GeneratedMedia[]) => {
     if (media.isLoading || media.error || (media.status && media.status !== 'completed') ||
       !(media.url?.trim() || media.thumbnailUrl?.trim())) continue;
     const previous = newest.get(media.id);
-    if (previous === undefined || media.createdAt > images[previous].createdAt) newest.set(media.id, i);
+    if (previous === undefined || Number(media.createdAt) > Number(images[previous].createdAt)) newest.set(media.id, i);
   }
   for (const i of newest.values()) {
     const folderId = images[i].folderId;

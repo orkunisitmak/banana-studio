@@ -106,6 +106,42 @@ test('only missing uploads are replaced and restarting the lifetime requires a s
   assert.equal(await request(), 'file-3');
 });
 
+test('after sleep a new batch does not join an overdue upload or lose its own reservation', async t => {
+  let now = 0, uploads = 0;
+  t.mock.method(Date, 'now', () => now);
+  const started = Promise.withResolvers(), old = Promise.withResolvers(), fresh = Promise.withResolvers();
+  const send = createReferenceUploader(async () => {
+    if (++uploads === 1) { started.resolve(); return old.promise; }
+    return fresh.promise;
+  });
+  const request = () => send('YWJj', 'image/jpeg', 'ref', 'alice');
+  const expired = assert.rejects(request(), { name: 'TimeoutError' });
+  await started.promise;
+  now += lifetime; // The clock advanced without any timer callbacks.
+  const replacement = request();
+  old.resolve('stale');
+  await expired;
+  const concurrent = request();
+  fresh.resolve('new');
+  assert.deepEqual(await Promise.all([replacement, concurrent]), ['new', 'new']);
+  assert.equal(await request(), 'new');
+  assert.equal(uploads, 2);
+});
+
+test('a missing-object reply received after sleep cannot start an obsolete replacement upload', async t => {
+  let now = 0, uploads = 0;
+  t.mock.method(Date, 'now', () => now);
+  const send = createReferenceUploader(async () => `file-${++uploads}`, async () => {
+    now += lifetime;
+    throw new MediaAccessError({ status: 404 });
+  });
+  const request = () => send('YWJj', 'image/jpeg', 'ref', 'alice');
+  await request();
+  await assert.rejects(request(), { name: 'TimeoutError' });
+  assert.equal(uploads, 1);
+  assert.equal(await request(), 'file-2');
+});
+
 test('stalled authorization expires without letting a late missing response start an upload', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const started = Promise.withResolvers(), stale = Promise.withResolvers();

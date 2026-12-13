@@ -41,7 +41,7 @@ const getImageSession = async (): Promise<Session> => {
   return session;
 };
 
-const assertImageSession = async (userId: string | undefined): Promise<void> => {
+const assertImageSession = async (userId: string): Promise<void> => {
   const session = await getSession();
   if (!session || session.user?.id !== userId) throw new Error('Session changed. Sign in again to continue.');
 };
@@ -54,7 +54,7 @@ export const recoverOpenAIImage = async (media: GeneratedMedia): Promise<Generat
     body: JSON.stringify({ id: media.id }),
   });
   const data = await response.json().catch(() => null);
-  await assertImageSession(session.user?.id);
+  await assertImageSession(session.user.id);
   if (!response.ok || !data?.url) throw new Error(data?.error || 'Saved image recovery failed. Try again shortly.');
   return { ...media, ...data.metadata, url: data.url, storagePath: data.storagePath, status: 'completed', error: undefined, isLoading: false, imageProgress: undefined };
 };
@@ -64,14 +64,15 @@ const activeImageJobs = new Map<string, Promise<GeneratedMedia>>();
 
 /** Only polls saved state; never resubmits a paid Images API request. */
 export const resumeOpenAIImage = async (
-  pending: GeneratedMedia, onProgress?: (progress: number) => void, onStage?: ImageGenerationContext['onStage'],
+  pending: GeneratedMedia, onProgress?: (progress: number) => void, onStage?: ImageGenerationContext['onStage'], owner?: string,
 ): Promise<GeneratedMedia> => {
   // The UI observer must never interrupt recovery of an already accepted job.
   // In particular, resumeOpenAIImage is also called directly after a page reload.
   const notifyStage = createImageStageNotifier(onStage);
-  let session: Session;
-  for (let attempt = 1; ; attempt++) {
-    try { session = await getImageSession(); break; }
+  // Only a fresh page load needs to establish an owner. Never adopt a new
+  // account between enqueue acknowledgement and the first saved-row read.
+  for (let attempt = 1; !owner; attempt++) {
+    try { owner = (await getImageSession()).user.id; }
     catch (error) {
       if (!isTransientReadError(error)) throw error;
       await new Promise(resolve => setTimeout(resolve, Math.min(30_000, attempt * 3000)));
@@ -84,9 +85,9 @@ export const resumeOpenAIImage = async (
   for (;;) {
     let saved: GeneratedMedia | null;
     try {
-      await assertImageSession(session.user?.id);
+      await assertImageSession(owner);
       saved = await getImageById(pending.id, undefined, { requireRemote: true });
-      await assertImageSession(session.user?.id);
+      await assertImageSession(owner);
       readFailures = 0;
     } catch (error) {
       if (!isTransientReadError(error)) throw error;
@@ -125,7 +126,6 @@ export const generateOpenAIImage = async (
 ): Promise<GeneratedMedia> => {
   if (config.imageModel !== SEEDREAM_MODEL && config.imageModel !== NANO_BANANA_3_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(config.imageModel)) throw new Error('Unsupported image model.');
   config = structuredClone(config);
-  config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
   if (config.referenceImages?.some(ref => typeof ref.data !== 'string' || !ref.data.trim())) throw new Error('A reference image is missing its source data. Attach it again.');
   const imageOperation = getImageOperation(config);
   const nb3Options = config.imageModel === NANO_BANANA_3_MODEL ? normalizeNanoBanana3Options(config.nanoBanana3Options, config) : undefined;
@@ -150,6 +150,7 @@ export const generateOpenAIImage = async (
   if (existingJob) return existingJob;
   const notifyStage = createImageStageNotifier(context?.onStage);
   const work = (async () => {
+    config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
     const pending: GeneratedMedia = { id, url: '', prompt: config.prompt, originalPrompt: config.originalPrompt,
       createdAt: Date.now(), imageQueue: { version: 1, queuedAt: Date.now() }, imageStage: 'queued', status: 'pending',
       mediaType: 'image', imageModel: config.imageModel, aspectRatio: config.aspectRatio, resolution: config.resolution,
@@ -179,18 +180,19 @@ export const generateOpenAIImage = async (
       } catch {
         // The enqueue transaction may have committed. Reconnect to its saved ID;
         // neither this request nor a page reload may create another generation.
-        await assertImageSession(owner);
         return pending;
       }
       const data = await response.json().catch(() => null);
-      await assertImageSession(owner);
       if (response.status === 202 && data?.durable === true && data.id === id) return pending;
       // A 202 whose body could not be read (e.g. the timeout fired mid-body) was still accepted.
-      if ((!data && (response.status === 202 || response.status >= 500)) || data?.code === 'QUEUE_STATE_UNKNOWN' || (response.status === 409 && data?.code === 'GENERATION_EXISTS')) return pending;
+      // Existing queue jobs return 202. A 409 is a conflicting gallery row,
+      // not evidence of a saved job that this submission can poll.
+      if ((!data && (response.status === 202 || response.status >= 500)) || data?.code === 'QUEUE_STATE_UNKNOWN') return pending;
+      await assertImageSession(owner);
       throw new Error(data?.error || `Image queue request failed (${response.status}). Check the gallery before submitting again.`);
     }, () => notifyStage('preparing'));
     notifyStage('queued');
-    return resumeOpenAIImage(accepted, onProgress, notifyStage);
+    return resumeOpenAIImage(accepted, onProgress, notifyStage, owner);
   })();
   activeImageJobs.set(jobKey, work);
   try { return await work; } finally { activeImageJobs.delete(jobKey); }

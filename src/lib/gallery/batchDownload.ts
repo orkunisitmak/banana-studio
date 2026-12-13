@@ -44,28 +44,44 @@ export const collectBatchDownload = async (
   responseTimeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<{ files: BatchDownloadFile[]; failed: number }> => {
   const byId = indexBatchItems(media, item => item.id);
+  const renew = async (source: string) => {
+    const renewal = createTaskDeadline(renewTimeoutMs);
+    try { return await waitForTask(refreshUrl(source), renewal.signal); }
+    catch { return source; }
+    finally { renewal.dispose(); }
+  };
+  const requestMedia = async (url: string) => {
+    // Bound the wait for headers without imposing a deadline on large bodies.
+    const request = createTaskDeadline(responseTimeoutMs);
+    try {
+      const response = await waitForTask(fetcher(url, { signal: request.signal }), request.signal);
+      // The blob reader rejects HTTP errors without consuming their bodies.
+      if (!response.ok) void response.body?.cancel().catch(() => {});
+      return response;
+    } finally {
+      request.dispose();
+    }
+  };
   const collectItem = async (id: string): Promise<BatchDownloadFile[]> => {
     const item = byId.get(id);
-    if (!item?.url) throw new Error('This item is not available.');
+    if (!item) throw new Error('This item is not available.');
     const load = async (source: string) => {
-      let url = source;
-      if (item.mediaType !== 'video') {
-        const renewal = createTaskDeadline(renewTimeoutMs);
-        try { url = await waitForTask(refreshUrl(source), renewal.signal); } catch { /* Keep the existing link. */ } finally { renewal.dispose(); }
-      }
-      // Bound the wait for headers without imposing a deadline on large bodies.
-      const request = createTaskDeadline(responseTimeoutMs);
-      let response: Response;
-      try {
-        response = await waitForTask(fetcher(url, { signal: request.signal }), request.signal);
-      } finally {
-        request.dispose();
+      if (!source?.trim()) throw new Error('This file is not available.');
+      const video = item.mediaType === 'video';
+      let response = await requestMedia(video ? source : await renew(source));
+      // A video link can expire while queued behind other large downloads.
+      if (video && (response.status === 400 || response.status === 401 || response.status === 403)) {
+        const fresh = await renew(source);
+        if (fresh !== source) response = await requestMedia(fresh);
       }
       const blob = await readMediaDownloadBlob(response);
       if (!blob.size) throw new Error('The download was empty.');
       return blob;
     };
     const nb3Result = item.nanoBanana3Result;
+    if (nb3Result && (nb3Result.mode === 'svg-layering' || nb3Result.svg) && !nb3Result.svg?.url) {
+      throw new Error('The vector file is missing.');
+    }
     if (nb3Result && (nb3Result.images.length > 0 || nb3Result.svg?.url)) {
       const files: BatchDownloadFile[] = [], names: string[] = [];
       for (const [index, image] of nb3Result.images.entries()) {
@@ -92,6 +108,7 @@ export const collectBatchDownload = async (
       return files;
     }
     const result = item.seedreamResult;
+    if (result?.layers && result.layers.length !== result.images.length) throw new Error('The layer list is incomplete.');
     if (!result?.images.length) {
       const blob = await load(item.url);
       return [{ name: `banana-${id}.${originalDownloadExtension(item, blob.type)}`, blob }];

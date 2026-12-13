@@ -6,16 +6,18 @@ import { fileURLToPath } from 'node:url';
 // A minimal hook renderer, as in gallery-image-zoom.test.mjs: state slots, effects after render, re-render on change.
 const react = `const R=()=>globalThis.__renderer;export const useState=v=>R().useState(v),useRef=v=>R().useRef(v),useEffect=(f,d)=>R().useEffect(f,d),useCallback=(f,d)=>R().useMemo(()=>f,d),useMemo=(f,d)=>R().useMemo(f,d);
   const h=(type,props,...children)=>({type,props:{...props,children}});export default {createElement:h,Fragment:'Fragment'};`;
-const youtube = `export const isYouTubeConfigured=async()=>globalThis.__configured?globalThis.__configured():true;export const detectInputType=raw=>({kind:'channel',raw});
+const root = fileURLToPath(new URL('..', import.meta.url));
+const youtube = `export { detectInputType } from './src/services/youtubeService.ts';
+  export const isYouTubeConfigured=async()=>globalThis.__configured?globalThis.__configured():true;
   export const resolveChannel=async input=>({id:'UC'+input,title:'Channel '+input,thumbnailUrl:'',uploadsPlaylistId:'UU'+input});
-  export const getVideoInfo=async()=>{throw new Error('unused')};
+  export const getVideoInfo=async id=>({id,title:'Episode '+id,channelTitle:'Sample',publishedAt:'2026-01-01',viewCount:1,durationSeconds:60});
   const gate=list=>playlist=>new Promise((resolve,reject)=>globalThis.__requests[list].push({playlist,resolve,reject}));
   export const getTopPerformingVideos=gate('top'),getLatestVideos=gate('latest');
   export const downloadThumbnail=async(...args)=>globalThis.__download ? globalThis.__download(...args) : ({});export const formatViewCount=String,formatDuration=String;`;
-const compiled = await build({entryPoints:['src/components/YouTubeChannelRef.tsx'],absWorkingDir:fileURLToPath(new URL('..',import.meta.url)),bundle:true,write:false,format:'esm',platform:'node',jsx:'automatic',logLevel:'silent',
+const compiled = await build({entryPoints:['src/components/YouTubeChannelRef.tsx'],absWorkingDir:root,bundle:true,write:false,format:'esm',platform:'node',jsx:'automatic',logLevel:'silent',
   plugins:[{name:'fixture',setup(b){
-    b.onResolve({filter:/^(react|react\/jsx-runtime|react-dom|lucide-react)$|\/(youtubeService|youtubeBriefService)$/},args=>({path:args.path.split('/').at(-1),namespace:'fixture'}));
-    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({loader:'js',contents:({react,'jsx-runtime':'export const jsx=(type,props)=>({type,props}),jsxs=jsx,Fragment="Fragment";',
+    b.onResolve({filter:/^(react|react\/jsx-runtime|react-dom|lucide-react)$|\/(youtubeService|youtubeBriefService|authService)$/},args=>({path:args.path.split('/').at(-1),namespace:'fixture'}));
+    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({loader:'js',resolveDir:root,contents:({react,authService:'export const supabase=null;','jsx-runtime':'export const jsx=(type,props)=>({type,props}),jsxs=jsx,Fragment="Fragment";',
       'react-dom':'export const createPortal=x=>x;','lucide-react':'export const Youtube="i",Loader2="i",X="i",Search="i",TrendingUp="i",Clock="i",Check="i",Eye="i",Download="i",AlertCircle="i",Sparkles="i";',
       youtubeService:youtube,youtubeBriefService:'export const analyzeYouTubeVideo=async()=>{throw new Error("unused")};'})[args.path]}));
   }}]});
@@ -46,6 +48,58 @@ const mount = props => {
   return { settle, click, type, nodes, text: () => text(tree), update: values => { Object.assign(props, values); render(); }, unmount: () => { destroyed = true; slots.forEach(slot => slot?.cleanup?.()); } };
 };
 const videos = (channel, count) => Array.from({ length: count }, (_, i) => ({ id: `${channel}${i}`, title: `${channel} video ${i}`, publishedAt: '2026-01-01', thumbnailUrl: `${channel}${i}`, viewCount: 1, likeCount: 0, duration: 60 }));
+
+const openLookup = async t => {
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800 };
+  const ui = mount({ onAddReferences() {}, onPrepareBrainstorm() {}, draftKey: 'k', remainingSlots: 14 });
+  t.after(ui.unmount);
+  await ui.click('YT');
+  return ui;
+};
+
+const videoId = 'A9_az-04bCd';
+const channelId = `UC${'a'.repeat(22)}`;
+
+test('pasted public video links open the same episode, while channel tabs still offer cover browsing', async t => {
+  const ui = await openLookup(t);
+  for (const link of [
+    `  HTTPS://WWW.YOUTUBE.COM/watch?list=sample&v=${videoId}&t=12  `,
+    `music.youtube.com/watch/?v=${videoId}`,
+    `m.youtube.com/shorts/${videoId}?si=sample`,
+    `https://youtu.be/${videoId}#t=12`,
+    `youtube.com/live/${videoId}/`,
+    `www.youtube-nocookie.com/embed/${videoId}?start=12`,
+  ]) {
+    await ui.type(link); await ui.click('Look up YouTube link');
+    assert.ok(ui.text().includes(`Episode ${videoId}`), link);
+    await ui.click('Use a different URL');
+  }
+  for (const link of [`youtube.com/@çağrı/shorts?v=${videoId}`, `https://youtube.com/channel/${channelId}/videos`, 'sample.studio']) {
+    await ui.type(link); await ui.click('Look up YouTube link');
+    assert.match(ui.text(), /Browse & Pick/, link);
+    await ui.click('Change');
+  }
+});
+
+test('invalid video and channel routes never open a different episode or fall back to a handle', async t => {
+  const ui = await openLookup(t);
+  for (const link of [
+    `https://youtube.com.example.org/watch?v=${videoId}`,
+    `https://example.org@youtube.com/watch?v=${videoId}`,
+    `https://youtube.com@other.example/@sample`,
+    `ftp://youtube.com/watch?v=${videoId}`,
+    `youtube.com/watch?v=${videoId}&v=bbbbbbbbbbb`,
+    `youtube.com/shorts/${videoId}x`,
+    `youtube.com/embed/${videoId}.html`,
+    `youtu.be/${videoId}/extra`,
+    `youtube.com/channel/${channelId}!`,
+    'youtube.com/channel/UCshort', 'youtube.com/embed', 'youtube.com/channel', 'youtube-nocookie.com',
+  ]) {
+    await ui.type(link); await ui.click('Look up YouTube link');
+    assert.match(ui.text(), /Could not recognize this URL/, link);
+  }
+});
 
 const modes = { top: 'Top Performing', latest: 'Browse & Pick' };
 test('a failed availability check started before opening is retried while the panel stays open', async t => {

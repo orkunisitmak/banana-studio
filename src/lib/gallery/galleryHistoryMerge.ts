@@ -8,7 +8,12 @@ const renewLinks = (visible: GeneratedMedia, row: GeneratedMedia): GeneratedMedi
   const sameThumbnail = visible.thumbnailPath ? visible.thumbnailPath === row.thumbnailPath : !visible.thumbnailUrl;
   const url = row.url || visible.url;
   const thumbnailUrl = (sameThumbnail && row.thumbnailUrl) || visible.thumbnailUrl;
-  return url === visible.url && thumbnailUrl === visible.thumbnailUrl ? visible : { ...visible, url, thumbnailUrl };
+  if (url === visible.url && thumbnailUrl === visible.thumbnailUrl) return visible;
+  const renewed = { ...visible, url, thumbnailUrl };
+  // A newly filled private link needs its file identity for the next renewal.
+  if (!visible.url && row.url && row.storagePath) renewed.storagePath = row.storagePath;
+  if (!visible.thumbnailUrl && thumbnailUrl && row.thumbnailPath) renewed.thumbnailPath = row.thumbnailPath;
+  return renewed;
 };
 
 /** Renew only links in the current gallery. Keep local jobs, progress and edits intact. */
@@ -66,9 +71,10 @@ export const mergeLoadedGalleryHistory = (
   };
 
   for (const item of current) {
-    if (shown.has(item.id)) continue;
-    if (item.createdAt >= startedAt) append(item);
-    else shown.set(item.id, item);
+    if (item.createdAt >= startedAt) {
+      // A stale duplicate seen earlier must not displace a live job.
+      if (shown.get(item.id) !== null) append(item);
+    } else if (!shown.has(item.id)) shown.set(item.id, item);
   }
   for (const row of loaded) {
     const visible = shown.get(row.id);

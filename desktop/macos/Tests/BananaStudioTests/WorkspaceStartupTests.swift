@@ -14,6 +14,19 @@ final class WorkspaceStartupTests: XCTestCase {
         XCTAssertFalse(main.isTrusted(by: URL(string: "http://127.0.0.1:49153")))
     }
 
+    func testRecoveryRestoresGalleryWithoutReplayingBootstrapOrLooping() throws {
+        var recovery = WorkspaceRecovery()
+        let page = try XCTUnwrap(URL(string: "http://127.0.0.1:49152/#folder=gallery&image=photo"))
+        let bootstrap = try XCTUnwrap(URL(string: "/local/bootstrap", relativeTo: page)?.absoluteURL)
+        XCTAssertNil(recovery.request(for: bootstrap, now: 0))
+        let request = try XCTUnwrap(recovery.request(for: page, now: 1))
+        XCTAssertEqual(request.url, page)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Banana-Bootstrap"))
+        XCTAssertNil(recovery.request(for: page, now: 2))
+        XCTAssertEqual(recovery.request(for: page, now: 60)?.url, page)
+    }
+
     @MainActor func testOnlyExplicitAcceptanceConfirmsAndClosingWinsOverLateResponses() async {
         _ = NSApplication.shared
         let message = "Delete “Été” permanently?"

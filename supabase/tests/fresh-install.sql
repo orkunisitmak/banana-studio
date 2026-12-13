@@ -395,6 +395,96 @@ RESET ROLE;
 
 -- Exercise the actual worker boundary with a clean per-owner slot count.
 INSERT INTO auth.sessions(id,user_id) VALUES('00000000-0000-4000-8000-0000000000a1','00000000-0000-4000-8000-000000000001');
+
+-- Reproduce a legacy gallery only inside this savepoint. Roll back both the
+-- nullable columns and every job, audit and cooldown before the fresh tests.
+BEGIN;
+SAVEPOINT legacy_gallery;
+ALTER TABLE public.generations ALTER COLUMN metadata DROP NOT NULL, ALTER COLUMN status DROP NOT NULL;
+DO $$
+DECLARE
+  actor uuid := '00000000-0000-4000-8000-000000000001';
+  session uuid := '00000000-0000-4000-8000-0000000000a1';
+  payload jsonb := '{"model":"gpt-image-2.6-sunburst","provider":"openai","prompt":"Cloud","displayPrompt":"Cloud","aspectRatio":"1:1","resolution":"1K"}';
+  token uuid := gen_random_uuid();
+  preparing_token uuid := gen_random_uuid();
+  job_id text;
+  result jsonb;
+BEGIN
+  FOREACH job_id IN ARRAY ARRAY['legacy-recovery','legacy-refusal','legacy-wait','legacy-preparing','legacy-ended','legacy-exhausted'] LOOP
+    PERFORM public.enqueue_image_job(actor,session,job_id,payload,'{}');
+    UPDATE public.generations SET status=NULL,metadata=NULL WHERE id=job_id AND user_id=actor;
+  END LOOP;
+
+  result := public.claim_image_job('legacy-recovery',actor,token);
+  IF public.dispatch_image_job('legacy-recovery',token,'{"generationProvider":"openai"}') IS NOT TRUE THEN
+    RAISE EXCEPTION 'Legacy job could not dispatch: %',result;
+  END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-recovery' AND status='processing'
+      AND metadata @> '{"generationProvider":"openai","imageStage":"generating"}') THEN
+    RAISE EXCEPTION 'NULL gallery metadata swallowed dispatch details';
+  END IF;
+  PERFORM public.finish_openai_request((result->>'audit')::uuid,'rejected',NULL,429);
+  UPDATE public.generations SET status=NULL,metadata='{"keep":true,"error":"stale"}' WHERE id='legacy-recovery';
+  result := public.claim_image_job('legacy-recovery',actor,gen_random_uuid());
+  IF result->>'action' IS DISTINCT FROM 'wait' OR NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-recovery'
+      AND status='pending' AND metadata @> '{"keep":true,"imageStage":"queued","imageQueueWaitReason":"rate"}'
+      AND metadata ? 'imageRateLimitRetryAt' AND NOT metadata ? 'error') THEN
+    RAISE EXCEPTION 'Lost refusal did not restore the legacy queued row: %',result;
+  END IF;
+
+  token := gen_random_uuid();
+  PERFORM public.claim_image_job('legacy-ended',actor,token);
+  UPDATE public.generations SET status='completed',metadata='{"keep":true}' WHERE id='legacy-ended';
+  IF public.dispatch_image_job('legacy-ended',token,NULL) IS NOT FALSE THEN RAISE EXCEPTION 'Completed image dispatched'; END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-ended' AND status='completed' AND metadata='{"keep":true}'::jsonb) THEN
+    RAISE EXCEPTION 'Dispatch changed a completed image';
+  END IF;
+  DELETE FROM public.generations WHERE id='legacy-ended';
+  IF public.dispatch_image_job('legacy-ended',token,NULL) IS NOT FALSE THEN RAISE EXCEPTION 'Deleted image dispatched'; END IF;
+  IF NOT EXISTS(SELECT FROM private.image_jobs WHERE id='legacy-ended' AND state='preparing' AND dispatched_at IS NULL) THEN
+    RAISE EXCEPTION 'A missing processing update committed a dispatch';
+  END IF;
+  UPDATE private.image_jobs SET prepare_attempts=5 WHERE id='legacy-exhausted';
+  result := public.claim_image_job('legacy-exhausted',actor,gen_random_uuid());
+  IF result->>'action' IS DISTINCT FROM 'stop' OR NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-exhausted'
+      AND status='failed' AND metadata ? 'error') THEN RAISE EXCEPTION 'Legacy preparation failure was not saved'; END IF;
+
+  PERFORM public.claim_image_job('legacy-preparing',actor,preparing_token);
+  token := gen_random_uuid();
+  PERFORM public.claim_image_job('legacy-refusal',actor,token);
+  UPDATE public.generations SET metadata='{"keep":true,"imageQueueWaitReason":"rate","imageRateLimitRetryAt":1}' WHERE id='legacy-refusal';
+  IF public.dispatch_image_job('legacy-refusal',token,NULL) IS NOT TRUE THEN RAISE EXCEPTION 'NULL dispatch argument refused'; END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-refusal' AND status='processing'
+      AND metadata='{"keep":true,"imageStage":"generating"}'::jsonb) THEN
+    RAISE EXCEPTION 'NULL dispatch argument lost metadata or kept stale wait details';
+  END IF;
+  UPDATE public.generations SET status=NULL,metadata=NULL WHERE id='legacy-refusal';
+  IF public.defer_refused_image_job('legacy-refusal',token,3600,NULL,'quota') IS NOT TRUE THEN RAISE EXCEPTION 'Legacy refusal failed'; END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-refusal' AND status='pending'
+      AND metadata @> '{"imageStage":"queued","imageQueueWaitReason":"quota"}' AND metadata ? 'imageRateLimitRetryAt')
+    OR NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-wait' AND status='pending' AND metadata->>'imageQueueWaitReason'='quota') THEN
+    RAISE EXCEPTION 'Refusal did not reach legacy gallery rows';
+  END IF;
+
+  UPDATE public.generations SET status=NULL,metadata=NULL WHERE id='legacy-wait';
+  result := public.claim_image_job('legacy-wait',actor,gen_random_uuid());
+  IF result->>'action' IS DISTINCT FROM 'wait' OR NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-wait'
+      AND status='pending' AND metadata->>'imageQueueWaitReason'='quota') THEN
+    RAISE EXCEPTION 'Claim did not restore the legacy cooldown: %',result;
+  END IF;
+  IF public.dispatch_image_job('legacy-preparing',preparing_token,NULL) IS NOT FALSE THEN
+    RAISE EXCEPTION 'NULL dispatch argument bypassed the pinned route cooldown';
+  END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='legacy-preparing' AND status='pending'
+      AND metadata->>'imageQueueWaitReason'='quota' AND metadata ? 'imageRateLimitRetryAt')
+    OR NOT EXISTS(SELECT FROM private.image_jobs WHERE id='legacy-preparing' AND state='queued' AND claim_token IS NULL) THEN
+    RAISE EXCEPTION 'Mid-preparation cooldown lost the legacy retry';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT legacy_gallery;
+COMMIT;
+
 SET ROLE service_role;
 DO $$
 DECLARE

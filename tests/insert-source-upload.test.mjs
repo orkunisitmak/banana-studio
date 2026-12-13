@@ -15,7 +15,7 @@ const clearStart = source.indexOf('  const handleClearAll =');
 const clearHandler = source.slice(clearStart, source.indexOf('  const handleRemoveImage', clearStart));
 const dropStart = source.indexOf('  const handleDrop = async');
 const dropHandler = source.slice(dropStart, source.indexOf('  // --- Prompt Resize Handlers ---', dropStart));
-const code = transformSync(`module.exports = env => { const isMagi2=false,isHappyWan=false,isEvoH3=false,falCaps=null,seedanceLimits=null; const { config, onChange, setAttachmentError, isH3VideoConfig, h3State, currentReferenceVideos, maxReferenceVideos, useRef, useState, useLayoutEffect, useUnloadWarning, promptLoadVersion, uploadReferenceVideo, videoInputRef, attachLimitsRef, flushSync, setUndoStack, getPersonDefinitions, refInputRef, setEnhanceError, draggedRefId, draggedGalleryItem, setIsDragging, setIsDraggingSavedRef, setDraggedGalleryItem, handleAddFromGallery, processImageFiles, processAudioFiles, maxReferenceAudios } = env; ${initialize} ${handlers} ${clearHandler} ${dropHandler}; return { handleVideoFileUpload, handleClearAll, handleDrop, uploadingReferenceVideos }; };`, { loader: 'ts', format: 'cjs' }).code;
+const code = transformSync(`module.exports = env => { const isMagi2=false,isHappyWan=false,isEvoH3=false,falCaps=null,seedanceLimits=null; const { config, onChange, onClearDraft, setAttachmentError, isH3VideoConfig, h3State, currentReferenceVideos, maxReferenceVideos, useRef, useState, useLayoutEffect, useUnloadWarning, promptLoadVersion, uploadReferenceVideo, videoInputRef, attachLimitsRef, flushSync, setUndoStack, getPersonDefinitions, refInputRef, setEnhanceError, draggedRefId, draggedGalleryItem, setIsDragging, setIsDraggingSavedRef, setDraggedGalleryItem, handleAddFromGallery, processImageFiles, processAudioFiles, maxReferenceAudios, galleryVideoDuration } = env; ${initialize} ${handlers} ${clearHandler} ${dropHandler}; return { handleVideoFileUpload, handleClearAll, handleDrop, uploadingReferenceVideos }; };`, { loader: 'ts', format: 'cjs' }).code;
 const mod = { exports: {} }; new Function('module', code)(mod);
 const h3 = await build({ entryPoints: [fileURLToPath(new URL('../src/components/H3MaxSettings.tsx', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
 const { getH3MaxUIState } = await import('data:text/javascript;base64,' + Buffer.from(h3.outputFiles[0].text).toString('base64'));
@@ -25,6 +25,7 @@ const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8
 const templateStart = appSource.indexOf('  const handleSelectTemplate =');
 const templateCode = transformSync(`module.exports = env => {
   const { config, resolveImageModel, getActiveVideoModel, mergePersonReferenceInputs, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, getH3MaxUIState, getReferenceImageLimit, toast } = env;
+  ${source.slice(source.indexOf('const getH3ReferenceLimits ='), source.indexOf('const isH3MetadataOnlyUpdate ='))}
   ${appSource.slice(templateStart, appSource.indexOf('  const displayedMedia', templateStart))}
   return handleSelectTemplate;
 };`, { loader: 'ts', format: 'cjs' }).code;
@@ -32,17 +33,33 @@ const templateMod = { exports: {} }; new Function('module', templateCode)(templa
 
 function scenario(videos = [], mode = 'insert_video', deferred = false, h3 = true, draftMode = 'video') {
   let state = { mode: draftMode, videoModel: h3 ? 'minimax-h3' : 'seedance-2.5', h3MaxMode: mode, prompt: 'Keep my source scene', referenceImages: [], referenceAudios: [], referenceVideos: videos.map(id => ({ id })) }, uploadState = null;
-  const errors = [], requests = [], gates = new Map(), slots = [], updates = [], audioReads = [], videoInput = { value: 'picked' }; let cursor = 0, version = 0, effects = [];
-  const api = (commit = true) => { cursor = 0; effects = []; const handlers = mod.exports({ config: state, onChange: update => { if (deferred) updates.push(update); else state = typeof update === 'function' ? update(state) : update; }, setAttachmentError: value => errors.push(typeof value === 'function' ? value(errors.at(-1)) : value),
+  const errors = [], requests = [], gates = new Map(), slots = [], updates = [], audioReads = [], videoInput = { value: 'picked' }; let cursor = 0, version = 0;
+  const api = (commit = true) => {
+    cursor = 0;
+    const cleanups = [], effects = [];
+    const handlers = mod.exports({ config: state, onChange: update => { if (deferred) updates.push(update); else state = typeof update === 'function' ? update(state) : update; }, setAttachmentError: value => errors.push(typeof value === 'function' ? value(errors.at(-1)) : value),
     isH3VideoConfig: h3, h3State: { mode: state.h3MaxMode }, currentReferenceVideos: state.referenceVideos, maxReferenceVideos: state.h3MaxMode === 'image_to_video' ? 0 : 4,
-    useLayoutEffect: effect => effects.push(effect), useUnloadWarning() {}, useRef: value => { const index = cursor++; return slots[index] ||= { current: value }; }, useState: initial => [uploadState ?? initial, update => { uploadState = update(uploadState ?? initial); }], promptLoadVersion: version,
+    useLayoutEffect(effect, deps) {
+      const index = cursor++, prior = slots[index];
+      if (prior && deps.every((value, i) => Object.is(value, prior.deps[i]))) return;
+      if (prior?.cleanup) cleanups.push(prior.cleanup);
+      effects.push(() => { slots[index] = { deps, cleanup: effect() }; });
+    },
+    useUnloadWarning() {}, useRef: value => { const index = cursor++; return slots[index] ||= { current: value }; }, useState: initial => [uploadState ?? initial, update => { uploadState = update(uploadState ?? initial); }], promptLoadVersion: version,
+    galleryVideoDuration: media => new Promise(resolve => gates.set(media.url, { resolve })),
     draggedRefId: null, draggedGalleryItem: null, setIsDragging() {}, setIsDraggingSavedRef() {}, setDraggedGalleryItem() {}, handleAddFromGallery() {}, processImageFiles: files => new Promise(resolve => gates.set(files[0].name, { resolve })), processAudioFiles(files) { if (draftMode === 'video') throw new Error('Unexpected audio read'); audioReads.push(...files.map(file => file.name)); }, maxReferenceAudios: 3,
     setUndoStack() {}, getPersonDefinitions: () => [], refInputRef: { current: null }, setEnhanceError() {},
     uploadReferenceVideo: file => {
       requests.push(file.name); return new Promise((resolve, reject) => gates.set(file.name, { resolve: () => resolve({ id: file.name }), reject: () => reject(new Error(file.name + ' upload failed')) }));
     }, videoInputRef: { current: videoInput }, attachLimitsRef: { get current() { return { videos: 4, config: state }; } }, flushSync: run => { run(); while (updates.length) { const update = updates.shift(); state = typeof update === 'function' ? update(state) : update; } api(); /* React renders and commits before flushSync returns. */ },
-  }); if (commit) effects.forEach(effect => effect()); return handlers; };
+    });
+    if (commit) { cleanups.forEach(cleanup => cleanup()); effects.forEach(effect => effect()); }
+    return handlers;
+  };
   return { pick: names => api().handleVideoFileUpload({ target: { files: names.map(name => ({ name, size: 1 })) } }),
+    unmount: () => slots.forEach(slot => slot.cleanup?.()),
+    gallery: url => api().handleDrop({ preventDefault() {}, dataTransfer: { files: [], getData: key =>
+      key === 'application/nanogen-media' ? JSON.stringify({ mediaType: 'video', url }) : '' } }),
     drop: names => api().handleDrop({ preventDefault() {}, dataTransfer: { getData: () => '', files: names.map(name => ({ name, size: 1, type: name.endsWith('.png') ? 'image/png' : name.endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4' })) } }),
     discardRender: () => { const previous = state; state = { ...state, videoModel: 'uncommitted-model' }; api(false); state = previous; },
     clear: () => api().handleClearAll(), replaceDraft: () => { state = { ...state, prompt: 'New draft', referenceVideos: [] }; version++; api(); },
@@ -178,6 +195,32 @@ test('applying a template invalidates the pending source through the real App ha
   assert.deepEqual(f.requests, ['old.mp4', 'new.mp4']);
   assert.equal(f.state().prompt, 'Template scene');
   assert.deepEqual(f.state().referenceVideos.map(video => video.id), ['new.mp4']);
+});
+
+test('leaving the composer cannot attach an old Insert or begin its guides in the retained workspace', async () => {
+  const f = scenario();
+  const pending = f.pick(['old.mp4', 'guide.mp4']);
+  f.unmount();
+  f.gates.get('old.mp4').resolve();
+  await tick();
+  f.gates.get('guide.mp4')?.resolve();
+  await pending;
+  assert.deepEqual(f.requests, ['old.mp4']);
+  assert.deepEqual(f.state().referenceVideos, []);
+});
+
+test('a replacement draft retires old gallery drops without blocking new drops behind a duration read', async () => {
+  const f = scenario([], 'reference_to_video');
+  const old = f.gallery('old.mp4');
+  f.replaceDraft();
+  const fresh = f.gallery('fresh.mp4');
+  f.gates.get('fresh.mp4').resolve(5);
+  await tick();
+  assert.deepEqual(f.state().referenceVideos.map(video => video.url), ['fresh.mp4']);
+  f.gates.get('old.mp4').resolve(6);
+  await Promise.all([old, fresh]);
+  assert.deepEqual(f.state().referenceVideos.map(video => video.url), ['fresh.mp4']);
+  assert.equal(f.uploading(), 0);
 });
 
 test('a discarded render cannot invalidate the committed draft upload', async () => {

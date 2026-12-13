@@ -19,6 +19,7 @@ export const getImageCostHistory = async (): Promise<ImageCostSample[]> => {
     openaiImageOptions: row.metadata?.openaiImageOptions,
     imageRequestedSize: row.metadata?.imageRequestedSize,
     imageOutputSize: row.metadata?.imageOutputSize,
+    imageGenerationReferenceIds: row.metadata?.imageGenerationReferenceIds,
     referenceImages: row.reference_images,
     openaiUsage: row.metadata?.openaiUsage,
   }));

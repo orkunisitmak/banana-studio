@@ -10,6 +10,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var updater: SPUStandardUpdaterController?
     private var origin: URL?
     private var confirmation: WorkspaceConfirmation?
+    private var recovery = WorkspaceRecovery()
     private var launchMessage: NSTextField!
     private let placement = WindowPlacementStore(url: WorkspaceProcess.dataDirectory.appendingPathComponent("window-placement.json"))
     private var normalWindowFrame: NSRect?
@@ -95,6 +96,8 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         } catch { let failure = NSAlert(); failure.messageText = "The keys could not be saved or activated."; failure.informativeText = "Unlock your login Keychain and try again. No key value is included in this message."; failure.runModal() }
     }
     private func disconnectWorkspace() {
+        workspace.ready = nil
+        workspace.failed = nil
         origin = nil
         confirmation?.cancel()
     }
@@ -156,7 +159,13 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         dialog.alert.beginSheetModal(for: window) { response in dialog.finish(response) }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
         confirmation?.cancel()
+        guard origin != nil else { return }
+        // Handling termination here takes over WebKit's automatic crash recovery.
+        guard let page = webView.url, allowed(page),
+              let request = recovery.request(for: page, now: ProcessInfo.processInfo.systemUptime),
+              webView.load(request) != nil else { showFailure(); return }
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard frame.isMainFrame, allowed(frame.request.url) else { completionHandler(nil); return }
@@ -167,6 +176,18 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let panel = NSSavePanel(); panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.url : nil) }
+    }
+}
+
+struct WorkspaceRecovery {
+    private var lastAttempt: TimeInterval?
+
+    mutating func request(for workspacePage: URL, now: TimeInterval) -> URLRequest? {
+        // Restore the gallery hash with the existing session cookie. Don't replay
+        // a bootstrap or API request, or keep restarting a crashing page.
+        guard workspacePage.path == "/", lastAttempt.map({ now - $0 >= 30 }) ?? true else { return nil }
+        lastAttempt = now
+        return URLRequest(url: workspacePage)
     }
 }
 

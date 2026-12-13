@@ -4,8 +4,15 @@ import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const compiled = await build({ entryPoints: ['src/lib/gallery/batchDownload.ts'], absWorkingDir: fileURLToPath(new URL('..', import.meta.url)), bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
-const { collectBatchDownload, describeBatchDownloadFailure } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const compiled = await build({
+  stdin: {
+    contents: `export * from './src/lib/gallery/batchDownload.ts';
+      export { loadManifestMedia } from './src/lib/gallery/batchManifest.ts';`,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+  },
+  bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent',
+});
+const { collectBatchDownload, describeBatchDownloadFailure, loadManifestMedia } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
 const media = [
   { id: 'a', url: 'https://cdn/a', mediaType: 'image' },
@@ -75,6 +82,56 @@ test('empty responses discard only the affected items, including incomplete laye
   });
   assert.equal(failed, 4);
   assert.deepEqual(files.map(file => file.name), ['banana-ok.png']);
+});
+
+test('a detail read without a signed URL can reuse the displayed file but not a replaced one', async () => {
+  const ids = ['same', 'changed'];
+  const index = ids.map(id => ({ id, url: id, storagePath: `${id}.png`, status: 'completed' }));
+  const details = await loadManifestMedia(ids, index, async id => ({
+    id, url: '', storagePath: 'same.png', status: 'completed', prompt: 'full details',
+  }));
+  const { files, failed } = await collectBatchDownload(ids, details.map(entry => entry.media), fetcher);
+  assert.deepEqual(files.map(file => file.name), ['banana-same.jpg']);
+  assert.equal(failed, 1);
+  assert.deepEqual([details[0].source, details[0].media.prompt], ['record', 'full details']);
+});
+
+test('archive outputs need their own links, not a separate gallery preview link', async () => {
+  const image = { url: 'image.png' };
+  const rows = [
+    { id: 'vector', url: '', nanoBanana3Result: { mode: 'svg-layering', images: [], svg: { url: 'v.svg' } } },
+    { id: 'layers', url: '', seedreamResult: { images: [image], layers: [{ image }] } },
+    { id: 'broken-vector', url: 'preview', nanoBanana3Result: { mode: 'svg-layering', images: [image], svg: { url: '' } } },
+    { id: 'missing-layer', url: 'preview', seedreamResult: { images: [image], layers: [{ image }, { image }] } },
+    { id: 'blank', url: 'preview', seedreamResult: { images: [{ url: '' }] } },
+  ];
+  const requested = [];
+  const { files, failed } = await collectBatchDownload(rows.map(row => row.id), rows, async url => {
+    requested.push(url);
+    return new Response('file', { headers: { 'content-type': url === 'v.svg' ? 'image/svg+xml' : 'image/png' } });
+  });
+  assert.equal(failed, 3);
+  assert.deepEqual(requested.sort(), ['image.png', 'v.svg']);
+  assert.deepEqual(files.map(file => file.name), [
+    'banana-vector/vector.svg', 'banana-vector/manifest.json', 'banana-layers/0.png', 'banana-layers/manifest.json',
+  ]);
+});
+
+test('HTTP errors release unread bodies and an expired queued video gets one new link', async () => {
+  const ids = ['a', 'b', 'c', 'd', 'expired', 'missing'];
+  const rows = ids.map(id => ({ id, url: id, mediaType: 'video' }));
+  const cancelled = [], renewed = [];
+  const { files, failed } = await collectBatchDownload(ids, rows, async url => {
+    if (url === 'expired' || url === 'missing') {
+      return new Response(new ReadableStream({ cancel() { cancelled.push(url); } }), { status: url === 'expired' ? 400 : 404 });
+    }
+    return new Response(url, { headers: { 'content-type': 'video/mp4' } });
+  }, async url => { renewed.push(url); return 'fresh'; });
+  assert.deepEqual(cancelled.sort(), ['expired', 'missing']);
+  assert.deepEqual(renewed, ['expired']);
+  assert.equal(failed, 1);
+  assert.equal(files.at(-1).name, 'banana-expired.mp4');
+  assert.equal(await files.at(-1).blob.text(), 'fresh');
 });
 
 test('items missing from the loaded list count as failed', async () => {

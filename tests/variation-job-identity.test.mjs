@@ -12,11 +12,14 @@ const stubs = {
   storageService: 'export const getImageById=async id=>globalThis.__variationJobs.rows.get(id); export const uploadBase64ToPublicUrl=async()=>{throw new Error("No references expected")}; export const refreshMediaAccessUrl=async url=>url;',
 };
 const pattern = new RegExp(`/(${Object.keys(stubs).join('|')})$`);
-const bundle = await build({ entryPoints: ['src/services/openaiImageService.ts'], absWorkingDir: fileURLToPath(new URL('..', import.meta.url)), bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'variation-backend', setup(b) {
+const bundle = await build({ stdin: { contents: `
+  export { generateOpenAIImage } from './src/services/openaiImageService';
+  export { mergeRecreateMedia } from './src/lib/gallery/recreateDraft';
+`, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'variation-backend', setup(b) {
   b.onResolve({ filter: pattern }, args => ({ path: args.path.match(pattern)[1], namespace: 'fixture' }));
   b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: stubs[args.path] }));
 } }] });
-const { generateOpenAIImage } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const { generateOpenAIImage, mergeRecreateMedia } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 // Keep the actual App handler and the actual enqueue/deduplication/queue code.
 const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = source.indexOf('  const handleGenerateVariation = async');
@@ -24,14 +27,14 @@ const end = source.indexOf('  // The limit is checked', start);
 const compiled = transformSync(`module.exports = env => {
   const SEEDREAM_MODEL='seedream-5.5', isOpenAIImageModel=m=>m==='gpt-image-2.6-sunburst', ownImageJobsRef={current:new Set()},
     selectProvider=async()=>"openai", getImageOperation=()=>"generate", resolveImageDraft=c=>c;
-  const { config, currentFolderId, toast, resolveImageModel, getImageById, resolveTextModelPreferences, generatePromptVariation,
+  const { config, currentFolderId, toast, resolveImageModel, getImageById, mergeRecreateMedia, resolveTextModelPreferences, generatePromptVariation,
     createPromptPreparation, DEFAULT_VIDEO_MODEL, getOpenAIImageOptions, getOpenAIImageSize,
     setGeneratedMedia, setActiveRequests, prepareProtectedImageSource, generateMedia, finishProtectedImageEdit,
     assertWorkspaceSession, saveImage, mergeSavedMedia, parseErrorMessage } = env;
   ${source.slice(source.indexOf('  const runImageGeneration ='), source.indexOf('  const handleGenerate = async'))}
   ${source.slice(start,end)}; return handleGenerateVariation;
 };`, { loader: 'ts', format: 'cjs' }).code;
-function setup(t, failPrompt) {
+function setup(t, failPrompt, getImageById = async () => assert.fail('No missing references')) {
   fixture.rows = new Map(); let media = [], active = 0, toastId = 0;
   const requests = [], errors = [], calls = { loading: 0, prompt: 0, generate: 0 };
   // Privacy settings can coarsen the browser clock; two independent responses may also settle in one millisecond.
@@ -47,7 +50,7 @@ function setup(t, failPrompt) {
   const mod = { exports: {} }; new Function('module', compiled)(mod);
   const handler = mod.exports({ config: { imageModel: 'gpt-image-2.6-sunburst' }, currentFolderId: 'folder',
     toast: { loading: () => (calls.loading++, ++toastId), updateToast() {}, dismissToast() {}, success() {}, error: (...args) => errors.push(args) },
-    resolveImageModel: value => value, getImageById: async () => assert.fail('No missing references'),
+    resolveImageModel: value => value, getImageById, mergeRecreateMedia,
     resolveTextModelPreferences: async () => ({ model: 'gpt-6.2-sol' }), generatePromptVariation: async prompt => (calls.prompt++, `Variation of ${prompt}`),
     createPromptPreparation: () => ({ kind: 'variation' }), DEFAULT_VIDEO_MODEL: 'seedance-2.5',
     getOpenAIImageOptions: () => ({}), getOpenAIImageSize: () => '1024x1024',
@@ -59,8 +62,22 @@ function setup(t, failPrompt) {
     parseErrorMessage: error => ({ title: 'Generation failed', message: error.message }),
   });
   const original = prompt => ({ id: prompt, prompt, mediaType: 'image', aspectRatio: '1:1', resolution: '1K', imageModel: 'gpt-image-2.6-sunburst', referenceImages: [] });
-  return { run: prompt => handler(original(prompt)), runVideo: id => handler({ ...original(id), mediaType: 'video', videoModel: 'seedance-2.5' }), calls, requests, errors, media: () => media, active: () => active };
+  return { run: (prompt, patch) => handler({ ...original(prompt), ...patch }), runVideo: id => handler({ ...original(id), mediaType: 'video', videoModel: 'seedance-2.5' }), calls, requests, errors, media: () => media, active: () => active };
 }
+test('variation refuses a partial reference manifest before asking either provider', async t => {
+  const kept = { id: 'kept', data: 'data:image/png;base64,eA==', mimeType: 'image/png' };
+  const reads = [];
+  const f = setup(t, undefined, async id => {
+    reads.push(id);
+    return { id, imageGenerationReferenceIds: ['kept'], referenceImages: [kept] };
+  });
+  await f.run('portrait', { imageGenerationReferenceIds: ['kept', 'missing'], referenceImages: [kept] });
+  assert.deepEqual(reads, ['portrait']);
+  assert.match(f.errors[0][1], /reference images could not be restored/);
+  assert.equal(f.calls.prompt, 0);
+  assert.equal(f.calls.generate, 0);
+  assert.deepEqual(f.media(), []);
+});
 test('concurrent variations sharing a clock tick enqueue distinct jobs and retain both results', async t => {
   const f = setup(t);
   await Promise.all([f.run('portrait'), f.run('landscape')]);

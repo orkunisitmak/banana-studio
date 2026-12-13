@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 // Auth, routing and storage are local fixtures; reference preparation uses the real cache.
 const stubs = {
-  providerRouting: 'export const selectProvider=async()=>"openai";',
+  providerRouting: 'export const selectProvider=async()=>{globalThis.__enqueueAuth?.onRoute?.();return "openai"};',
   authService: `
     const s={access_token:"t",user:{id:"u1"}};
     export const supabase={auth:{refreshSession:async()=>({data:{session:globalThis.__enqueueAuth.refreshed}})}};
@@ -60,6 +60,38 @@ test('reference preparation requires a stable account id, never just a credentia
   await submit();
   assert.deepEqual(state.uploads, ['alice']);
   assert.equal(post.mock.callCount(), 1);
+});
+
+test('an account switch during provider selection cannot submit the previous draft', async t => {
+  const state = globalThis.__enqueueAuth = { session: { access_token: 'a', user: { id: 'alice' } } };
+  t.after(() => { delete globalThis.__enqueueAuth; });
+  state.onRoute = () => { state.session = { access_token: 'b', user: { id: 'bob' } }; };
+  const run = await generate(respond(202));
+  assert.match(run.error?.message || '', /Session changed/);
+  assert.deepEqual(run.sent, []);
+  assert.deepEqual(run.read, []);
+});
+
+test('an account switch at acknowledgement cannot poll the new gallery for the old job', async t => {
+  const state = globalThis.__enqueueAuth = { session: { access_token: 'a', user: { id: 'alice' } } };
+  t.after(() => { delete globalThis.__enqueueAuth; });
+  globalThis.__imageIds = [];
+  const id = 'accepted-by-alice';
+  const post = t.mock.method(globalThis, 'fetch', respond(202, { id, durable: true }));
+  await assert.rejects(generateOpenAIImage({
+    prompt: 'p', imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K', referenceImages: [],
+  }, 'p', { id, onStage(stage) {
+    if (stage === 'queued') state.session = { access_token: 'b', user: { id: 'bob' } };
+  } }), /Session changed/);
+  assert.equal(post.mock.callCount(), 1);
+  assert.deepEqual(globalThis.__imageIds, []);
+});
+
+test('a non-queue gallery conflict is not mistaken for an accepted image', async () => {
+  const run = await generate(respond(409, { code: 'GENERATION_EXISTS', error: 'This generation could not be queued.' }));
+  assert.match(run.error?.message || '', /could not be queued/);
+  assert.deepEqual(run.sent, [run.id]);
+  assert.deepEqual(run.read, []);
 });
 
 test('an explicit retired GPT model never enqueues a replacement or reconnects to another job', async () => {

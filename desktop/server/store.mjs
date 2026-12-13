@@ -7,7 +7,7 @@ import { WorkspaceQuery } from '../shared/query.mjs';
 
 const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
-const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed')";
+const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed') AND json_extract(payload,'$.userId')=?";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
 const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol']);
 const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
@@ -100,6 +100,7 @@ export class LocalWorkspace {
   #readRecord;
   #writeRecord;
   #idleVersion;
+  #waitingUploads=new Set();
 
   constructor(directory) {
     fs.mkdirSync(directory,{ recursive:true, mode:0o700 }); fs.chmodSync(directory,0o700);
@@ -125,6 +126,7 @@ export class LocalWorkspace {
   get(table,id) { const row=this.#readRecord.get(table,id); return row?JSON.parse(row.payload):null; }
   put(table,id,value) { this.#writeRecord.run(table,String(id),JSON.stringify(value)); }
   #mediaEntry(key) {
+    if(!this.db.isOpen)throw new Error('Local workspace is closed.');
     if(typeof key!=='string'||key.length>800||!key||key.includes('\\')||key.includes('\0'))throw new Error('Invalid media path.');
     const parts=key.split('/');
     if(parts.some(p=>!p||p.startsWith('.')))throw new Error('Invalid media path.');
@@ -143,13 +145,23 @@ export class LocalWorkspace {
   mediaKey(value) { return localMediaKey(value); }
   mediaUrl(key) { this.mediaPath(key);return mediaUrlFor(this.origin,key); }
   #hasMedia(key) { return this.#mediaEntry(key).stat?.isFile() ?? false; }
+  #cancelWaitingUploads(file) {
+    for(const upload of this.#waitingUploads) {
+      if(file!==undefined&&upload.target!==file)continue;
+      this.#waitingUploads.delete(upload);
+      upload.discard();
+    }
+  }
   #removeMedia(keys) {
     const files=keys.map(key=>{
       const {file,stat}=this.#mediaEntry(key);
       if(stat&&!stat.isFile())throw new Error('Invalid media file.');
       return file;
     });
-    for(const file of files)fs.rmSync(file,{force:true});
+    for(const file of files) {
+      fs.rmSync(file,{force:true});
+      this.#cancelWaitingUploads(file);
+    }
   }
   materialize(value) { if(typeof value==='string'){const key=this.mediaKey(value);return key?this.mediaUrl(key):value;}if(Array.isArray(value))return value.map(v=>this.materialize(v));if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,this.materialize(v)]));return value; }
   async upload(key,bytes,options={}) {
@@ -165,12 +177,30 @@ export class LocalWorkspace {
     for(let attempt=1;;attempt++) {
       if(attempt>1&&!options.upsert&&fs.existsSync(target)){discard();return fail('Media already exists.','23505');}
       try{fs.renameSync(temp,target);break;}
-      catch(error){if(attempt<10&&['EPERM','EACCES','EBUSY'].includes(error.code)){await new Promise(resolve=>setTimeout(resolve,attempt*50));continue;}discard();throw error;}
+      catch(error) {
+        if(attempt>=10||!['EPERM','EACCES','EBUSY'].includes(error.code)){discard();throw error;}
+        // Removal or shutdown during the wait must not leave a temp file or
+        // let a delayed rename recreate a deleted object.
+        const pending={target,discard};
+        this.#waitingUploads.add(pending);
+        await new Promise(resolve=>setTimeout(resolve,attempt*50));
+        if(!this.#waitingUploads.delete(pending))return {data:null,error:{statusCode:409,message:'Local media upload cancelled.'}};
+      }
     }
     return {data:{path:key},error:null};
   }
   storage() { return { upload:async(key,data,options)=>this.upload(key,Buffer.isBuffer(data)?data:Buffer.from(await data.arrayBuffer()),options),
-    download:async key=>{try{return {data:new Blob([fs.readFileSync(this.mediaPath(key))]),error:null};}catch{return {data:null,error:{statusCode:404,message:'Local media not found.'}};}},
+    download:async key=>{
+      try {
+        const {file,stat}=this.#mediaEntry(key);
+        if(stat?.isFile())return {data:new Blob([fs.readFileSync(file)]),error:null};
+      } catch(error) {
+        // Strict archive recovery treats 404 as definitive absence. A busy
+        // file or an I/O error must leave the paid job observable for retry.
+        if(error.code&&error.code!=='ENOENT')return {data:null,error:{statusCode:503,message:'Local media could not be read.'}};
+      }
+      return {data:null,error:{statusCode:404,message:'Local media not found.'}};
+    },
     createSignedUrl:async key=>this.#hasMedia(key)?{data:{signedUrl:mediaUrlFor(this.origin,key)},error:null}:{data:null,error:{statusCode:404,message:'Local media not found.'}},
     createSignedUrls:async keys=>({data:keys.map(key=>{
       const exists=this.#hasMedia(key);
@@ -210,7 +240,8 @@ export class LocalWorkspace {
   }
   #query(plan,operation,filters,order,from,limit) {
     const {table}=plan;
-    let rows;
+    const returning=operation==='select'||plan.returning||plan.single||plan.columns!=null;
+    let columns=plan.columns,rows;
     if(operation==='insert'||operation==='upsert') {
       const values=Array.isArray(plan.value)?plan.value:[plan.value];
       if(values.length>1000)throw new Error('Too many rows.');
@@ -240,10 +271,13 @@ export class LocalWorkspace {
         const page=this.db.prepare(`SELECT id FROM records WHERE collection=?
           AND (? IS NULL OR json_extract(payload,'$.user_id')=?)
           ORDER BY json_extract(payload,'$.created_at') DESC,id LIMIT ? OFFSET ?`);
-        rows=Array.from(page.iterate(table,owner,owner,limit,from),({id})=>this.get(table,id));
+        // Project each record before reading the next one so a page of
+        // summaries never retains a page of embedded reference photos.
+        rows=Array.from(page.iterate(table,owner,owner,limit,from),({id})=>plan.head?null:project(this.get(table,id),columns));
+        columns='*';
         order=[];
         from=0;
-      } else rows=this.#matchingRows(table,filters,plan.or);
+      } else rows=this.#matchingRows(table,filters,plan.or,operation==='delete'&&!returning);
       if(operation==='update') {
         if(!plan.value||typeof plan.value!=='object'||Array.isArray(plan.value))throw new Error('Invalid update.');
         const patch=clone(plan.value);
@@ -261,14 +295,17 @@ export class LocalWorkspace {
     const result={data:null,error:null,...(plan.count?{count}:{})};
     // As in PostgREST, only .select() requests the mutated records. In
     // particular, a bulk delete must not send all removed photos back.
-    if(operation!=='select'&&!plan.returning&&!plan.single&&plan.columns==null)return result;
+    if(!returning)return result;
     if(order.length)rows.sort((a,b)=>{for(const item of order){const x=ownField(a,item.column),y=ownField(b,item.column);if(x!==y)return (x<y?-1:1)*(item.ascending===false?-1:1);}return 0;});
     if(from||limit<count)rows=rows.slice(from,from+limit);
     if(plan.single&&(rows.length>1||(plan.single===true&&!rows.length)))throw Object.assign(new Error('Invalid cardinality.'),{code:'PGRST116'});
-    if(!plan.head)result.data=plan.single?(rows.length?project(rows[0],plan.columns):null):rows.map(row=>project(row,plan.columns));
+    if(!plan.head) {
+      if(columns!==undefined&&columns!=='*')rows=rows.map(row=>project(row,columns));
+      result.data=plan.single?(rows[0]??null):rows;
+    }
     return result;
   }
-  #matchingRows(table,filters,or) {
+  #matchingRows(table,filters,or,idsOnly) {
     let ors;
     if(or) {
       if(typeof or!=='string'||or.length>2000)throw new Error('Invalid filter.');
@@ -290,7 +327,7 @@ export class LocalWorkspace {
     const rows=[];
     for(const {payload} of records) {
       const row=JSON.parse(payload);
-      if(matches(row))rows.push(row);
+      if(matches(row))rows.push(idsOnly?{id:row.id}:row);
     }
     return rows;
   }
@@ -371,9 +408,13 @@ export class LocalWorkspace {
     const version=this.db.prepare('PRAGMA data_version').get().data_version;
     if(version===this.#idleVersion)return [];
     const active=this.db.prepare(`SELECT payload ${ACTIVE_JOBS}`);
-    const jobs=Array.from(active.iterate(),row=>JSON.parse(row.payload));
+    const jobs=Array.from(active.iterate(this.user.id),row=>JSON.parse(row.payload));
     if(!jobs.length)this.#idleVersion=version;
     return jobs;
+  }
+  #jobGeneration(job) {
+    const row=this.get('generations',job.id);
+    return row?.user_id===job.userId?row:null;
   }
   workerRpc(name,a) { return this.#transaction(()=>this.workerOperation(name,a)); }
   workerOperation(name,a) {
@@ -388,9 +429,10 @@ export class LocalWorkspace {
     }
     if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted')this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
     if(name==='enqueue_image_job') {
+      if(a.p_user_id!=null&&a.p_user_id!==this.user.id)return {error:'session'};
       const existing=this.job(a.p_id);
-      if(existing)return {state:existing.state,created:false};
-      if(this.db.prepare(`SELECT 1 ${ACTIVE_JOBS} LIMIT 1 OFFSET 99`).get())return {error:'full'};
+      if(existing)return existing.userId===this.user.id?{state:existing.state,created:false}:{error:'conflict'};
+      if(this.db.prepare(`SELECT 1 ${ACTIVE_JOBS} LIMIT 1 OFFSET 99`).get(this.user.id))return {error:'full'};
       if(this.get('generations',a.p_id))return {error:'exists'};
       const model = a.p_payload.model;
       if (typeof model === 'string' && model.startsWith('gpt-image-') && !isProviderChoice(model,'auto')) throw new Error('Unsupported image model.');
@@ -400,14 +442,15 @@ export class LocalWorkspace {
     }
     if(name==='image_job_outbox')return this.pendingJobs().map(j=>({id:j.id,user_id:j.userId}));
     if(name==='mark_image_job_published')return true;
-    const job=this.job(a.p_id);if(!job)return name==='claim_image_job'?{action:'stop'}:false;
+    const job=this.job(a.p_id);
+    if(!job||job.userId!==this.user.id||(a.p_user_id!=null&&a.p_user_id!==job.userId))return name==='claim_image_job'?{action:'stop'}:false;
     if(name==='claim_image_job') {
       if(['completed','failed'].includes(job.state))return {action:'stop'};
       const audit=job.audit&&this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(job.audit),entry=audit&&JSON.parse(audit.payload);
+      const row=this.#jobGeneration(job);
       if(job.dispatchedAt) {
         // Same as the database: only a provider 429 whose deferral was lost is
         // requeued. Any other dispatch is observed and never submitted again.
-        const row=this.get('generations',job.id);
         if(entry?.state==='rejected'&&entry.status===429&&row?.status!=='completed') {
           job.dispatchedAt=null;job.state='queued';job.claim=null;job.audit=null;job.retryAt=Date.now()+60_000;this.job(job.id,job);
           if(row)this.put('generations',job.id,{...row,status:'pending',metadata:{...row.metadata,error:undefined,imageStage:'queued',imageJobState:'queued'}});
@@ -416,19 +459,26 @@ export class LocalWorkspace {
         return {action:'observe',claim:job.claim,audit:job.audit,dispatchedAt:job.dispatchedAt};
       }
       // As in SQL (after observe): a removed generation is never sent to the provider.
-      if(!this.get('generations',job.id)){job.state='failed';this.job(job.id,job);return {action:'stop'};}
+      if(!row){job.state='failed';this.job(job.id,job);return {action:'stop'};}
       if(job.state==='preparing'&&job.claimedAt>Date.now()-120_000)return {action:'wait',retryAfter:5};
       if(job.retryAt>Date.now())return {action:'wait',retryAfter:Math.ceil((job.retryAt-Date.now())/1000)};
       // As claim_image_job in Postgres: a stale preparation's audit is rejected before re-claiming.
       if(job.state==='preparing'&&job.audit)this.workerOperation('finish_openai_request',{p_id:job.audit,p_outcome:'rejected'});
       if((job.prepareAttempts||0)>=5) {
-        job.state='failed';this.job(job.id,job);const row=this.get('generations',job.id);
-        if(row&&row.status!=='completed')this.put('generations',job.id,{...row,status:'failed',metadata:{...row.metadata,error:'Preparing this image did not finish after several attempts. No generation was submitted. Try again, or use fewer or smaller references.',imageJobState:'failed'}});
+        job.state='failed';this.job(job.id,job);
+        if(row.status!=='completed')this.put('generations',job.id,{...row,status:'failed',metadata:{...row.metadata,error:'Preparing this image did not finish after several attempts. No generation was submitted. Try again, or use fewer or smaller references.',imageJobState:'failed'}});
         return {action:'stop'};
       }
       job.prepareAttempts=(job.prepareAttempts||0)+1;job.claim=a.p_claim;job.claimedAt=Date.now();job.audit=randomUUID();job.state='preparing';this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(job.audit,JSON.stringify({id:job.audit,generationId:job.id,kind:'image',state:'accepted',at:Date.now()}));this.job(job.id,job);return {action:'prepare',payload:this.materialize(job.payload),audit:job.audit,claim:job.claim};
     }
-    if(name==='dispatch_image_job') {if(job.claim!==a.p_claim||job.dispatchedAt||job.state!=='preparing'||!(job.claimedAt>Date.now()-120_000)||!this.get('generations',job.id))return false;job.dispatchedAt=new Date().toISOString();job.state='dispatched';job.prepareAttempts=0;this.job(job.id,job);const row=this.get('generations',job.id);if(row)this.put('generations',job.id,{...row,status:'processing',metadata:{...row.metadata,...a.p_metadata,imageJobState:'dispatched'}});return true;}
+    if(name==='dispatch_image_job') {
+      if(job.claim!==a.p_claim||job.dispatchedAt||job.state!=='preparing'||!(job.claimedAt>Date.now()-120_000))return false;
+      const row=this.#jobGeneration(job);
+      if(!row)return false;
+      job.dispatchedAt=new Date().toISOString();job.state='dispatched';job.prepareAttempts=0;this.job(job.id,job);
+      this.put('generations',job.id,{...row,status:'processing',metadata:{...row.metadata,...a.p_metadata,imageJobState:'dispatched'}});
+      return true;
+    }
     if(name==='defer_refused_image_job') {
       const waitReason=a.p_wait_reason,retryAfter=a.p_retry_after;
       if(!['rate','quota'].includes(waitReason)||!Number.isInteger(retryAfter)||retryAfter<1||retryAfter>86400||(waitReason==='quota'&&retryAfter<3600))return false;
@@ -438,15 +488,19 @@ export class LocalWorkspace {
       const retryAt=Date.now()+retryAfter*1000;
       this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:'rejected',status:429,providerRequestId:a.p_request_id||null}),job.audit);
       job.dispatchedAt=null;job.claim=null;job.audit=null;job.state='queued';job.retryAt=retryAt;this.job(job.id,job);
-      const row=this.get('generations',job.id);
+      const row=this.#jobGeneration(job);
       if(row&&row.status!=='completed'){const {error:_ignored,...restMeta}=row.metadata||{};this.put('generations',job.id,{...row,status:'pending',metadata:{...restMeta,imageStage:'queued',imageJobState:'queued',imageQueueWaitReason:waitReason,imageRateLimitRetryAt:retryAt}});}
       return true;
     }
     if(name==='finish_image_job') {
       // As in SQL: a finished job never changes again, and a failure never downgrades a completed row.
-      if(job.claim!==a.p_claim||['completed','failed'].includes(job.state))return false;job.state=a.p_success?'completed':'failed';this.job(job.id,job);const row=this.get('generations',job.id);if(row&&(a.p_success||row.status!=='completed'))this.put('generations',job.id,{...row,status:job.state,storage_path:a.p_storage_path||row.storage_path,metadata:{...row.metadata,...a.p_metadata,...(a.p_error?{error:a.p_error}:{}),imageJobState:job.state}});return true;
+      if(job.claim!==a.p_claim||['completed','failed'].includes(job.state))return false;
+      job.state=a.p_success?'completed':'failed';this.job(job.id,job);
+      const row=this.#jobGeneration(job);
+      if(row&&(a.p_success||row.status!=='completed'))this.put('generations',job.id,{...row,status:job.state,storage_path:a.p_storage_path||row.storage_path,metadata:{...row.metadata,...a.p_metadata,...(a.p_error?{error:a.p_error}:{}),imageJobState:job.state}});
+      return true;
     }
     throw new Error('Unsupported local worker operation.');
   }
-  close(){this.db.close();}
+  close(){this.#cancelWaitingUploads();this.db.close();}
 }

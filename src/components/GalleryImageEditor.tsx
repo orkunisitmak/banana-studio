@@ -30,6 +30,7 @@ import { ImageCountControl, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTA
 import { buildGalleryImageEditConfig, canUseNanoEditCanvas, getEditSource, getGalleryEditReferenceLimit, readGalleryEditReference } from './galleryImageEdit';
 import { computeOutpaintLayout, isOutpaintRatioDifferent, OUTPAINT_RATIOS, type OutpaintAnchor, type OutpaintLayout } from '../lib/images/outpaint';
 import { renderOutpaintSource } from './outpaintSource';
+import { getRecordedImageEditDetails, isCanvasExpansionEdit } from './recordedGenerationDetails';
 
 // An expansion needs no instructions; the model continues the scene.
 const DEFAULT_EXPAND_PROMPT = 'Extend the scene naturally beyond the original borders.';
@@ -51,13 +52,34 @@ interface GalleryImageEditorProps {
 }
 
 export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, images = [], isEditing, onStart, onGenerate, onClose, onEditResult, initialTextModel, refreshSource }) => {
-  const [region, setRegion] = useState<ImageEditRegion>();
-  const [canvas, setCanvas] = useState<{ width: number; height: number }>();
+  const file = image.storagePath || image.url;
+  const [selection, setRegion] = useState<ImageEditRegion>();
+  const [selectionFile, setSelectionFile] = useState(file);
+  const region = selectionFile === file ? selection : undefined;
+  const [size, setCanvas] = useState<{ width: number; height: number }>();
+  const [load, setLoad] = useState<{ original: string; url: string; attempt: number; status: 'loading' | 'ready' | 'failed' | 'retrying' }>();
+  // A renewed link to the same file keeps the selection, but must load its
+  // own full-resolution canvas before an edit can be submitted.
+  const current = load?.original === image.url ? load : undefined;
+  const sourceImage = current && current.url !== image.url ? { ...image, url: current.url } : image;
+  const canvas = isEditing && current?.status === 'ready' ? size : undefined;
+  const sourceFailed = current?.status === 'failed' || current?.status === 'retrying';
+  const reportSource = (status: 'ready' | 'failed') => setLoad({ original: image.url, url: sourceImage.url, attempt: current?.attempt ?? 0, status });
+  const retrySource = async () => {
+    if (current?.status !== 'failed') return;
+    const pending = { ...current, status: 'retrying' as const };
+    setLoad(pending);
+    try {
+      const url = refreshSource ? await refreshSource(image) : image.url;
+      setLoad(value => value === pending ? { original: image.url, url, attempt: pending.attempt + 1, status: 'loading' } : value);
+    } catch {
+      setLoad(value => value === pending ? current : value);
+    }
+  };
   const [mode, setMode] = useState<'select' | 'whole' | 'expand'>('select');
   const [expandRatio, setExpandRatio] = useState<AspectRatio>();
   const [expandAnchor, setExpandAnchor] = useState<OutpaintAnchor>('center');
-  const [expanded, setExpanded] = useState<{ key: string; url: string; layout: OutpaintLayout }>();
-  const [expandError, setExpandError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<{ layout: OutpaintLayout; url: string } | { layout: OutpaintLayout; error: string }>();
   const [prompt, setPrompt] = useState('');
   const [references, setReferences] = useState<ReferenceImage[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -99,15 +121,18 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const resultsRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
-  const source = useMemo(() => getEditSource(image, region), [image.id, image.url, image.openaiImageOptions?.outputFormat, region]);
+  const source = useMemo(() => getEditSource(sourceImage, region), [image.id, sourceImage.url, image.openaiImageOptions?.outputFormat, region]);
   const expandRatios = canvas ? OUTPAINT_RATIOS.filter(ratio => isOutpaintRatioDifferent(canvas.width, canvas.height, ratio)) : [];
-  const layout = mode === 'expand' && canvas && expandRatio ? computeOutpaintLayout(canvas.width, canvas.height, expandRatio, expandAnchor) : null;
-  const expandKey = layout ? `${image.url}|${layout.width}x${layout.height}|${layout.image.left},${layout.image.top}` : '';
-  const expansion = layout && expanded?.key === expandKey ? expanded : undefined;
+  const ratio = expandRatio && expandRatios.includes(expandRatio) ? expandRatio : expandRatios[0];
+  const layout = useMemo(() => mode === 'expand' && canvas && ratio ? computeOutpaintLayout(canvas.width, canvas.height, ratio, expandAnchor) : null,
+    [mode, canvas, ratio, expandAnchor]);
+  const prepared = expanded?.layout === layout ? expanded : undefined;
+  const expansion = prepared && 'url' in prepared ? prepared : undefined;
+  const expandError = prepared && 'error' in prepared ? prepared.error : undefined;
   const isExpanding = mode === 'expand';
   const isWholeImage = mode === 'whole';
   // The expanded canvas is the edit source: the original plus placeholder fill.
-  const editImage: GeneratedMedia = expansion ? { ...image, url: expansion.url, openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), outputFormat: 'png' } } : image;
+  const editImage: GeneratedMedia = expansion ? { ...image, url: expansion.url, openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), outputFormat: 'png' } } : sourceImage;
   const editCanvas = expansion ? { width: expansion.layout.width, height: expansion.layout.height } : isExpanding ? undefined : canvas;
   const editRegion = expansion ? expansion.layout.region : isExpanding || isWholeImage ? undefined : region;
   const editPrompt = expansion && !prompt.trim() ? DEFAULT_EXPAND_PROMPT : prompt;
@@ -147,20 +172,25 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const canvasError = editCanvas ? isOpenAIImageModel(imageModel) ? validateOpenAIImageSize(`${editCanvas.width}x${editCanvas.height}`)
     : imageModel === NANO_BANANA_3_MODEL || nanoCanvasSupported ? null : 'Choose GPT Image to keep this canvas.' : null;
   const canGenerate = !modelError && !busy && !preview && !!editPrompt.trim() && !!config && !isStale && !canvasError && !referenceError;
-  const previewExpands = !!preview?.referenceImages?.some(reference => reference.isEditSource && reference.editRegion?.expandsCanvas);
+  const previewExpands = preview && isCanvasExpansionEdit(getRecordedImageEditDetails(preview));
   const imageCostPreview = config ? getImageCostPreview({ ...config, imageProvider: providerRoute.provider }) : undefined;
 
   useEffect(() => {
-    if (!layout || expanded?.key === expandKey) return;
+    if (!layout || prepared) return;
     let active = true;
-    setExpandError(null);
-    const render = async () => renderOutpaintSource(refreshSource ? await refreshSource(image) : image.url, layout);
-    render().then(url => { if (active) setExpanded({ key: expandKey, url, layout }); })
-      .catch(failure => { if (active) setExpandError(failure instanceof Error ? failure.message : 'The image could not be expanded.'); });
+    const render = async () => {
+      const url = refreshSource ? await refreshSource(sourceImage) : sourceImage.url;
+      if (!active) return;
+      const result = await renderOutpaintSource(url, layout);
+      if (active) setExpanded({ layout, url: result });
+    };
+    render().catch(failure => {
+      if (active) setExpanded({ layout, error: failure instanceof Error ? failure.message : 'The image could not be expanded.' });
+    });
     return () => { active = false; };
-  // The key captures every input of the layout.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandKey]);
+    // Gallery polls replace the media object, not the measured canvas.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, prepared, sourceImage.url, refreshSource]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -172,7 +202,11 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   }, [hasArea, isEditing]);
   useEffect(() => {
     // Closing swaps the editor for a new Edit button, so focus would otherwise fall to the page.
-    if (wasEditingRef.current && !isEditing) startButtonRef.current?.focus({ preventScroll: true });
+    if (wasEditingRef.current && !isEditing) {
+      setLoad(undefined);
+      setExpanded(undefined);
+      startButtonRef.current?.focus({ preventScroll: true });
+    }
     wasEditingRef.current = isEditing;
   }, [isEditing]);
   useEffect(() => {
@@ -243,6 +277,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     const brief = config.originalPrompt ?? prompt;
     try {
       const preferences = await resolveTextModelPreferences('enhance');
+      if (controller.signal.aborted) return;
       const textOptions = {
         model: initialTextModel && settings.preferences[initialTextModel] !== 'off' ? initialTextModel : preferences.model, thinkingLevel: preferences.thinkingLevel,
         reasoningEffort: preferences.reasoningEffort, signal: controller.signal,
@@ -283,6 +318,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   </div>;
 
   return <section className="w-full min-w-0 shrink-0 space-y-3" aria-label="Edit image" aria-busy={busy} data-gallery-image-editor onClick={event => event.stopPropagation()} onTouchStart={event => event.stopPropagation()} onTouchMove={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onKeyDown={event => {
+    if (event.nativeEvent?.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); }
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); if (canGenerate) void handleGenerate(); }
   }}>
@@ -308,13 +344,13 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         ['whole', 'Whole image', Pencil, !imageModel || !supportsWholeImageEdit(imageModel)],
         ['expand', 'Expand canvas', Expand, !expandRatios.length],
       ] as const).map(([value, label, Icon, modeDisabled]) => <button key={value} type="button" aria-pressed={mode === value} disabled={busy || modeDisabled}
-        onClick={() => { setMode(value); setError(null); setGenerationStarted(false); setEnhancement({}); if (value === 'expand' && (!expandRatio || !expandRatios.includes(expandRatio))) setExpandRatio(expandRatios[0]); }}
+        onClick={() => { setMode(value); setError(null); setGenerationStarted(false); setEnhancement({}); }}
         className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors disabled:opacity-40 ${mode === value ? 'bg-lime-400/15 text-lime-300' : 'bg-white/[0.04] text-gray-300 hover:bg-white/[0.08]'}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}
       {isExpanding && canvas && <>
         <span className="mx-1 h-5 w-px bg-white/10" aria-hidden="true" />
         <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="New aspect ratio">
-          {expandRatios.map(ratio => <button key={ratio} type="button" role="radio" aria-checked={expandRatio === ratio} disabled={busy} onClick={() => { setExpandRatio(ratio); setEnhancement({}); setGenerationStarted(false); }}
-            className={`rounded-lg px-2.5 py-1.5 text-xs tabular-nums ${expandRatio === ratio ? 'bg-violet-600/30 text-white' : 'bg-white/[0.04] text-gray-400 hover:bg-white/[0.08]'}`}>{ratio}</button>)}
+          {expandRatios.map(option => <button key={option} type="button" role="radio" aria-checked={ratio === option} disabled={busy} onClick={() => { setExpandRatio(option); setEnhancement({}); setGenerationStarted(false); }}
+            className={`rounded-lg px-2.5 py-1.5 text-xs tabular-nums ${ratio === option ? 'bg-violet-600/30 text-white' : 'bg-white/[0.04] text-gray-400 hover:bg-white/[0.08]'}`}>{option}</button>)}
         </div>
         {layout && <select value={expandAnchor} disabled={busy} aria-label="Position of the original" onChange={event => { setExpandAnchor(event.target.value as OutpaintAnchor); setEnhancement({}); setGenerationStarted(false); }}
           className="rounded-lg border border-white/10 bg-[#0d1117] px-2 py-1.5 text-xs text-gray-200">
@@ -323,12 +359,22 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
       </>}
     </div>}
     <div inert={busy || undefined} className={preview || isExpanding || isWholeImage ? 'hidden' : busy ? 'pointer-events-none opacity-70' : undefined}>
-      <ImageEditCanvas source={source} region={region} onChange={next => { if (busyRef.current) return; setRegion(next); setError(null); setGenerationStarted(false); }} onCanvasLoad={next => setCanvas(next.width > 0 && next.height > 0 ? next : undefined)} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
+      <ImageEditCanvas key={current?.attempt ?? 0} source={source} region={region}
+        onChange={next => { if (busyRef.current) return; setSelectionFile(file); setRegion(next); setError(null); setGenerationStarted(false); }}
+        onCanvasLoad={next => {
+          if (next.width > 0 && next.height > 0) { setCanvas(next); reportSource('ready'); }
+          else setCanvas(undefined);
+        }}
+        onCanvasError={() => reportSource('failed')} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
     </div>
-    {isWholeImage && !preview && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
-      <img src={image.url} alt={image.prompt} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
+    {sourceFailed && !preview && <div role="alert" className="flex items-center gap-3 text-xs text-red-300">
+      This image could not be loaded.
+      <button type="button" disabled={current.status === 'retrying'} onClick={retrySource} className="rounded-lg bg-violet-600 px-3 py-2 text-white disabled:opacity-40">Retry loading image</button>
     </div>}
-    {isExpanding && !preview && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-outpaint-preview>
+    {isWholeImage && !preview && canvas && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
+      <img src={sourceImage.url} alt={image.prompt} onError={() => reportSource('failed')} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
+    </div>}
+    {isExpanding && !preview && !sourceFailed && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-outpaint-preview>
       {expansion ? <figure className="relative inline-block max-w-full">
         <img src={expansion.url} alt="Expanded canvas preview" className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
         <span aria-hidden="true" className="pointer-events-none absolute rounded-sm border-2 border-dashed border-lime-300/80" style={{
@@ -418,8 +464,8 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
           </button>
         </div>
       </div>
-    </div> : !preview && !isExpanding && <p className="px-1 text-xs text-gray-500">Draw around the part you want to edit. Then describe your change below.</p>}
-    {expandError && isExpanding && <p role="alert" className="px-1 text-xs text-red-400">{expandError}</p>}
+    </div> : !preview && !sourceFailed && mode === 'select' && <p className="px-1 text-xs text-gray-500">Draw around the part you want to edit. Then describe your change below.</p>}
+    {expandError && !preview && <p role="alert" className="px-1 text-xs text-red-400">{expandError} <button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-white" onClick={() => setExpanded(undefined)}>Retry expansion</button></p>}
     {isStale && <p role="status" className="px-1 text-xs text-amber-300">References or model changed. Enhance again or revert before generating.</p>}
     {referenceError && <p role="status" className="px-1 text-xs text-amber-300">{referenceError}</p>}
     {canvasError && <p role="status" className="px-1 text-xs text-amber-300">{canvasError}</p>}

@@ -85,10 +85,11 @@ export const buildGallerySearchIndex = (folders: Folder[], media: GeneratedMedia
   }
   const seen = new Set<string>();
   for (const item of media) {
+    // Images and videos share a generation ID namespace in the viewer.
+    if (!item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
     const type = item.mediaType === 'video' ? 'video' : 'image';
     const key = `${type}:${item.id}`;
-    if (!item.id || seen.has(key)) continue;
-    seen.add(key);
     const model = (type === 'video' ? item.videoModel : item.imageModel) || '';
     const modelLabel = type === 'video'
       ? model === HAPPY_WAN_MODEL
@@ -103,7 +104,7 @@ export const buildGallerySearchIndex = (folders: Folder[], media: GeneratedMedia
     const titleText = normalizeSearch(title);
     const fields = [titleText];
     if (item.prompt && item.prompt !== prompt) fields.push(normalizeSearch(item.prompt));
-    if (item.imageGenerationPrompt) fields.push(normalizeSearch(item.imageGenerationPrompt));
+    if (typeof item.imageGenerationPrompt === 'string' && item.imageGenerationPrompt) fields.push(normalizeSearch(item.imageGenerationPrompt));
     if (item.providerExpandedPrompt) fields.push(normalizeSearch(item.providerExpandedPrompt));
     if (model) fields.push(normalizeSearch(`${model} ${modelLabel}`));
     fields.push(location.text, ...personKeys);

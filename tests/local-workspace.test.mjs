@@ -50,6 +50,20 @@ test('a failed temporary write preserves the original media and removes partial 
   } finally { f.store.close();f.cleanup(); }
 });
 
+test('archive recovery can retry an unreadable file without mistaking it for a missing output', async t => {
+  const f=fixture();
+  try {
+    const storage=f.store.storage(),key=`openai/${f.store.user.id}/saved.png`;
+    await f.store.upload(key,Buffer.from('saved bytes'));
+    t.mock.method(fs,'readFileSync',()=>{
+      throw Object.assign(new Error('Synthetic busy disk.'),{code:'EBUSY'});
+    },{times:1});
+    assert.equal((await storage.download(key)).error?.statusCode,503);
+    assert.equal(await (await storage.download(key)).data.text(),'saved bytes');
+    assert.equal((await storage.download('missing.png')).error?.statusCode,404);
+  } finally { f.store.close();f.cleanup(); }
+});
+
 test('signing requires a regular file and a bad remove batch leaves valid files intact', async () => {
   const f=fixture();
   try {
@@ -122,6 +136,24 @@ test('an upload waiting to rename never overwrites media another upload created 
     assert.deepEqual(fs.readdirSync(path.dirname(file)),['race.png']);
   } finally{fs.renameSync=rename;f.store.close();f.cleanup();}
 });
+for(const action of ['remove','close'])test(`a pending media replacement cannot outlive ${action}`,async t=>{
+  const f=fixture();
+  try {
+    const key='refs/waiting.png',file=f.store.mediaPath(key);
+    await f.store.upload(key,Buffer.from('original'));
+    t.mock.method(fs,'renameSync',()=>{
+      throw Object.assign(new Error('Synthetic busy file.'),{code:'EBUSY'});
+    },{times:1});
+    const replacement=f.store.upload(key,Buffer.from('replacement'),{upsert:true});
+    if(action==='remove')await f.store.storage().remove([key]);
+    else f.store.close();
+    assert.deepEqual(fs.readdirSync(path.dirname(file)),action==='remove'?[]:['waiting.png']);
+    assert.ok((await replacement).error);
+    if(action==='remove')assert.equal(fs.existsSync(file),false);
+    else assert.equal(fs.readFileSync(file,'utf8'),'original');
+  } finally { if(f.store.db.isOpen)f.store.close();f.cleanup(); }
+});
+
 test('Library people, references and templates survive restart with current local preview URLs',async()=>{
  const f=fixture();try{
   f.store.origin='http://127.0.0.1:12001';
@@ -242,6 +274,25 @@ test('idle workers see a new job on the same or another connection and ignore te
     assert.equal(enqueue(f.store,'here').state,'queued');
     assert.deepEqual(f.store.pendingJobs().map(job=>job.id),['here']);
   } finally { other.close();f.store.close();f.cleanup(); }
+});
+
+test('a queued job cannot dispatch or write its recovered archive into a different owner’s row',()=>{
+  const f=fixture();
+  try {
+    const store=f.store;
+    for(const id of ['before','after']) {
+      const args={p_id:id,p_claim:'claim'};
+      store.workerRpc('enqueue_image_job',{p_id:id,p_payload:{id},p_metadata:{}});
+      assert.equal(store.workerRpc('claim_image_job',{...args,p_user_id:'other'}).action,'stop');
+      assert.equal(store.workerRpc('claim_image_job',args).action,'prepare');
+      if(id==='after')assert.equal(store.workerRpc('dispatch_image_job',args),true);
+      const replacement={id,user_id:'other',status:'pending',metadata:{prompt:'private'}};
+      store.put('generations',id,replacement);
+      if(id==='before')assert.equal(store.workerRpc('dispatch_image_job',args),false);
+      else store.workerRpc('finish_image_job',{...args,p_success:true,p_storage_path:'original/output.png'});
+      assert.deepEqual(store.get('generations',id),replacement);
+    }
+  } finally { f.store.close();f.cleanup(); }
 });
 
 test('like SQL, a removed generation is never dispatched and a finished job never changes again',()=>{

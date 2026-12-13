@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const compiled = await build({
@@ -87,6 +88,27 @@ test('overlapping pages preserve the first selectable result and score, kind, ti
   assert.deepEqual(searchGallery(index, 'obsolete', EMPTY_SEARCH_FILTERS), []);
 });
 
+test('changing filters cannot reveal a stale generation when overlapping pages disagree on its type', () => {
+  const current = video('shared', { prompt: 'İskele' });
+  const stale = video('shared', { mediaType: 'image', prompt: 'Obsolete', isFavorite: true });
+  const index = buildGallerySearchIndex([], [current, stale]);
+  assert.deepEqual(searchGallery(index, '', { ...EMPTY_SEARCH_FILTERS, type: 'image' }), []);
+  assert.deepEqual(searchGallery(index, 'obsolete', { ...EMPTY_SEARCH_FILTERS, favorites: true }), []);
+  assert.deepEqual(searchGallery(index, 'iskele', EMPTY_SEARCH_FILTERS).map(row => row.media), [current]);
+  const refreshed = buildGallerySearchIndex([], [stale]);
+  assert.deepEqual(searchGallery(refreshed, '', { ...EMPTY_SEARCH_FILTERS, type: 'image' }).map(row => row.media), [stale]);
+});
+
+test('non-text generation metadata does not prevent searching valid prompts', () => {
+  const image = (id, prompt, imageGenerationPrompt) => ({ id, mediaType: 'image', prompt, imageGenerationPrompt, createdAt: 1 });
+  const index = buildGallerySearchIndex([], [
+    image('legacy', 'Çiçek', { text: 'unusable' }),
+    image('valid', 'Forest', 'Ağaç'),
+  ]);
+  assert.deepEqual(searchGallery(index, 'cicek', EMPTY_SEARCH_FILTERS).map(row => row.id), ['legacy']);
+  assert.deepEqual(searchGallery(index, 'agac', EMPTY_SEARCH_FILTERS).map(row => row.id), ['valid']);
+});
+
 test('an exact date boundary is inclusive and empty video models do not advertise the default', () => {
   const day = 86_400_000;
   const index = buildGallerySearchIndex([], [
@@ -148,4 +170,116 @@ test('Gallery search labels Happy Wan Prime rows, matches prime queries, and kee
   assert.deepEqual(getSearchFacets(standardFirst).models, [{ value: 'happy-wan', label: 'Happy Wan' }]);
   const primeOnly = buildGallerySearchIndex([], [primeOptions]);
   assert.deepEqual(getSearchFacets(primeOnly).models, [{ value: 'happy-wan', label: 'Happy Wan' }]);
+});
+
+// Exercise the dialog's own picker and key handlers without a browser or a live account.
+const dialogBundle = await build({
+  entryPoints: ['./src/components/GallerySearchDialog.tsx'], absWorkingDir: root,
+  bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+  external: ['react', 'react-dom', 'lucide-react'],
+  plugins: [{ name: 'people', setup(b) {
+    b.onResolve({ filter: /\/gallerySearchService$/ }, () => ({ path: 'people', external: true }));
+  } }],
+});
+const require = createRequire(import.meta.url);
+function mountDialog(t, images, folders = [], getGallerySearchPeople = async () => ({})) {
+  const slots = [], listeners = new Map(), selected = [];
+  const props = { images, folders, onClose() {}, onSelect: entry => selected.push(entry.id) };
+  const document = {
+    body: { children: [], style: {} },
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: name => listeners.delete(name),
+  };
+  let cursor, nodes, effects;
+  const hooks = {
+    ...require('react'),
+    useRef(value) { const i = cursor++; return slots[i] ??= { current: value }; },
+    useState(value) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = value;
+      return [slots[i], update => { slots[i] = typeof update === 'function' ? update(slots[i]) : update; }];
+    },
+    useCallback: fn => fn,
+    useMemo: fn => fn(),
+    useEffect(fn, deps) {
+      const i = cursor++, previous = slots[i];
+      if (previous && deps.every((value, j) => Object.is(value, previous.deps[j]))) return;
+      effects.push(() => { previous?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; });
+    },
+  };
+  const imports = { react: hooks, 'react-dom': { createPortal: node => node }, people: { getGallerySearchPeople } };
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', 'document', 'window', dialogBundle.outputFiles[0].text)(
+    mod, mod.exports, name => imports[name] ?? require(name), document, { innerHeight: 800 });
+  t.after(() => { for (const slot of slots) slot?.cleanup?.(); });
+  function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (node?.props) { nodes.push(node); visit(node.props.children); }
+  }
+  function render(changes) {
+    cursor = 0; nodes = []; effects = [];
+    visit(mod.exports.GallerySearchDialog(Object.assign(props, changes)));
+    effects.forEach(run => run());
+  }
+  render();
+  return {
+    render, selected,
+    key(key) { listeners.get('keydown')({ key, target: null, preventDefault() {}, stopPropagation() {} }); render(); },
+    type(value) { nodes.find(n => n.type === 'input').props.onChange({ target: { value } }); render(); },
+    filter(name, value) {
+      nodes.find(n => n.props['aria-label']?.startsWith(`Filter by ${name}:`)).props.onClick();
+      render();
+      nodes.find(n => n.props.role === 'option' && n.props.children[0].props.children === value).props.onClick();
+      render();
+    },
+    busy() { return nodes.find(n => n.props.role === 'listbox').props['aria-busy']; },
+    visibleRows() { return nodes.filter(n => n.props.role === 'option').length; },
+    more() { nodes.find(n => n.type === 'button' && n.props.children[0] === 'Show more (').props.onClick(); render(); },
+  };
+}
+
+test('Unfiled media and Folders replace each other instead of leaving an impossible filter', t => {
+  const dialog = mountDialog(t, [video('root'), video('nested', { folderId: 'bay' })], [{ id: 'bay', name: 'Bay', createdAt: 1 }]);
+  dialog.filter('type', 'Folders');
+  dialog.filter('folder', 'Unfiled media');
+  dialog.key('Enter');
+  dialog.filter('type', 'Folders');
+  dialog.filter('status', 'Any status');
+  dialog.key('Enter');
+  assert.deepEqual(dialog.selected, ['root', 'bay']);
+});
+
+test('a late person match cannot steal the keyboard selection or prematurely finish the search', async t => {
+  let finish;
+  const labels = new Promise(resolve => { finish = resolve; });
+  const referenceImages = [{ personId: 1, personName: 'İpek' }];
+  const dialog = mountDialog(t, [
+    video('new', { createdAt: 3 }), video('first', { createdAt: 2, referenceImages }), video('chosen', { createdAt: 1, referenceImages }),
+  ], [], () => labels);
+  dialog.type('beril');
+  assert.equal(dialog.busy(), true);
+  dialog.type('ipek');
+  dialog.key('ArrowDown');
+  finish({ new: ['İpek', 'Beril'] });
+  await new Promise(resolve => setImmediate(resolve));
+  dialog.render();
+  dialog.key('Enter');
+  dialog.type('beril');
+  assert.equal(dialog.busy(), false);
+  dialog.key('Enter');
+  assert.deepEqual(dialog.selected, ['chosen', 'new']);
+});
+
+test('Show more keeps the highlighted generation when pages arrive, and repeating a query starts at the top', t => {
+  const rows = Array.from({ length: 75 }, (_, i) => video(String(i), { createdAt: 100 - i }));
+  const dialog = mountDialog(t, rows);
+  dialog.type('harbour');
+  const next = rows[dialog.visibleRows()];
+  dialog.more();
+  dialog.render({ images: [video('newest'), ...rows] });
+  dialog.key('Enter');
+  dialog.type('none');
+  dialog.type('harbour');
+  dialog.key('Enter');
+  assert.deepEqual(dialog.selected, [next.id, 'newest']);
 });

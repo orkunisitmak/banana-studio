@@ -13,21 +13,23 @@ const providerKey=provider=>process.env[provider==='fal'?'FAL_KEY':'EVOLINK_API_
  * gallery records keep their original local references. */
 export function createMediaUploader(workspace,{fetchImpl=fetch,falUpload,getKey=providerKey}={}) {
   const cache=new Map();
-  const upload=async(provider,value)=>{
+  const upload=async(request,value)=>{
     const key=workspace.mediaKey(value);if(!key)return value;
+    const {provider}=request;
     const file=workspace.mediaPath(key),stat=fs.statSync(file,{bigint:true}),ext=path.extname(key).slice(1).toLowerCase(),type=MIME[ext];
-    if(!stat.isFile()||!type)throw new ReferenceUploadError('This reference file format is not supported.');
+    if(!stat.isFile()||typeof type!=='string')throw new ReferenceUploadError('This reference file format is not supported.');
     if(provider==='openrouter') {
       if(!['image/png','image/jpeg','image/webp'].includes(type)||stat.size>20*1024*1024)throw new ReferenceUploadError('OpenRouter frame/reference images must be PNG, JPEG or WebP, up to 20 MB.');
       return `data:${type};base64,${fs.readFileSync(file).toString('base64')}`;
     }
     if(provider!=='fal'&&provider!=='evolink')throw new ReferenceUploadError('This provider does not support local reference uploads.');
-    const token=getKey(provider);if(!token)throw new ReferenceUploadError(`Add your ${provider==='fal'?'fal.ai':'EvoLink'} key in Provider keys before using this reference.`);
+    const token=request.token??=getKey(provider);
+    if(!token)throw new ReferenceUploadError(`Add your ${provider==='fal'?'fal.ai':'EvoLink'} key in Provider keys before using this reference.`);
     const limit=provider==='fal'?512*1024*1024:100*1024*1024;if(stat.size>limit)throw new ReferenceUploadError(`The reference exceeds the ${Math.round(limit/1024/1024)} MB provider upload limit.`);
     // Keep only the current version of each file. Atomic replacements can
     // share size and mtime, and provider keys can change without a restart.
     const cacheKey=`${provider}:${key}`;
-    const account=createHash('sha256').update(token).digest('hex');
+    const account=request.account??=createHash('sha256').update(token).digest('hex');
     const version=[account,stat.dev,stat.ino,stat.ctimeNs,stat.mtimeNs,stat.size].join(':');
     const now=Date.now();
     for(const [id,entry] of cache) {
@@ -56,12 +58,24 @@ export function createMediaUploader(workspace,{fetchImpl=fetch,falUpload,getKey=
     promise.catch(()=>{if(cache.get(cacheKey)?.promise===promise)cache.delete(cacheKey);});
     return promise;
   };
-  const walk=async(provider,value,mediaField=false,depth=0)=>{
+  const walk=async(request,value,mediaField=false,depth=0)=>{
     if(depth>20)throw new Error('The reference request is too deeply nested.');
-    if(typeof value==='string')return mediaField?upload(provider,value):value;
-    if(Array.isArray(value))return Promise.all(value.map(v=>walk(provider,v,mediaField,depth+1)));
-    if(value&&typeof value==='object')return Object.fromEntries(await Promise.all(Object.entries(value).map(async([key,v])=>[key,await walk(provider,v,/(?:url|urls)$/i.test(key),depth+1)])));
+    if(typeof value==='string')return mediaField?upload(request,value):value;
+    if(Array.isArray(value))return Promise.all(value.map(v=>walk(request,v,mediaField,depth+1)));
+    if(value&&typeof value==='object')return Object.fromEntries(await Promise.all(Object.entries(value).map(async([key,v])=>[key,await walk(request,v,/(?:url|urls)$/i.test(key),depth+1)])));
     return value;
   };
-  return async(provider,value)=>{try{return await walk(provider,value);}catch(error){if(error instanceof ReferenceUploadError)throw error;throw new ReferenceUploadError('The provider could not prepare this reference. No generation was submitted.');}};
+  return async(provider,value)=>{
+    const request={provider};
+    try {
+      const prepared=await walk(request,value);
+      // The submission handler can read a newly selected key after the upload.
+      // Never hand it URLs prepared under the previous account.
+      if(request.token&&request.token!==getKey(provider))throw new Error('Provider key changed.');
+      return prepared;
+    } catch(error) {
+      if(error instanceof ReferenceUploadError)throw error;
+      throw new ReferenceUploadError('The provider could not prepare this reference. No generation was submitted.');
+    }
+  };
 }

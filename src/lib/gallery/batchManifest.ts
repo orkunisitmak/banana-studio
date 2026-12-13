@@ -44,10 +44,17 @@ export const loadManifestMedia = async (
   let fallbackById: Map<string, GeneratedMedia> | undefined;
   const results = await mapBatchItems<ManifestMedia | undefined>(ids, concurrency, async id => {
     const record = await settleWithin(load(id), timeoutMs, null);
-    if (record) return { media: record, source: 'record' };
-    fallbackById ??= indexBatchItems(index, item => item.id);
-    const fallback = fallbackById.get(id);
-    return fallback ? { media: fallback, source: 'index' } : undefined;
+    if (!record || (record.status === 'completed' && !record.url && record.storagePath)) {
+      fallbackById ??= indexBatchItems(index, item => item.id);
+      const shown = fallbackById.get(id);
+      if (!record) return shown ? { media: shown, source: 'index' } : undefined;
+      // A detail read can succeed without signing the file. Keep its metadata
+      // and use the displayed link only for the very same completed object.
+      if (shown?.url && shown.storagePath === record.storagePath) {
+        return { media: { ...record, url: shown.url }, source: 'record' };
+      }
+    }
+    return { media: record, source: 'record' };
   });
   return results.filter((item): item is ManifestMedia => !!item);
 };

@@ -1,4 +1,5 @@
 import type { PersonGroupDefinition, ReferenceImage } from '../../types.js';
+import { hasImageEditSelection } from '../images/imageOperation.js';
 import { getPersonGroups, getPersonId, getPersonTag } from './personReferences.js';
 import { bindImageReferences, getQuotedPromptPattern, getStableImageTag, mapUnquotedPrompt } from './referenceTokens.js';
 
@@ -54,7 +55,7 @@ export const prepareEditableImagePrompt = (prompt: string, references: Reference
   editable = mapUnquotedPrompt(editable, text => text.replace(
     /@REFERENCE\[[^\]\n]*\]|\bimages?\s*\d+\b(?![\t ]*[:x×][\t ]*\d)(?:\s*(?:,\s*(?:and|or)\b|[,/&]|and|or|to|through|[–-])\s*(?:images?\s*)?\d+\b(?![\t ]*[:x×][\t ]*\d))*/gi,
     (mention: string) => {
-      if (mention.startsWith('@REFERENCE[')) return mention;
+      if (mention[0] === '@') return mention; // Stable tokens are case-insensitive; IDs are not.
       // "from image 2 to image 1" names a donor and destination, not a
       // descending image range. Split at the last "to image N" and bind each
       // side as its own list ("images 1 to 3 to image 4").
@@ -73,7 +74,7 @@ export const buildEditableReferenceGuidance = (references: ReferenceImage[]): st
   'EDITABLE REFERENCE LABELS',
   'In the returned prompt use the exact stable @ labels below, not image numbers or photo counts. Keep each person’s actions, placement and clothing attached to their own label. Names are labels, not evidence of appearance. Preserve quoted visible copy literally. Do not invent a label or a person.',
   ...getPersonGroups(references).map(group => `${group.tag} = ${JSON.stringify(group.label)}; identity photos: ${group.images.map(ref => `image ${references.indexOf(ref) + 1}`).join(', ')}; SAME SINGLE person.`),
-  ...references.flatMap((ref, index) => getPersonId(ref) == null ? [`@REF_IMAGE_${index + 1} = image ${index + 1}; ${ref.editRegion != null ? 'approved edit source' : ref.isVideoContext ? 'published cover, episode context only' : ref.isDraftImage ? 'draft, use only for the purpose in the brief' : ref.isThumbnailStyle ? 'thumbnail style example, design language only' : 'use only for the purpose in the brief'}.`] : []),
+  ...references.flatMap((ref, index) => getPersonId(ref) == null ? [`@REF_IMAGE_${index + 1} = image ${index + 1}; ${hasImageEditSelection(ref) ? 'approved edit source' : ref.isVideoContext ? 'published cover, episode context only' : ref.isDraftImage ? 'draft, use only for the purpose in the brief' : ref.isThumbnailStyle ? 'thumbnail style example, design language only' : 'use only for the purpose in the brief'}.`] : []),
 ].join('\n');
 
 const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

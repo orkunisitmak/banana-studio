@@ -21,7 +21,8 @@ test('release auditing detects secrets without returning their values', () => {
   assert.ok(!JSON.stringify(findings).includes(secret));
   assert.equal(inspectContent('.env.local', Buffer.from('EMPTY=')).at(0).rule, 'private-file');
   assert.deepEqual(inspectContent('.env.example', Buffer.from('OPENAI_API_KEY=\nSUPABASE_URL=\n')), []);
-  assert.ok(inspectContent('.env.example', Buffer.from('OPENAI_API_KEY=anything\n')).length);
+  const template = Buffer.from('# blank defaults\r\nSETTING=\r\n' + 'SETTING=anything\r\n'.repeat(10000));
+  assert.deepEqual(inspectContent('.env.example', template), [{ path: '.env.example', rule: 'nonempty-environment-template' }]);
 });
 
 test('fresh source scans reject unexpected private files and external symlinks', async () => {
@@ -35,6 +36,36 @@ test('fresh source scans reject unexpected private files and external symlinks',
     assert.equal(result.ok, false);
     assert.deepEqual(result.findings.map(f => f.rule).sort(), ['private-file', 'unreviewed-symlink']);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('a pre-Git source copy cannot borrow history from its enclosing repository', async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-source-copy-'));
+  const root = path.join(base, 'copy');
+  try {
+    const git = initRepository(base);
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, 'source.ts'), 'export {};');
+    git('add', '.'); git('commit', '-m', 'Parent only');
+    assert.deepEqual(await auditPublicRelease(root), { ok: true, files: 1, historyBlobs: 0, findings: [] });
+    await assert.rejects(auditPublicRelease(root, { history: true }), /requires a Git repository/);
+  } finally { await fs.rm(base, { recursive: true, force: true }); }
+});
+
+test('a tracked child path cannot make the audit follow a replaced directory', async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-tracked-link-'));
+  const root = path.join(base, 'repo');
+  const assets = path.join(root, 'assets');
+  const outside = path.join(base, 'outside');
+  try {
+    await fs.mkdir(assets, { recursive: true });
+    const git = initRepository(root);
+    await fs.writeFile(path.join(assets, 'page.txt'), 'clean');
+    git('add', 'assets/page.txt');
+    await fs.rename(assets, outside);
+    await fs.writeFile(path.join(outside, 'page.txt'), ['sk', 'K'.repeat(40)].join('-'));
+    await fs.symlink(outside, assets, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.deepEqual((await auditPublicRelease(root)).findings, [{ path: 'assets', rule: 'unreviewed-symlink' }]);
+  } finally { await fs.rm(base, { recursive: true, force: true }); }
 });
 
 test('a linked checkout skips only its Git pointer, not private or tracked build files', async () => {
@@ -102,6 +133,30 @@ test('history checks deleted binary secrets after empty blobs and rejects oversi
       const rule = name === 'b-large' ? 'oversized-history-object' : 'provider-credential';
       assert.ok(result.findings.some(f => f.rule === rule && f.path === name && f.object === object));
     }
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('local replacements cannot hide deleted data and shallow history cannot be approved', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-history-boundary-'));
+  try {
+    const git = initRepository(root);
+    const secret = ['sk', 'X'.repeat(40)].join('-');
+    await fs.writeFile(path.join(root, 'old.key'), secret);
+    git('add', '-f', 'old.key'); git('commit', '-m', 'Before');
+    const original = git('rev-parse', 'HEAD:old.key').toString().trim();
+    git('rm', 'old.key');
+    await fs.writeFile(path.join(root, 'clean.txt'), 'clean');
+    git('add', 'clean.txt'); git('commit', '-m', 'After');
+    git('replace', original, git('rev-parse', 'HEAD:clean.txt').toString().trim());
+    git('replace', '--graft', 'HEAD');
+    const report = await auditPublicRelease(root, { history: true });
+    assert.ok(report.findings.some(f => f.history && f.rule === 'private-file' && f.path === 'old.key'));
+    assert.ok(report.findings.some(f => f.object === original && f.rule === 'provider-credential'));
+    assert.ok(!JSON.stringify(report).includes(secret));
+
+    await fs.writeFile(path.join(root, '.git', 'shallow'), git('rev-parse', 'HEAD'));
+    assert.equal((await auditPublicRelease(root)).ok, true);
+    await assert.rejects(auditPublicRelease(root, { history: true }), /requires a complete Git repository/);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 

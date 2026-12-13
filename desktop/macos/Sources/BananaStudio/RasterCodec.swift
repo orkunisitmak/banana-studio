@@ -51,23 +51,46 @@ enum RasterCodec {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw Failure.encodingFailed }; return output as Data
     }
-    static func response(to input: Data) throws -> Data {
-        guard input.count < 200 * 1024 * 1024, let request = try JSONSerialization.jsonObject(with: input) as? [String: Any],
+    private enum Request { case decode(Data), encode(RasterData) }
+    private static func readRequest(from input: FileHandle, limit: Int) throws -> Request {
+        var json = Data()
+        while let part = try input.read(upToCount: min(256 * 1024, limit - json.count)), !part.isEmpty {
+            guard part.count < limit - json.count else { throw Failure.invalidRequest }
+            json.append(part)
+        }
+        guard let request = try JSONSerialization.jsonObject(with: json) as? [String: Any],
               let operation = request["operation"] as? String, let encoded = request["data"] as? String,
               let bytes = Data(base64Encoded: encoded) else { throw Failure.invalidRequest }
-        let result: [String: Any]
-        if operation == "decode" {
+        if operation == "decode" { return .decode(bytes) }
+        guard operation == "encode", let width = request["width"] as? Int, let height = request["height"] as? Int else { throw Failure.invalidRequest }
+        return .encode(RasterData(pixels: bytes, width: width, height: height))
+    }
+    static func response(to input: FileHandle, limit: Int = 200 * 1024 * 1024, write: (Data) throws -> Void) throws {
+        let payload: Data
+        switch try autoreleasepool(invoking: { try readRequest(from: input, limit: limit) }) {
+        case .decode(let bytes):
             let raster = try decode(bytes)
-            result = ["data": raster.pixels.base64EncodedString(), "width": raster.width, "height": raster.height]
-        } else if operation == "encode", let width = request["width"] as? Int, let height = request["height"] as? Int {
-            result = ["data": try encode(RasterData(pixels: bytes, width: width, height: height)).base64EncodedString()]
-        } else { throw Failure.invalidRequest }
-        // Escaping slashes in white pixels' base64 can exceed the bridge's 200 MiB limit.
-        return try JSONSerialization.data(withJSONObject: result, options: .withoutEscapingSlashes)
+            payload = raster.pixels
+            try write(Data("{\"width\":\(raster.width),\"height\":\(raster.height),\"data\":\"".utf8))
+        case .encode(let raster):
+            payload = try encode(raster)
+            try write(Data("{\"data\":\"".utf8))
+        }
+        // Base64 is JSON-safe. Whole triples prevent padding between chunks and
+        // avoid retaining a 171 MiB string plus its serialized copy at the pixel limit.
+        let chunkSize = 3 * 256 * 1024
+        for start in stride(from: payload.startIndex, to: payload.endIndex, by: chunkSize) {
+            try autoreleasepool {
+                let end = min(payload.endIndex, start + chunkSize)
+                try write(payload[start..<end].base64EncodedData())
+            }
+        }
+        try write(Data("\"}".utf8))
     }
     static func run() -> Int32 {
         do {
-            try FileHandle.standardOutput.write(contentsOf: response(to: FileHandle.standardInput.readDataToEndOfFile()))
+            let output = FileHandle.standardOutput
+            try response(to: .standardInput) { try output.write(contentsOf: $0) }
             return 0
         } catch { return 1 }
     }

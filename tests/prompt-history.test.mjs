@@ -69,3 +69,14 @@ test('no-text Brainstorm preserves both compositions on reuse but does not retur
   assert.equal(api.getOriginalImagePrompt(edited), undefined);
   assert.equal(api.flattenPreparedImageBrief(edited), edited);
 });
+
+test('Revert removes inner source wrappers before and after dispatch moves a no-text policy', () => {
+  const original = 'Kadrajda tek bir tren olsun.';
+  const idea = api.applyBrainstormTextPolicy(api.assembleSunburstBrainstormIdea('Karlı dağlar.', original, []), true);
+  const reused = api.preserveSunburstSourceBrief('Geniş açı.', idea, []);
+  const flat = api.applyBrainstormTextPolicy(`Geniş açı.\n\nKarlı dağlar.\n\n${original}`, true);
+  for (const prompt of [reused, api.applyBrainstormTextPolicy(reused, true)]) {
+    assert.equal(api.getOriginalImagePrompt(prompt), original);
+    assert.equal(api.flattenPreparedImageBrief(prompt), flat);
+  }
+});

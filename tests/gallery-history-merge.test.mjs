@@ -76,6 +76,25 @@ test('overlapping rows appear once and the final snapshot retains live job state
   assert.equal(mergeLoadedGalleryHistory(merged, snapshot, startedAt, delivered), merged);
 });
 
+test('a stale duplicate before a live job cannot remove it or move it behind history', () => {
+  const stale = row('job', 900, { status: 'processing' });
+  const live = row('job', 1200, { status: 'completed', url: 'blob:result' });
+  const other = row('other', 800);
+  const current = [stale, other, live, { ...live }];
+  assert.deepEqual(mergeLoadedGalleryHistory(current, [other, stale], startedAt), [live, other]);
+  assert.deepEqual(mergeLoadedGalleryHistory(current, [other], startedAt), [live, other]);
+});
+
+test('links filled on a later page keep renewing only for the same private files', () => {
+  const empty = row('a', 800, { url: '', folderId: 'edited' });
+  const filled = { ...empty, storagePath: 'a.png', url: 'first', thumbnailPath: 't.png', thumbnailUrl: 'small' };
+  const merged = mergeLoadedGalleryHistory([empty], [filled], startedAt);
+  const refreshed = { ...filled, url: 'next', thumbnailUrl: 'next-small' };
+  const renewed = renewGalleryLinks(merged, [refreshed]);
+  assert.deepEqual(renewed, [refreshed]);
+  assert.equal(renewGalleryLinks(renewed, [{ ...filled, storagePath: 'other.png' }]), renewed);
+});
+
 test('only surviving unowned jobs from the original load resume, using their latest details', () => {
   const first = row('video', 900, { status: 'pending', mediaType: 'video' });
   const gone = row('deleted', 500, { status: 'pending' });

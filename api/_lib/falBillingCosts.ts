@@ -3,8 +3,10 @@
  */
 const BILLING_EVENTS_URL = 'https://api.fal.ai/v1/models/billing-events';
 // Endpoint IDs are owner/model paths with optional additional route segments.
-const validEndpoint = (value: unknown): value is string =>
+export const isFalBillingEndpointId = (value: unknown): value is string =>
   typeof value === 'string' && /^[\w-][\w.-]*(?:\/[\w-][\w.-]*)+$/.test(value);
+const validRequestId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s,]/.test(value);
 const nonnegativeNumber = (value: unknown): number | undefined => {
   if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined;
   const parsed = Number(value);
@@ -31,9 +33,10 @@ export interface FalBillingCostOptions {
 export const fetchFalRequestCosts = async (
   requestIds: readonly string[], key: string, options: FalBillingCostOptions = {},
 ): Promise<Map<string, number>> => {
-  const ids = [...new Set(requestIds)];
-  if (!ids.length) return new Map();
-  if (ids.length > 50 || ids.some(id => typeof id !== 'string' || !id.trim() || id.length > 200 || id.includes(','))) throw new Error('Invalid fal billing request IDs');
+  const wanted = new Set(requestIds);
+  if (!wanted.size) return new Map();
+  const ids = [...wanted];
+  if (ids.length > 50 || !ids.every(validRequestId)) throw new Error('Invalid fal billing request IDs');
   const billingKey = key.trim().replace(/^Key\s+/i, '').trim();
   if (!billingKey) throw new Error('fal billing key is unavailable');
   const now = Date.now();
@@ -47,10 +50,10 @@ export const fetchFalRequestCosts = async (
   const endpoints = options.endpointIds ? new Set(options.endpointIds) : undefined;
   if (endpoints) {
     const paths = [...endpoints];
-    if (!paths.length || paths.length > 50 || !paths.every(validEndpoint)) throw new Error('Invalid fal billing endpoint filter');
+    if (!paths.length || paths.length > 50 || !paths.every(isFalBillingEndpointId)) throw new Error('Invalid fal billing endpoint filter');
     params.set('endpoint_id', paths.join(','));
   }
-  const wanted = new Set(ids); const costs = new Map<string, number>(); const cursors = new Set<string>();
+  const costs = new Map<string, number>(); const cursors = new Set<string>();
   const deadline = now + budget;
   for (let page = 0; ; page++) {
     const remaining = deadline - Date.now();
@@ -61,14 +64,14 @@ export const fetchFalRequestCosts = async (
     if (!response.ok) throw new Error(`fal billing lookup failed (${response.status})`);
     const data = await response.json().catch(() => null);
     if (!Array.isArray(data?.billing_events) || typeof data.has_more !== 'boolean'
-      || !(data.next_cursor === null || typeof data.next_cursor === 'string' && data.next_cursor.length > 0)
+      || !(data.next_cursor === null || typeof data.next_cursor === 'string' && data.next_cursor.trim().length > 0)
       || data.has_more !== (data.next_cursor !== null)) throw new Error('fal billing returned incomplete pagination');
     for (const event of data.billing_events) {
-      if (!event || typeof event.request_id !== 'string' || !event.request_id.trim()) throw new Error('fal billing returned an invalid event');
+      if (!validRequestId(event?.request_id)) throw new Error('fal billing returned an invalid event');
       if (!wanted.has(event.request_id)) continue;
       if (endpoints) {
         const endpoint = event.endpoint_id;
-        if (!validEndpoint(endpoint)) throw new Error('fal billing returned an invalid endpoint ID');
+        if (!isFalBillingEndpointId(endpoint)) throw new Error('fal billing returned an invalid endpoint ID');
         if (!endpoints.has(endpoint)) continue;
       }
       const cost = parseFalBillingCost(event);

@@ -7,8 +7,9 @@ import { LOCAL_AUTH } from './context.mjs';
 
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.gif':'image/gif','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.mp4':'video/mp4','.webm':'video/webm','.mov':'video/quicktime','.mp3':'audio/mpeg','.wav':'audio/wav','.m4a':'audio/mp4'};
 const MEDIA_CSP = "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-// A saved person can carry 20 MiB of photos, plus the row and query envelope.
-const LOCAL_QUERY_LIMIT = 20 * 1024 * 1024 + 64 * 1024;
+// Saved people allow 20 MiB of JSON photos; a single saved reference
+// allows 20 MiB of image bytes before base64 and the query envelope.
+const LOCAL_QUERY_LIMIT = 4 * Math.ceil(20 * 1024 * 1024 / 3) + 64 * 1024;
 const equal=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const left=Buffer.from(a),right=Buffer.from(b);return left.length===right.length&&timingSafeEqual(left,right);};
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));};
 const body=async(req,limit)=>{
@@ -23,19 +24,36 @@ const body=async(req,limit)=>{
   return Buffer.concat(parts,bytes);
 };
 const serveFile=(req,res,file,media=false)=>{
-  let stat;try{stat=fs.statSync(file);}catch{return json(res,404,{error:'File not found.'});}if(!stat.isFile()||fs.lstatSync(file).isSymbolicLink())return json(res,404,{error:'File not found.'});
-  const extension=path.extname(file).toLowerCase();
-  if(media)res.setHeader('Content-Security-Policy',MEDIA_CSP);
-  const safeMedia=/^\.(png|jpe?g|gif|svg|webp|avif|mp4|webm|mov|mp3|wav|m4a)$/.test(extension);
-  res.setHeader('Content-Type',media&&!safeMedia?'application/octet-stream':MIME[extension]||'application/octet-stream');
-  if(media&&!safeMedia)res.setHeader('Content-Disposition','attachment');
-  res.setHeader('Accept-Ranges','bytes');
-  const range=req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);let start=0,end=stat.size-1;
-  if(req.headers.range&&!range){res.setHeader('Content-Range',`bytes */${stat.size}`);res.statusCode=416;return res.end();}
-  if(range){if(!range[1]){start=Math.max(0,stat.size-Number(range[2]));}else{start=Number(range[1]);end=range[2]?Math.min(Number(range[2]),end):end;}if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>end){res.statusCode=416;res.setHeader('Content-Range',`bytes */${stat.size}`);return res.end();}res.statusCode=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${stat.size}`);}
-  res.setHeader('Content-Length',Math.max(0,end-start+1));
-  if(req.method==='HEAD'||!stat.size)return res.end();
-  pipeline(fs.createReadStream(file,{start,end}),res,error=>{if(error)res.destroy();});
+  let fd;
+  try {
+    let stat;
+    try {
+      stat=fs.lstatSync(file);
+      if(stat.isFile()&&req.method!=='HEAD'&&stat.size) {
+        // An upsert can replace the path while a stream is opening. Use the
+        // same descriptor for the advertised byte range and the actual read.
+        fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));
+        stat=fs.fstatSync(fd);
+      }
+    } catch {return json(res,404,{error:'File not found.'});}
+    if(!stat.isFile())return json(res,404,{error:'File not found.'});
+    const extension=path.extname(file).toLowerCase();
+    if(media)res.setHeader('Content-Security-Policy',MEDIA_CSP);
+    const safeMedia=/^\.(png|jpe?g|gif|svg|webp|avif|mp4|webm|mov|mp3|wav|m4a)$/.test(extension);
+    res.setHeader('Content-Type',media&&!safeMedia?'application/octet-stream':MIME[extension]||'application/octet-stream');
+    if(media&&!safeMedia)res.setHeader('Content-Disposition','attachment');
+    res.setHeader('Accept-Ranges','bytes');
+    const range=req.headers.range?.match(/^bytes=(\d*)-(\d*)$/i);let start=0,end=stat.size-1;
+    if(req.headers.range&&!range){res.setHeader('Content-Range',`bytes */${stat.size}`);res.statusCode=416;return res.end();}
+    if(range){if(!range[1]){start=Math.max(0,stat.size-Number(range[2]));}else{start=Number(range[1]);end=range[2]?Math.min(Number(range[2]),end):end;}if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>end){res.statusCode=416;res.setHeader('Content-Range',`bytes */${stat.size}`);return res.end();}res.statusCode=206;res.setHeader('Content-Range',`bytes ${start}-${end}/${stat.size}`);}
+    res.setHeader('Content-Length',Math.max(0,end-start+1));
+    if(req.method==='HEAD'||!stat.size)return res.end();
+    const reader=fs.createReadStream(file,{fd,start,end});
+    fd=undefined; // The stream now closes it on completion, error or cancellation.
+    pipeline(reader,res,error=>{if(error)res.destroy();});
+  } finally {
+    if(fd!==undefined)fs.closeSync(fd);
+  }
 };
 
 export async function startLocalServer({ workspace, root, bootstrap, routes={}, onWake=()=>{} }) {

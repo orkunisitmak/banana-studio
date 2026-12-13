@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createServiceRoleClient, requireAdmin } from './_lib/auth.js';
 import { H3_MAX_ENDPOINTS } from '../src/lib/video/h3Max.js';
 import { reconcileH3Usage } from './_lib/h3Usage.js';
+import { isFalBillingEndpointId } from './_lib/falBillingCosts.js';
 import { SEEDREAM_ENDPOINTS } from '../src/lib/images/seedream55.js';
 import { NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/images/nanoBanana3.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
@@ -155,7 +156,7 @@ const loadFalUsage = async () => {
       }
       for (const row of payload.summary) {
         const endpoint = row?.endpoint_id;
-        if (typeof endpoint !== 'string' || !endpoint || endpoint !== endpoint.trim()) throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
+        if (!isFalBillingEndpointId(endpoint)) throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
         if (!batchSet.has(endpoint)) continue;
         // cost_total is after discounts. `cost` is its legacy alias; never use
         // pre-discount cost_subtotal or coerce null/empty/missing costs to zero.

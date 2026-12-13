@@ -42,6 +42,18 @@ test('only the first newest usable row for a media ID contributes, even if it mo
   assert.equal(index.get('unavailable'), undefined);
 });
 
+test('a refreshed cover drops moved descendants when stored timestamps are numeric strings', () => {
+  const old = { id: 'moved', folderId: 'stills', createdAt: '9', url: 'old.jpg' };
+  const before = buildFolderPreviewIndex(folders, [old]);
+  assert.deepEqual(before.get('work'), [old]);
+  const moved = { ...old, folderId: null, createdAt: '10' };
+  const added = { id: 'added', folderId: 'exports', createdAt: '11', url: 'new.jpg' };
+  const after = buildFolderPreviewIndex(folders, [added, old, moved]);
+  assert.deepEqual(after.get('work'), [added]);
+  assert.deepEqual(after.get('stills'), []);
+  assert.deepEqual(after.get('work'), [added]);
+});
+
 test('a long folder loop terminates without duplicate candidates or leaking direct-first order between covers', () => {
   const count = 12_000;
   const loop = Array.from({ length: count }, (_, i) => ({ id: `f${i}`, parentId: `f${(i + 1) % count}` }));

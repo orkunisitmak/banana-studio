@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AdminModelUsageSummary, AdminUserSummary } from '../types';
 import type { ProviderUsageSummary } from '../services/authService';
+import { formatUsageUsd as money } from '../lib/admin/adminUsage';
 
 export const aggregateAdminModelUsage = (users: AdminUserSummary[]): AdminModelUsageSummary[] => {
   const models = new Map<string, AdminModelUsageSummary>();
@@ -17,7 +18,7 @@ export const aggregateAdminModelUsage = (users: AdminUserSummary[]): AdminModelU
   return [...models.values()].sort((a, b) => b.total_cost - a.total_cost || b.requests - a.requests || a.model.localeCompare(b.model));
 };
 
-const money = (value: number | null | undefined) => value == null ? 'Unknown' : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+const quantity = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 15 });
 const textBreakdown = (row: AdminModelUsageSummary) => [
   row.enhance_requests > 0 && `${row.enhance_requests.toLocaleString()} enhance`,
   row.brainstorm_requests > 0 && `${row.brainstorm_requests.toLocaleString()} brainstorm`,
@@ -25,7 +26,7 @@ const textBreakdown = (row: AdminModelUsageSummary) => [
 ].filter(Boolean).join(' · ');
 
 const ModelCost = ({ row }: { row: AdminModelUsageSummary }) => <>
-  <span className="font-mono text-green-300">{row.requests > 0 && row.unknown_cost_requests === row.requests ? 'Unknown' : money(row.total_cost)}</span>
+  <span className="break-words font-mono text-green-300">{money(row.total_cost, row.requests, row.unknown_cost_requests)}</span>
   {row.unknown_cost_requests > 0 && <span className="mt-1 block text-[10px] text-amber-300">+ {row.unknown_cost_requests.toLocaleString()} unknown cost</span>}
 </>;
 
@@ -83,7 +84,9 @@ export const AdminProviderUsage = ({ usage }: { usage: ProviderUsageSummary | nu
         <p className="mb-2 text-[10px] leading-relaxed text-gray-500">Provider quantity uses the endpoint’s billing unit; it is not a request count.</p>
         {usage.fal.byEndpoint.map(row => <div key={JSON.stringify([row.endpoint, row.unit])} className="flex flex-wrap items-start justify-between gap-2 border-t border-gray-800 py-2 text-xs">
           <span className="min-w-0 flex-1 basis-44 break-all text-gray-300">{row.endpoint}</span>
-          <div className="text-right"><span className="font-mono text-gray-200">{money(row.costUsd)}</span><span className="mt-0.5 block text-[10px] text-gray-500">{row.quantity == null ? 'Quantity unavailable' : `${row.quantity.toLocaleString()} ${row.unit || 'units (unspecified)'}`}</span></div>
+          <div className="text-right"><span className="font-mono text-gray-200">{money(row.costUsd)}</span><span className="mt-0.5 block text-[10px] text-gray-500">{row.quantity == null
+            ? `Quantity unavailable${row.unit ? ` (${row.unit})` : ''}`
+            : `${quantity.format(row.quantity)} ${row.unit || 'units (unspecified)'}`}</span></div>
         </div>)}
       </div>
     </details>}
@@ -108,8 +111,8 @@ export const AdminProviderUsage = ({ usage }: { usage: ProviderUsageSummary | nu
     <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-amber-300">EvoLink · account totals</h4><span className="font-mono text-gray-200">{usage.evolink.usedUsdApprox == null ? 'Unknown' : `≈ ${money(usage.evolink.usedUsdApprox)}`}</span></div>
     <p className="mt-1 text-[10px] text-gray-500">These credits cover the entire EvoLink account, not an individual model.</p>
     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-gray-500">
-      <span>{usage.evolink.usedCredits == null ? 'Used credits unavailable' : `${usage.evolink.usedCredits.toLocaleString()} used credits`}</span>
-      {usage.evolink.remainingCredits != null && <span>{usage.evolink.remainingCredits.toLocaleString()} credits remaining{usage.evolink.remainingUsdApprox != null ? ` (≈ ${money(usage.evolink.remainingUsdApprox)})` : ''}</span>}
+      <span>{usage.evolink.usedCredits == null ? 'Used credits unavailable' : `${quantity.format(usage.evolink.usedCredits)} used credits`}</span>
+      {usage.evolink.remainingCredits != null && <span>{quantity.format(usage.evolink.remainingCredits)} credits remaining{usage.evolink.remainingUsdApprox != null ? ` (≈ ${money(usage.evolink.remainingUsdApprox)})` : ''}</span>}
     </div>
   </div>}
   {!!usage?.warnings?.length && <p className="mt-3 text-[11px] leading-relaxed text-amber-300/80">{usage.warnings.join(' ')}</p>}

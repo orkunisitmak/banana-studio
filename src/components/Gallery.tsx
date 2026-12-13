@@ -1048,7 +1048,10 @@ export const Gallery: React.FC<GalleryProps> = ({
     setShowFavoritesOnly(false);
     setMediaFilter('all');
     setIsSelectionMode(false);
+    setSelectedIds(previous => previous.size ? new Set() : previous);
+    setLastSelectedId(null);
     if (entry.type === 'folder') {
+      setSearchRevealId(null);
       onImageSelect(null);
       onFolderSelect(entry.id);
     } else {
@@ -1241,11 +1244,10 @@ export const Gallery: React.FC<GalleryProps> = ({
   useEffect(() => {
     if (!searchRevealId) return;
     const index = allVisibleImages.findIndex(item => item.id === searchRevealId);
-    if (index < 0) return;
+    if (index < 0) { setSearchRevealId(null); return; }
     setDisplayCount(count => Math.max(count, index + 1));
     const frame = requestAnimationFrame(() => {
-      const card = (Array.from(scrollContainerRef.current?.querySelectorAll('[data-gallery-media-id]') || []) as HTMLElement[])
-        .find(node => node.dataset.galleryMediaId === searchRevealId);
+      const card = scrollContainerRef.current?.querySelector(`[data-gallery-media-id="${CSS.escape(searchRevealId)}"]`);
       if (card) { card.scrollIntoView({ block: 'center' }); setSearchRevealId(null); }
     });
     return () => cancelAnimationFrame(frame);
@@ -2056,7 +2058,8 @@ export const Gallery: React.FC<GalleryProps> = ({
     </div>
   ) : null;
 
-  const searchDialog = isSearchOpen && <GallerySearchDialog images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} />;
+  // Keep the same dialog (including the query) when the first page replaces the empty view.
+  const searchDialog = isSearchOpen && <GallerySearchDialog key="gallery-search" images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} />;
   if (isEmpty && !currentFolderId && !showFavoritesOnly && mediaFilter === 'all') {
     return (
       <div
@@ -3115,6 +3118,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 return (
                   <div
                     key={media.id}
+                    data-gallery-media-id={media.id}
                     style={cardStyle}
                     className="bg-gray-900 rounded-2xl border border-violet-500/40 relative overflow-hidden shadow-lg group"
                   >
@@ -3142,6 +3146,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               return (
                 <div
                   key={media.id}
+                  data-gallery-media-id={media.id}
                   style={cardStyle}
                   className="bg-[#111821] rounded-2xl border border-violet-500/20 flex flex-col items-center justify-center relative overflow-hidden group"
                   role="status"

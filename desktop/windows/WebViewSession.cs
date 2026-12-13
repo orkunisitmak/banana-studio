@@ -14,7 +14,6 @@ internal sealed class WebViewSession : IDisposable
         RequirePlainDirectory(new DirectoryInfo(dataDirectory), create: true);
         var root = new DirectoryInfo(Path.Combine(dataDirectory, "webview-sessions"));
         RequirePlainDirectory(root, create: true);
-        foreach (var candidate in root.EnumerateDirectories()) TryReclaim(candidate);
 
         var id = Guid.NewGuid();
         folder = new DirectoryInfo(Path.Combine(root.FullName, id.ToString()));
@@ -32,6 +31,27 @@ internal sealed class WebViewSession : IDisposable
             lease.Flush();
         }
         catch { lease.Dispose(); throw; }
+    }
+
+    internal bool OwnsProfile(string userDataFolder) =>
+        Path.IsPathFullyQualified(userDataFolder) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(userDataFolder)), Profile, StringComparison.OrdinalIgnoreCase);
+
+    // Walking old browser caches can take much longer than creating a fresh profile.
+    // Run off the UI thread; cleanup is not a prerequisite for opening the workspace.
+    internal void ReclaimAbandoned()
+    {
+        var root = folder.Parent!;
+        try
+        {
+            RequirePlainDirectory(root);
+            foreach (var candidate in root.EnumerateDirectories())
+                if (candidate.Name != folder.Name) TryReclaim(candidate);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The cache root may have disappeared or become unreadable during cleanup.
+        }
     }
 
     private static void RequirePlainDirectory(DirectoryInfo directory, bool create = false)
@@ -64,9 +84,9 @@ internal sealed class WebViewSession : IDisposable
         try
         {
             RequirePlainDirectory(candidate);
-            var path = Path.Combine(candidate.FullName, LeaseName);
-            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) return;
-            using (var claim = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            var file = new FileInfo(Path.Combine(candidate.FullName, LeaseName));
+            if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return;
+            using (var claim = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 Span<byte> marker = stackalloc byte[16];
                 if (claim.Length != marker.Length) return;
@@ -83,7 +103,7 @@ internal sealed class WebViewSession : IDisposable
                 if (profile != null && !ContainsLink(profile)) profile.Delete(recursive: true);
                 else if (profile != null) return;
             }
-            File.Delete(path);
+            file.Delete();
             candidate.Delete();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -111,7 +131,7 @@ internal sealed class WebViewSession : IDisposable
         var active = Seed(live.Profile);
         var root = live.folder.Parent!;
         var abandoned = new WebViewSession(directory);
-        Seed(abandoned.Profile);
+        var pending = Seed(abandoned.Profile);
         abandoned.lease.Dispose(); // Simulate a crashed host: handle released without normal cleanup.
         var legacy = Seed(Path.Combine(root.FullName, Guid.NewGuid().ToString(), ProfileName));
         var foreign = root.CreateSubdirectory(Guid.NewGuid().ToString());
@@ -129,6 +149,14 @@ internal sealed class WebViewSession : IDisposable
         using (var next = new WebViewSession(directory))
         {
             closed = Seed(next.Profile);
+            if (!next.OwnsProfile(next.Profile + Path.DirectorySeparatorChar) || next.OwnsProfile(live.Profile) ||
+                next.OwnsProfile(workspace.FullName)) throw new InvalidOperationException("Session isolation test failed.");
+            using (new FileStream(pending, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                next.ReclaimAbandoned();
+                if (!File.Exists(pending)) throw new InvalidOperationException("Browser cache still in use.");
+            }
+            next.ReclaimAbandoned();
             if (Directory.Exists(abandoned.folder.FullName) || !File.Exists(active) || !File.Exists(legacy) ||
                 !File.Exists(unrelated) || !File.Exists(saved)) throw new InvalidOperationException("Session recovery test failed.");
         }

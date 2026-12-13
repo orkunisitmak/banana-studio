@@ -9,21 +9,28 @@ const stubs = {
     export const supabase = { auth: { getSession: async () => ({ data: { session: structuredClone(session) } }) } };
     export const logUsage = async () => {};`,
   providerRouting: `export const selectProvider = async model => model === 'minimax-h3' ? 'fal' : 'evolink';`,
-  storageService: `export const refreshMediaAccessUrl = async url => url.includes('missing') ? null : url.replace('expired', 'fresh');
+  storageService: `import { session } from './authService';
+    export const refreshMediaAccessUrl = async url => url.includes('missing') ? null : url.replace('expired', 'fresh');
     export const uploadBase64ToPublicUrl = async () => null;
-    export const uploadVideoBlobToPublicUrl = async () => 'https://media.test/stored.mp4';
+    export const uploads = [];
+    export const uploadVideoBlobToPublicUrl = async (_blob, _mime, _prefix, _extension, options) => {
+      if (options?.expectedUserId !== undefined && options.expectedUserId !== session.user.id) return null;
+      uploads.push(session.user.id);
+      return 'https://media.test/stored.mp4';
+    };
     export const uploadBlobToPublicUrl = async () => { throw Error('Unexpected upload'); };`,
 };
 const compiled = await build({
   absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'esm',
   stdin: { resolveDir: root, contents: `export { createVideoTask, pollVideoTask, isRecoverableVideoTaskError } from './src/services/runwayService';
-    export { session } from './src/services/authService';` },
+    export { session, supabase } from './src/services/authService';
+    export { uploads } from './src/services/storageService';` },
   plugins: [{ name: 'video-fixtures', setup(b) {
     b.onResolve({ filter: /\/(authService|storageService|providerRouting)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: stubs[args.path] }));
   } }],
 });
-const { session, createVideoTask, pollVideoTask, isRecoverableVideoTaskError } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const { session, supabase, uploads, createVideoTask, pollVideoTask, isRecoverableVideoTaskError } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const edit = { videoModel: 'seedance-2.5', videoProvider: 'evolink', videoOperation: 'edit', prompt: 'Turn the sky orange.',
   videoQuality: '720p', videoAspectRatio: 'adaptive', videoDuration: -1, referenceImages: [], referenceAudios: [],
   referenceVideos: [{ id: 'v', url: 'https://media.test/source.mp4', mimeType: 'video/mp4' }] };
@@ -34,7 +41,7 @@ const success = () => Response.json({ status: 'SUCCEEDED', output: [resultUrl] }
 function offline(t, reply, onLoad) {
   const requests = [], delays = [], reads = [];
   const oldWindow = globalThis.window, oldDocument = globalThis.document;
-  t.after(() => { globalThis.window = oldWindow; globalThis.document = oldDocument; session.user.id = 'owner'; });
+  t.after(() => { globalThis.window = oldWindow; globalThis.document = oldDocument; session.user.id = 'owner'; uploads.length = 0; });
   globalThis.window = { setTimeout: () => 0, clearTimeout() {} };
   globalThis.document = { createElement: kind => ({
     duration: 7, videoWidth: 1920, videoHeight: 1080, pause() {}, load() {}, removeAttribute() {},
@@ -75,6 +82,46 @@ test('switching accounts while inspecting Edit footage blocks the paid scale req
   const { requests } = offline(t, () => Response.json({ error: 'unexpected' }, { status: 400 }), () => { session.user.id = 'other'; });
   await assert.rejects(createVideoTask(edit, context), /Session changed/);
   assert.deepEqual(requests, []);
+});
+
+test('switching accounts during a local probe cannot write the clip to the new account', async t => {
+  const { requests } = offline(t, () => new Response(new Blob(['video'], { type: 'video/mp4' })), () => { session.user.id = 'other'; });
+  await assert.rejects(createVideoTask({ ...edit, referenceVideos: [{ id: 'v', url: 'blob:local', mimeType: 'video/mp4' }] }, context));
+  assert.deepEqual(uploads, []);
+  assert.deepEqual(requests.map(r => r.url), ['blob:local']);
+});
+
+test('a failed gallery save blocks both the paid resize and generation', async t => {
+  const { requests } = offline(t, () => Response.json({ error: 'unexpected' }, { status: 400 }));
+  await assert.rejects(createVideoTask(edit, { ...context, savePreparedReferences: async () => false }), /No provider request/);
+  assert.deepEqual(requests, []);
+});
+
+test('deletion during a paid resize stops generation without saving the scaled copy', async t => {
+  let deleted = false;
+  const saved = [];
+  const { requests } = offline(t, (_url, n) => {
+    if (n === 1) return Response.json({ requestId: 'resize' });
+    deleted = true;
+    return Response.json({ status: 'SUCCEEDED', videoUrl: 'https://media.test/scaled.mp4' });
+  });
+  await assert.rejects(createVideoTask(edit, {
+    ...context, assertActive() { if (deleted) throw new Error('Deleted'); },
+    savePreparedReferences: async refs => { saved.push(refs.referenceVideos[0].url); return true; },
+  }), /Deleted/);
+  assert.deepEqual(saved, [edit.referenceVideos[0].url]);
+  assert.deepEqual(requests.map(r => r.url), ['/api/fal-video-scale', '/api/fal-video-scale?requestId=resize']);
+});
+
+test('a rate-limited resize honors the requested delay and cancellation ends the same job', async t => {
+  const { requests, delays } = offline(t, (_url, n) => {
+    if (n === 1) return Response.json({ requestId: 'resize' });
+    if (n === 2) return Response.json({}, { status: 429, headers: { 'Retry-After': '20' } });
+    return Response.json({ status: 'CANCELLED', error: 'Resize cancelled' });
+  });
+  await assert.rejects(createVideoTask(edit, context), /Resize cancelled/);
+  assert.ok(delays.includes(20000));
+  assert.deepEqual(requests.map(r => r.method), ['POST', 'GET', 'GET']);
 });
 
 test('Edit polls the original resize after a gateway failure, submitting only the scaled URL but retaining the original', async t => {
@@ -133,6 +180,34 @@ test('OpenRouter keeps its route and Retry-After delay through repeated progress
   assert.deepEqual(progress, [0.5, 1]);
   assert.ok(delays.includes(20000));
   assert.ok(requests.every(r => r.method === 'GET' && r.url === '/api/seedance-video?taskId=bs_openrouter_seedance-2.5_job'));
+});
+
+test('a transient first session read cannot mark an accepted video failed', async t => {
+  const { requests } = offline(t, success);
+  t.mock.method(supabase.auth, 'getSession', async () => { throw new TypeError('Offline'); }, { times: 1 });
+  const result = await pollVideoTask('saved', undefined, 'seedance-2.5', undefined, undefined, 'evolink', 'owner');
+  assert.deepEqual(result.urls, [resultUrl]);
+  assert.deepEqual(requests.map(r => r.method), ['GET']);
+});
+
+test('a long rate limit releases the status response and keeps the task resumable', async t => {
+  let cancelled = false;
+  const body = new ReadableStream({ cancel() { cancelled = true; } });
+  const { requests } = offline(t, () => new Response(body, { status: 429, headers: { 'Retry-After': '1800' } }));
+  await assert.rejects(pollVideoTask('saved', undefined, 'seedance-2.5', undefined, undefined, 'evolink', 'owner'), isRecoverableVideoTaskError);
+  assert.equal(cancelled, true);
+  assert.equal(requests.length, 1);
+});
+
+test('malformed or credential-bearing result URLs do not complete an accepted video', async t => {
+  const progress = [];
+  const { requests } = offline(t, (_url, n) => n <= 2
+    ? Response.json({ status: 'SUCCEEDED', output: [n === 1 ? 'https://' : 'https://example@media.test/result.mp4'] })
+    : success());
+  const result = await pollVideoTask('saved', p => progress.push(p), 'seedance-2.5', undefined, undefined, 'evolink', 'owner');
+  assert.deepEqual(result.urls, [resultUrl]);
+  assert.deepEqual(progress, [1]);
+  assert.equal(requests.length, 3);
 });
 
 test('a running job clears the read failure budget but a provider failure terminates immediately', async t => {

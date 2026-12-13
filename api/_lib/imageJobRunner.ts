@@ -61,6 +61,20 @@ const bindFalTask = async (db:any,job:ImageJobMessage,task:string) => {
   return data?.task_id === task;
 };
 
+// A paid output can outlive a failed upload acknowledgement, audit or finish
+// RPC. Keep the dispatch observable and only expose a confirmed storage path.
+const checkpointImage = async (db:any,job:ImageJobMessage,audit:string,metadata:Record<string,unknown>,path?:string) => {
+  const {data:row,error} = await db.from('generations').select('metadata').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+  if (error || row?.metadata?.openaiAuditId !== audit) return;
+  const saved = {...row.metadata,...metadata};
+  if (path) {
+    delete saved.error;
+    delete saved.imageStage;
+  }
+  await db.from('generations').update({metadata:saved,...(path?{status:'completed',url:'',storage_path:path}:{})})
+    .eq('id',job.id).eq('user_id',job.userId).eq('status','processing').eq('metadata->>openaiAuditId',audit);
+};
+
 /** After dispatch, only query existing task state or inspect storage. Never send another generation request. */
 const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
   const {data:row,error} = await db.from('generations').select('status,metadata,image_model,task_id').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
@@ -288,6 +302,10 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
       },
     });
     if (rateLimitDelay || result?.code==='IMAGE_PROVIDER_RATE_STATE_UNKNOWN') throw new ImageJobWait(rateLimitDelay || Number(result.retryAfter) || 60);
+    if (result?.code==='IMAGE_STORAGE_STATE_UNKNOWN') {
+      await checkpointImage(db,job,claim.audit,result.metadata);
+      throw new ImageJobWait(10);
+    }
     // The lease ended before dispatch, so no provider request was sent. Leave
     // the job unfinished: claim_image_job reclaims it on redelivery and bounds
     // consecutive preparations that never reach dispatch.
@@ -300,6 +318,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
     // A redelivery can safely retry preparation if no dispatch was committed.
     // A committed dispatch is observed on redelivery and can never call again.
     if (!dispatched) await guard.finish('rejected').catch(()=>{});
+    else if (status===200 && result?.storagePath) await checkpointImage(db,job,claim.audit,result.metadata,result.storagePath);
     throw error;
   }
 };

@@ -26,12 +26,14 @@ BEGIN
   UPDATE private.image_provider_cooldown SET not_before=greatest(not_before,retry_at),
     reason=CASE WHEN not_before<=retry_at THEN p_wait_reason ELSE reason END WHERE singleton RETURNING reason INTO wait_reason;
   UPDATE private.image_jobs SET state='queued',not_before=retry_at,dispatched_at=NULL,lease_until=NULL,claim_token=NULL,audit_id=NULL WHERE id=p_id;
-  UPDATE public.generations SET status='pending',metadata=(metadata-'error')||jsonb_build_object(
+  UPDATE public.generations SET status='pending',metadata=(coalesce(metadata,'{}'::jsonb)-'error')||jsonb_build_object(
     'imageStage','queued','imageQueueWaitReason',wait_reason,'imageRateLimitRetryAt',floor(extract(epoch FROM retry_at)*1000)::bigint)
-    WHERE id=p_id AND user_id=j.user_id AND status<>'completed';
-  UPDATE public.generations g SET metadata=g.metadata||jsonb_build_object('imageQueueWaitReason',wait_reason)
-    FROM private.image_jobs q WHERE g.id=q.id AND g.user_id=q.user_id AND g.status='pending' AND q.state='queued'
-      AND q.payload->>'provider'='openai' AND g.metadata->>'imageQueueWaitReason' IS DISTINCT FROM wait_reason;
+    WHERE id=p_id AND user_id=j.user_id AND status IS DISTINCT FROM 'completed';
+  -- Legacy galleries allow NULL status and metadata. Only a matching queued
+  -- job on the paused route can restore a missing pending status.
+  UPDATE public.generations g SET status='pending',metadata=coalesce(g.metadata,'{}'::jsonb)||jsonb_build_object('imageQueueWaitReason',wait_reason)
+    FROM private.image_jobs q WHERE g.id=q.id AND g.user_id=q.user_id AND q.state='queued' AND q.payload->>'provider'='openai'
+      AND (g.status IS NULL OR (g.status='pending' AND g.metadata->>'imageQueueWaitReason' IS DISTINCT FROM wait_reason));
   RETURN true;
 END;
 $$;
@@ -59,7 +61,7 @@ BEGIN
       UPDATE private.image_jobs SET state='queued',not_before=retry_at,dispatched_at=NULL,lease_until=NULL,claim_token=NULL,audit_id=NULL WHERE id=p_id;
       UPDATE public.generations SET status='pending',metadata=(coalesce(metadata,'{}'::jsonb)-'error')||
         jsonb_build_object('imageStage','queued','imageQueueWaitReason','rate','imageRateLimitRetryAt',floor(extract(epoch FROM retry_at)*1000)::bigint)
-        WHERE id=p_id AND user_id=j.user_id AND status<>'completed';
+        WHERE id=p_id AND user_id=j.user_id AND status IS DISTINCT FROM 'completed';
       RETURN jsonb_build_object('action','wait','retryAfter',60);
     END IF;
     RETURN jsonb_build_object('action','observe','claim',j.claim_token,'audit',j.audit_id,'dispatchedAt',j.dispatched_at);
@@ -70,7 +72,8 @@ BEGIN
   END IF;
   IF NOT private.image_job_authorized(j.user_id,j.session_id) THEN
     UPDATE private.image_jobs SET state='failed',finished_at=clock_timestamp() WHERE id=p_id;
-    UPDATE public.generations SET status='failed',metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('error','Queued generation cancelled because access was revoked.') WHERE id=p_id AND user_id=j.user_id;
+    UPDATE public.generations SET status='failed',metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('error','Queued generation cancelled because access was revoked.')
+      WHERE id=p_id AND user_id=j.user_id AND status IS DISTINCT FROM 'completed';
     RETURN jsonb_build_object('action','stop');
   END IF;
   checked_at := clock_timestamp();
@@ -79,8 +82,8 @@ BEGIN
   retry_at := j.not_before;
   IF cooldown IS NOT NULL AND j.payload->>'provider'='openai' THEN
     retry_at := greatest(retry_at,cooldown);
-    UPDATE public.generations SET metadata=metadata||jsonb_build_object('imageQueueWaitReason',wait_reason)
-      WHERE id=p_id AND user_id=j.user_id AND status='pending' AND metadata->>'imageQueueWaitReason' IS DISTINCT FROM wait_reason;
+    UPDATE public.generations SET status='pending',metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('imageQueueWaitReason',wait_reason)
+      WHERE id=p_id AND user_id=j.user_id AND (status IS NULL OR (status='pending' AND metadata->>'imageQueueWaitReason' IS DISTINCT FROM wait_reason));
   END IF;
   IF retry_at>checked_at THEN RETURN jsonb_build_object('action','wait','retryAfter',ceil(extract(epoch FROM retry_at-checked_at))); END IF;
   IF j.state='preparing' AND j.audit_id IS NOT NULL THEN PERFORM public.finish_openai_request(j.audit_id,'rejected'); END IF;
@@ -88,7 +91,7 @@ BEGIN
     UPDATE private.image_jobs SET state='failed',lease_until=NULL,finished_at=clock_timestamp() WHERE id=p_id;
     UPDATE public.generations SET status='failed',metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('error',
       'Preparing this image did not finish after several attempts. No generation was submitted. Try again, or use fewer or smaller references.')
-      WHERE id=p_id AND user_id=j.user_id AND status<>'completed';
+      WHERE id=p_id AND user_id=j.user_id AND status IS DISTINCT FROM 'completed';
     RETURN jsonb_build_object('action','stop');
   END IF;
   -- Active work still occupies a slot regardless of provider. Reserve the
@@ -126,23 +129,28 @@ BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(711902,1);
   SELECT * INTO j FROM private.image_jobs WHERE id=p_id FOR UPDATE;
   IF NOT FOUND OR j.state<>'preparing' OR j.claim_token IS DISTINCT FROM p_claim OR j.lease_until<=clock_timestamp()
-    OR NOT private.image_job_authorized(j.user_id,j.session_id)
-    OR NOT EXISTS(SELECT 1 FROM public.generations WHERE id=p_id AND user_id=j.user_id) THEN RETURN false; END IF;
+    OR NOT private.image_job_authorized(j.user_id,j.session_id) THEN RETURN false; END IF;
   IF coalesce(nullif(j.payload->>'provider','auto'),p_metadata->>'generationProvider')='openai' THEN
     SELECT not_before,reason INTO cooldown,wait_reason FROM private.image_provider_cooldown WHERE singleton AND not_before>clock_timestamp();
     IF FOUND THEN
+      UPDATE public.generations SET status='pending',metadata=coalesce(metadata,'{}'::jsonb)||jsonb_build_object('imageQueueWaitReason',wait_reason,
+        'imageRateLimitRetryAt',floor(extract(epoch FROM cooldown)*1000)::bigint)
+        WHERE id=p_id AND user_id=j.user_id AND (status='pending' OR status IS NULL);
+      IF NOT FOUND THEN RETURN false; END IF;
       PERFORM public.finish_openai_request(j.audit_id,'rejected');
       UPDATE private.image_jobs SET state='queued',not_before=cooldown,lease_until=NULL,claim_token=NULL,audit_id=NULL,
         prepare_attempts=greatest(0,prepare_attempts-1) WHERE id=p_id;
-      UPDATE public.generations SET metadata=metadata||jsonb_build_object('imageQueueWaitReason',wait_reason,
-        'imageRateLimitRetryAt',floor(extract(epoch FROM cooldown)*1000)::bigint)
-        WHERE id=p_id AND user_id=j.user_id AND status='pending';
       RETURN false;
     END IF;
   END IF;
+  -- The gallery can be deleted or completed during preparation. Use the
+  -- actual processing update, not an earlier existence check, to gate sending.
+  UPDATE public.generations SET status='processing',
+    metadata=(coalesce(metadata,'{}'::jsonb)-'imageQueueWaitReason'-'imageRateLimitRetryAt')
+      ||coalesce(p_metadata,'{}'::jsonb)||jsonb_build_object('imageStage','generating')
+    WHERE id=p_id AND user_id=j.user_id AND status IS DISTINCT FROM 'completed';
+  IF NOT FOUND THEN RETURN false; END IF;
   UPDATE private.image_jobs SET state='dispatched',dispatched_at=clock_timestamp(),lease_until=NULL,prepare_attempts=0 WHERE id=p_id;
-  UPDATE public.generations SET status='processing',metadata=(metadata-'imageQueueWaitReason'-'imageRateLimitRetryAt')||p_metadata||jsonb_build_object('imageStage','generating')
-    WHERE id=p_id AND user_id=j.user_id;
   RETURN true;
 END;
 $$;

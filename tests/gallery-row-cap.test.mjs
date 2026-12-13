@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { WorkspaceQuery } from '../desktop/shared/query.mjs';
 
-const fixture = { rows: [], cap: 2, failureAt: null, deleteFailureAt: null, deleteCalls: 0, removed: [], deleted: [] };
+const fixture = { rows: [], cap: 2, failureAt: null, deleteFailureAt: null, deleteCalls: 0, removed: [], deleted: [], getUserId: async () => 'user-1' };
 fixture.client = { from(table) {
   assert.equal(table, 'generations');
   return new WorkspaceQuery(async plan => {
@@ -25,13 +25,13 @@ fixture.client = { from(table) {
   }, table);
 }, storage: { from() { return { remove: async paths => { fixture.removed.push(...paths); return { error: null }; } }; } } };
 globalThis.__rowCapFixture = fixture;
-const bundle = await build({ stdin: { contents: "export { getImagesForUser, clearImages } from './src/services/storageService';", resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' },
+const bundle = await build({ stdin: { contents: "export { getImagesForUser, clearImages } from './src/services/storageService'; export { getGallerySearchPeople } from './src/services/gallerySearchService';", resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', plugins: [{ name: 'row-cap', setup(b) {
     b.onResolve({ filter: /\/authService$|^tus-js-client$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'tus-js-client' ? 'export class Upload {}' :
-      "export const supabase=globalThis.__rowCapFixture.client; export const getCurrentUserId=async()=>'user-1',SUPABASE_URL='https://storage.invalid';" }));
+      "export const supabase=globalThis.__rowCapFixture.client; export const getCurrentUserId=()=>globalThis.__rowCapFixture.getUserId(),SUPABASE_URL='https://storage.invalid';" }));
   } }] });
-const { getImagesForUser, clearImages } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const { getImagesForUser, clearImages, getGallerySearchPeople } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const row = (id, user_id = 'user-1') => ({ id, user_id, created_at: 1, type: 'image', status: 'completed', url: `https://cdn.invalid/${id}.png`, prompt: id });
 function setup(t, count = 7) {
   Object.assign(fixture, { rows: [...Array.from({ length: count }, (_, i) => row(`image-${String(i).padStart(4, '0')}`)), row('other', 'user-2')], cap: 2, failureAt: null, deleteFailureAt: null, deleteCalls: 0, removed: [], deleted: [] });
@@ -46,6 +46,43 @@ test('gallery reads continue beyond a short server-capped page', async t => {
   const media = await getImagesForUser('user-1');
   assert.equal(media.length, 7);
   assert.deepEqual(media.map(item => item.id), fixture.rows.filter(row => row.user_id === 'user-1').map(row => row.id));
+});
+
+function peoplePages(t, load) {
+  fixture.client.rpc = (rpc, args) => new WorkspaceQuery(async ({ args }) => ({
+    data: load(args.p_after_id, args.p_owner_id), error: null,
+  }), undefined, rpc, args);
+  t.after(() => { delete fixture.client.rpc; });
+}
+
+test('person filters follow capped pages for the viewed owner and keep the first label on overlap', async t => {
+  const pages = new Map([
+    [null, [{ id: '__proto__', people: ['İpek'] }]],
+    ['__proto__', [{ id: '__proto__', people: ['Old'] }, { id: 'b', people: ['Ada'] }]],
+    ['b', []],
+  ]);
+  peoplePages(t, (after, owner) => owner === 'user-2' ? pages.get(after) : []);
+  assert.deepEqual(Object.entries(await getGallerySearchPeople('user-2')), [['__proto__', ['İpek']], ['b', ['Ada']]]);
+});
+
+test('a stale cursor cycle cannot loop or return an incomplete person index', async t => {
+  const pages = ['a', 'b', 'a'];
+  peoplePages(t, () => pages.length ? [{ id: pages.shift(), people: [] }] : []);
+  await assert.rejects(getGallerySearchPeople(), /could not be fully loaded/);
+});
+
+test('a search cancelled during the final account lookup cannot return the previous labels', async t => {
+  const controller = new AbortController();
+  let verifyingLastPage = false;
+  peoplePages(t, after => {
+    verifyingLastPage = after === 'a';
+    return verifyingLastPage ? [] : [{ id: 'a', people: ['Ada'] }];
+  });
+  t.mock.method(fixture, 'getUserId', async () => {
+    if (verifyingLastPage) controller.abort();
+    return 'user-1';
+  });
+  await assert.rejects(getGallerySearchPeople(null, controller.signal), { name: 'AbortError' });
 });
 
 test('Clear All removes every owned page and keeps another account untouched', async t => {

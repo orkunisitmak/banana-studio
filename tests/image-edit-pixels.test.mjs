@@ -12,6 +12,28 @@ const pixel = (data, width, x, y) => {
   return Array.from(data.subarray(offset, offset + 4));
 };
 
+test('the expanded PNG keeps original alpha inside the protected area and opaque fill outside', async () => {
+  const module = { exports: {} };
+  const renderer = await build({ entryPoints: [fileURLToPath(new URL('../src/components/outpaintSource.ts', import.meta.url))],
+    bundle: true, platform: 'node', format: 'cjs', write: false });
+  // One row of a source-over canvas, modeling only alpha. No browser or network.
+  const alpha = new Uint8ClampedArray(4);
+  const context = {
+    fillRect(x, _y, width) { alpha.fill(255, x, x + width); },
+    clearRect(x, _y, width) { alpha.fill(0, x, x + width); },
+    drawImage(image, x) {
+      image.alpha.forEach((a, i) => { alpha[x + i] = a + alpha[x + i] * (1 - a / 255); });
+    },
+  };
+  const canvas = { getContext: () => context, toDataURL: () => Array.from(alpha) };
+  const Image = class { alpha = [0, 128]; async decode() {} };
+  new Function('module', 'Image', 'document', renderer.outputFiles[0].text)(module, Image, { createElement: () => canvas });
+  const result = await module.exports.renderOutpaintSource('fixture', {
+    width: 4, height: 1, image: { left: 1, top: 0, width: 2, height: 1 },
+  });
+  assert.deepEqual(result, [255, 0, 128, 255]);
+});
+
 test('a six-pixel feather rounds half-byte ties up and ignores transparent colors', () => {
   const source = new Uint8Array(64 * 64 * 4 + 1).subarray(1);
   const output = new Uint8ClampedArray(source.length + 2).subarray(2);

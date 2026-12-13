@@ -181,7 +181,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   async function submit(generationId: string | undefined, videoModel: string, model: string, requestBody: Record<string, unknown>) {
-    let acceptedTaskId: string | undefined;
+    let receipt: { taskId: string; provider: 'evolink'; endpoint: string; usage: unknown } | undefined;
     let guard: PaidRequest = null;
     try {
       const registry = await prepareTaskRegistry(res);
@@ -207,7 +207,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await guard.finish(response.ok ? 'completed' : 'failed', null, response.status);
       if (!response.ok) await rejectVideoClaim(registry, generationId, user.id, response.status);
   
-      let data: any;
+      let data: unknown;
       try {
         data = await response.json();
       } catch {
@@ -219,27 +219,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!response.ok) {
         return res.status(response.status).json({ error: describeEvoLinkFailure(data, `EvoLink ${model} (HTTP ${response.status})`) });
       }
-      if (typeof data?.id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(data.id)) {
+      if (!data || typeof data !== 'object' || !('id' in data)
+        || typeof data.id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(data.id)) {
         return res.status(502).json({ error: `EvoLink ${model} did not return a task ID. Check provider task history before retrying.` });
       }
   
-      acceptedTaskId = data.id;
-      await registerProviderTask(registry, 'evolink', data.id, user.id);
-      if (generationId && !await saveGenerationTask(registry, generationId, user.id, data.id)) {
-        return res.status(503).json({ error: `Generation was submitted, but its saved video could not be updated (Task: ${data.id}). Do not submit again; check task history or contact an administrator.`, taskId: data.id, provider:'evolink', endpoint:'evolink/' + model, usage:data.usage || null });
-      }
-  
-      return res.status(200).json({
+      receipt = {
         taskId: data.id, provider: 'evolink', endpoint: `evolink/${model}`,
-        // credits_reserved is provider-calculated for the exact route, duration,
-        // resolution, and reference inputs. Forward billing metadata so the app
-        // does not have to guess from a rate card that may change over time.
-        usage: data.usage || null,
-      });
-    } catch (error: any) {
+        // Preserve the provider's exact credits_reserved even if local tracking fails.
+        usage: 'usage' in data ? data.usage ?? null : null,
+      };
+      await registerProviderTask(registry, receipt.provider, receipt.taskId, user.id);
+      if (generationId && !await saveGenerationTask(registry, generationId, user.id, receipt.taskId)) {
+        return res.status(503).json({
+          ...receipt,
+          error: `Generation was submitted, but its saved video could not be updated (Task: ${receipt.taskId}). Do not submit again; check task history or contact an administrator.`,
+        });
+      }
+
+      return res.status(200).json(receipt);
+    } catch (error) {
+      if (receipt) {
+        return res.status(500).json({
+          ...receipt,
+          error: `Generation was submitted, but its task details could not be recorded (Task: ${receipt.taskId}). Do not submit again; check task history or contact an administrator.`,
+        });
+      }
       await guard?.finish('failed');
-      console.error('EvoLink generate error:', error.message);
-      return res.status(500).json({ error: error.message || 'Video generation failed', ...(acceptedTaskId ? { taskId: acceptedTaskId, provider:'evolink', endpoint:'evolink/' + model } : {}) });
+      const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : '';
+      console.error('EvoLink generate error:', message);
+      return res.status(500).json({ error: message || 'Video generation failed' });
     }
   }
 }

@@ -9,7 +9,7 @@ const TABLES = new Set(['generations','folders','templates','reference_images','
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
 const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed') AND json_extract(payload,'$.userId')=?";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
-const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol']);
+const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol','gpt-6.3-astra']);
 const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
 // Mirrors public.get_spending_status: conservative per-unit reserves for
 // usage_logs rows without a usable cost (highest listed per-image price, or

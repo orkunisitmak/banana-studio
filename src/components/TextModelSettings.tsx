@@ -1,11 +1,11 @@
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import React, { useEffect, useState } from 'react';
 import { Cpu, Loader2 } from 'lucide-react';
-import { GEMINI_NEON_MODEL, GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS } from '../types';
-import { OPENAI_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, GEMINI_THINKING_LEVELS, TEXT_FEATURES, type GeminiThinkingLevel, type FeatureModels } from '../lib/prompts/textModels';
+import { GEMINI_NEON_MODEL, GEMINI_TEXT_MODEL, TEXT_MODEL_OPTIONS, type TextModelId } from '../types';
+import { getTextFeatureSelection, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, GEMINI_THINKING_LEVELS, TEXT_FEATURES, type GeminiThinkingLevel, type FeatureModels } from '../lib/prompts/textModels';
 import { resolveProvider } from '../lib/providers';
 import { useAvailability, useProviderPreferences } from './ProviderRoutingSettings';
-import { DEFAULT_OPENAI_REASONING, OPENAI_REASONING_EFFORTS, type OpenAIReasoningEffort } from '../lib/prompts/openaiText';
+import { DEFAULT_OPENAI_REASONING, isOpenAITextModel, OPENAI_REASONING_EFFORTS, type OpenAIReasoningEffort } from '../lib/prompts/openaiText';
 import { DEFAULT_OPENROUTER_REASONING, OPENROUTER_TEXT_MODEL, OPENROUTER_REASONING_EFFORTS } from '../lib/prompts/openrouterText';
 import { loadTextPreferences, saveTextPreferences, type SavedTextPreferences, type TextPreferenceScope } from '../services/textPreferencesService';
 
@@ -16,16 +16,24 @@ export const TextModelSettings: React.FC = () => {
   const [featureModels, setFeatureModels] = useState<FeatureModels>({});
   const settings = useProviderPreferences();
   const availability = useAvailability();
-  const modelOptions = TEXT_MODEL_OPTIONS.filter(option => settings.preferences[option.value] !== 'off').map(option => {
+  const modelOptions = TEXT_MODEL_OPTIONS.map(option => {
+    const choice = settings.preferences[option.value];
     try {
-      resolveProvider(option.value, settings.preferences[option.value], availability.available);
-      return { ...option, ready: true };
-    } catch { return { ...option, ready: false }; }
+      resolveProvider(option.value, choice, availability.available);
+      return { ...option, ready: true, off: false };
+    } catch { return { ...option, ready: false, off: choice === 'off' }; }
   });
-  const usedModels = new Set([selectedModel, ...Object.values(featureModels)]);
-  const usesOpus = usedModels.has(OPENROUTER_TEXT_MODEL), usesGPT = usedModels.has(OPENAI_TEXT_MODEL);
-  const reasoningLabel = usesGPT && usesOpus ? 'GPT and Opus reasoning' : usesOpus ? 'Opus 5.5 thinking' : 'GPT-6.2 Sol reasoning';
-  const canSave = !settings.loading && !settings.error && !availability.error && Array.from(usedModels).every(model => modelOptions.some(option => option.value === model && option.ready));
+  const selections = TEXT_FEATURES.map(feature => ({ feature, ...getTextFeatureSelection(feature, featureModels) }));
+  const readyOption = (model: string) => modelOptions.find(option => option.value === model && option.ready);
+  const canSave = !settings.loading && !settings.error && !availability.error && !!readyOption(selectedModel)
+    && selections.every(({ model }) => !model || readyOption(model));
+  const usesSharedEffort = (model: TextModelId) => selectedModel === model
+    || selections.some(selection => selection.model === model && !selection.fixedHigh);
+  const usesOpus = usesSharedEffort(OPENROUTER_TEXT_MODEL);
+  const gptModels = TEXT_MODEL_OPTIONS.filter(option => isOpenAITextModel(option.value) && usesSharedEffort(option.value));
+  const usesGPT = gptModels.length > 0;
+  const reasoningLabel = usesOpus ? (usesGPT ? 'GPT and Opus reasoning' : 'Opus 5.5 thinking')
+    : gptModels.length === 1 ? `${gptModels[0].label} reasoning` : 'GPT reasoning';
   const [reasoningEffort, setReasoningEffort] = useState(getOpenAIReasoningEffort);
   const [thinkingLevel, setThinkingLevel] = useState(getGeminiThinkingLevel);
   const [saved, setSaved] = useState<SavedTextPreferences | null>(null);
@@ -63,10 +71,10 @@ export const TextModelSettings: React.FC = () => {
         AI Text Model
       </legend>
       <p className="text-xs text-gray-500 mb-4">
-        Choose the default creative model or override it for individual tasks. YouTube footage analysis always uses native Gemini Hydrogen.
+        Choose a shared model or override it for individual tasks. Prompt Enhancer (image and video) and Brainstorm default to GPT-6.3 Astra with High reasoning. YouTube footage analysis always uses native Gemini Hydrogen.
       </p>
       <div className="space-y-2">
-        {modelOptions.map(option => (
+        {modelOptions.filter(option => !option.off).map(option => (
           <label key={option.value} className={`flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors focus-within:ring-2 focus-within:ring-violet-400 ${
             selectedModel === option.value
               ? 'bg-violet-600/10 border-violet-500/50 text-white'
@@ -86,25 +94,28 @@ export const TextModelSettings: React.FC = () => {
         ))}
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {TEXT_FEATURES.map(feature => (
+        {selections.map(({ feature, model, defaultModel }) => (
           <label key={feature} className="block text-sm text-gray-300">{FEATURE_LABELS[feature]}
-            <select value={featureModels[feature] ?? ''} className="mt-2 block w-full rounded-xl border border-gray-700 bg-gray-900 p-3 text-base text-white sm:text-sm"
+            <select value={model ?? ''} className="mt-2 block w-full rounded-xl border border-gray-700 bg-gray-900 p-3 text-base text-white sm:text-sm"
               onChange={event => {
+                const option = readyOption(event.target.value);
+                if (event.target.value && !option) return;
                 const next = { ...featureModels };
-                const option = modelOptions.find(option => option.value === event.target.value && option.ready);
-                if (option) next[feature] = option.value; else delete next[feature];
+                if (option && option.value !== defaultModel) next[feature] = option.value; else delete next[feature];
                 setFeatureModels(next); changed();
               }}>
-              <option value="">Use default text model</option>
-              {featureModels[feature] && !modelOptions.some(option => option.value === featureModels[feature]) &&
-                <option value={featureModels[feature]} disabled>Model turned off</option>}
-              {modelOptions.map(option => <option key={option.value} value={option.value} disabled={!option.ready}>{option.label}</option>)}
+              {!defaultModel && <option value="">Use default text model</option>}
+              {modelOptions.map(option => (!option.off || option.value === model) && (
+                <option key={option.value} value={option.value} disabled={!option.ready}>
+                  {option.label}{option.value === defaultModel && ' · High (default)'}{option.off ? ' · Model turned off' : !option.ready && ' · Provider unavailable'}
+                </option>
+              ))}
             </select>
           </label>
         ))}
       </div>
       {saved && !canSave && !settings.loading && <p role="status" className="mt-3 text-sm text-amber-300">{settings.error || availability.error || 'Choose enabled models with configured providers before saving.'}</p>}
-      {(usedModels.has(GEMINI_TEXT_MODEL) || usedModels.has(GEMINI_NEON_MODEL)) && (
+      {(usesSharedEffort(GEMINI_TEXT_MODEL) || usesSharedEffort(GEMINI_NEON_MODEL)) && (
         <label className="mt-4 block text-sm text-gray-300">
           Gemini thinking
           <select aria-label="Gemini thinking" value={thinkingLevel}
@@ -123,7 +134,7 @@ export const TextModelSettings: React.FC = () => {
             className="mt-2 block w-full rounded-xl border border-gray-700 bg-gray-900 p-3 text-base sm:text-sm text-white outline-none focus:border-violet-400">
             {(usesOpus ? OPENROUTER_REASONING_EFFORTS : OPENAI_REASONING_EFFORTS).map(value => <option key={value} value={value}>{({ low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' })[value]}{!(usesOpus && usesGPT) && value === (usesOpus ? DEFAULT_OPENROUTER_REASONING : DEFAULT_OPENAI_REASONING) ? ' · Default' : ''}</option>)}
           </select>
-          <span className="mt-2 block text-xs leading-relaxed text-gray-500">High gives briefs more reasoning time. Lower levels respond faster; higher levels may take longer. Applies to new requests.</span>
+          <span className="mt-2 block text-xs leading-relaxed text-gray-500">Lower levels respond faster. Prompt Enhancer (image and video) and Brainstorm always use High with GPT-6.3 Astra, regardless of this setting.</span>
         </label>
       )}
       {saved && <p className="mt-4 text-xs text-gray-400">{isLocalWorkspace() ? 'Settings are saved on this computer.' : `Currently using ${saved.source === 'personal' ? 'your personal settings' : 'settings saved for all users'}.`}</p>}

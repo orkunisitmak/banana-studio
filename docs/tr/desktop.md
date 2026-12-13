@@ -25,9 +25,11 @@ Mevcut sürüm **v0.1.2**, gereken sistem **macOS 13.5 veya sonrası**. Çalış
 1. Üstteki **Provider keys** düğmesini veya Mac menüsündeki **Banana Studio → Provider API Keys…** seçeneğini aç.
 2. [Sağlayıcı bağlantılarından](models.md) kullanacağın serviste anahtar oluştur. Servisin ödeme veya model erişimi açmanı istemesi mümkündür.
 3. Anahtarı ilgili kutuya yapıştır ve **Save** seç. Anahtarı üretim promptuna yazma.
-4. **AI settings → Provider routing** içinde model için anahtarını kaydettiğin sağlayıcıyı seç. Enhance veya Brainstorm kullanacaksan metin modelini de seç.
+4. **AI settings → Provider routing** içinde kullanacağın her model için anahtarını kaydettiğin sağlayıcıyı seç. Görsel ve metin modellerinin rotaları ayrıdır.
 
-[Güncel model listesini](models.md) içeren paketlerde tek bir fal.ai anahtarı, varsayılan rotalarda görsel ve yaratıcı metin üretimine yeter. MAGI-2 için EvoLink gerekir. Yalnızca OpenAI kullanacaksan bir Sunburst görsel modeli ve GPT-6.2 Sol için OpenAI rotasını seç. Enhance/Brainstorm'u atlayıp promptu doğrudan yazman da mümkün. Kurduğun pakette modeller farklıysa o sürümün yayın notlarını kontrol et.
+[Güncel model listesini](models.md) içeren paketlerde tek bir fal.ai anahtarı, varsayılan rotalarda görsel ve yaratıcı metin üretimine yeter. MAGI-2 için EvoLink gerekir. Kurduğun pakette modeller farklıysa o sürümün yayın notlarını kontrol et.
+
+Görsel **Enhance** (galeri dahil), video **Enhance** ve **Brainstorm** varsayılan olarak **GPT-6.3 Astra / High** kullanır. Yalnızca OpenAI ile görsel üretip bu araçları kullanacaksan Sunburst ve Astra için OpenAI rotasını ayrı ayrı seç. GPT-6.2 Sol gibi başka bir metin modeli kullanmak istersen onun rotasını ayarla ve **AI Text Model** bölümünde ilgili araç için o modeli seç. Promptu doğrudan da yazabilirsin.
 
 **Kontrol:** yeniden açınca kayıtlı alan **Saved in Keychain** yazar. Boş bıraktığın alan mevcut anahtarı korur; **Remove** yalnızca o sağlayıcının kayıtlı anahtarını siler. Anahtarlar macOS Anahtar Zinciri'ndedir; Banana Studio bulut hesabına gönderilmez.
 

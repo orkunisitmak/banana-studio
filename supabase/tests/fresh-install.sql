@@ -21,7 +21,7 @@ DO $$ DECLARE prefs jsonb; BEGIN
  IF NOT public.is_authorized() THEN RAISE EXCEPTION 'Invited user denied';END IF;
  IF public.is_admin() THEN RAISE EXCEPTION 'Member has admin rights';END IF;
  IF (SELECT count(*) FROM public.generations)<>1 THEN RAISE EXCEPTION 'Cross-owner gallery access';END IF;
- prefs:=public.get_text_model_preferences();IF prefs->>'model'<>'claude-opus-5.5' OR prefs->>'reasoningEffort'<>'medium' OR prefs->'featureModels'<>'{}'::jsonb THEN RAISE EXCEPTION 'Default preferences are incorrect';END IF;
+ prefs:=public.get_text_model_preferences();IF prefs->>'model' IS DISTINCT FROM 'claude-opus-5.5' OR prefs->>'reasoningEffort' IS DISTINCT FROM 'medium' OR prefs->'featureModels' IS DISTINCT FROM '{}'::jsonb THEN RAISE EXCEPTION 'Default preferences are incorrect';END IF;
  prefs:=public.save_text_model_preferences('me','gemini-4-hydrogen','HIGH','high',auth.uid(),'{"variation":"gpt-6.2-sol"}'::jsonb);
  IF prefs->'featureModels'->>'variation' IS DISTINCT FROM 'gpt-6.2-sol' OR prefs->>'source' IS DISTINCT FROM 'personal' THEN RAISE EXCEPTION 'Feature override not saved';END IF;
  prefs:=public.save_text_model_preferences('me','gemini-4-neon','MEDIUM','high',auth.uid(),'{"enhance":"gemini-4-neon"}'::jsonb);
@@ -117,6 +117,82 @@ SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002'
 DO $$ BEGIN
  IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off","gemini-nano-banana-3":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
 END $$;
+
+-- Exercise explicit Astra choices without changing the rest of the fresh-install fixtures.
+BEGIN;
+SAVEPOINT astra_preferences;
+DO $$
+DECLARE
+  features jsonb := '{"enhance":"gpt-6.3-astra","brainstorm":"gpt-6.3-astra","video_enhance":"gemini-4-neon","variation":"gpt-6.2-sol"}';
+  prefs jsonb;
+  routes jsonb;
+  route text;
+BEGIN
+  PERFORM public.save_text_model_preferences('me','claude-opus-5.5','MEDIUM','medium',auth.uid(),features);
+  PERFORM public.save_text_model_preferences('me','gpt-6.3-astra','MEDIUM','high',auth.uid());
+  BEGIN
+    PERFORM public.save_text_model_preferences('me','openai/gpt-6.3-astra','MEDIUM','high',auth.uid());
+    RAISE EXCEPTION 'Provider-qualified text model saved';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN
+    PERFORM public.save_text_model_preferences('me','gpt-6.3-astra','MEDIUM','high',auth.uid(),'{"enhance":"openai/gpt-6.3-astra"}');
+    RAISE EXCEPTION 'Provider-qualified feature model saved';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  BEGIN
+    PERFORM public.save_text_model_preferences('all','gpt-6.3-astra','MEDIUM','high',auth.uid(),features);
+    RAISE EXCEPTION 'Member edited workspace text defaults';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  prefs := public.get_text_model_preferences();
+  IF prefs->>'source' IS DISTINCT FROM 'personal' OR prefs->>'model' IS DISTINCT FROM 'gpt-6.3-astra'
+    OR prefs->>'reasoningEffort' IS DISTINCT FROM 'high' OR prefs->'featureModels' IS DISTINCT FROM features THEN
+    RAISE EXCEPTION 'Saving Astra did not preserve personal feature choices';
+  END IF;
+
+  PERFORM public.save_provider_preference(auth.uid(),'gpt-6.2-sol','evolink');
+  routes := public.get_provider_preferences();
+  FOREACH route IN ARRAY ARRAY['auto','off','fal','evolink','openrouter','openai'] LOOP
+    PERFORM public.save_provider_preference(auth.uid(),'gpt-6.3-astra',route);
+    IF public.get_provider_preferences() IS DISTINCT FROM (routes || jsonb_build_object('gpt-6.3-astra',route)) THEN
+      RAISE EXCEPTION 'Astra route % not saved independently',route;
+    END IF;
+  END LOOP;
+  BEGIN
+    PERFORM public.save_provider_preference(auth.uid(),'gpt-6.3-astra','gemini');
+    RAISE EXCEPTION 'Unsupported Astra provider saved';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+DO $$ BEGIN
+  PERFORM public.save_text_model_preferences('all','gpt-6.3-astra','MEDIUM','medium',auth.uid(),'{"brainstorm":"gpt-6.3-astra","variation":"gpt-6.2-sol"}');
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'gpt-6.3-astra','fal');
+  BEGIN
+    PERFORM public.save_workspace_provider_policy(auth.uid(),'gpt-6.3-astra','anthropic');
+    RAISE EXCEPTION 'Workspace pinned an unsupported Astra provider';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM public.save_workspace_provider_policy(auth.uid(),'gpt-6.3-astra','auto');
+    RAISE EXCEPTION 'Workspace pinned Astra to auto';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
+DO $$ DECLARE prefs jsonb; snapshot jsonb; BEGIN
+  prefs := public.get_text_model_preferences();
+  IF prefs->>'source' IS DISTINCT FROM 'all' OR prefs->>'model' IS DISTINCT FROM 'gpt-6.3-astra'
+    OR prefs->>'reasoningEffort' IS DISTINCT FROM 'medium'
+    OR prefs->'featureModels' IS DISTINCT FROM '{"brainstorm":"gpt-6.3-astra","variation":"gpt-6.2-sol"}'::jsonb THEN
+    RAISE EXCEPTION 'Workspace Astra settings did not supersede the previous personal revision';
+  END IF;
+  snapshot := public.get_provider_preferences(auth.uid(),true);
+  IF snapshot->'policy'->>'gpt-6.3-astra' IS DISTINCT FROM 'fal'
+    OR snapshot->'preferences'->>'gpt-6.3-astra' IS DISTINCT FROM 'fal'
+    OR snapshot->'personal'->>'gpt-6.3-astra' IS DISTINCT FROM 'openai'
+    OR snapshot->'preferences'->>'gpt-6.2-sol' IS DISTINCT FROM 'evolink' THEN
+    RAISE EXCEPTION 'Workspace Astra routing changed personal or Sol routes';
+  END IF;
+END $$;
+ROLLBACK TO SAVEPOINT astra_preferences;
+COMMIT;
+
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',false);
 SELECT set_config('request.jwt.claims','{"email":"outsider@example.invalid"}',false);
 DO $$ BEGIN

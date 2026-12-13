@@ -35,6 +35,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Metin | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 Yeni görseller ve düzenlemeler için tek GPT Image modeli 2.6 Sunburst’tür.
@@ -172,7 +173,11 @@ Bazı referans videolarının hazırlanması ayrı bir fal.ai isteği gerektirir
 
 ## Yaratıcı metin ve YouTube görüntülerinin analizi
 
-Enhance, Brainstorm ve varyasyonlar seçilen yaratıcı metin modelini ve onun sağlayıcısını kullanır. fal.ai üzerinden metin üretirken [OpenRouter geçidi](https://fal.ai/models/openrouter/router/openai/v1/chat/completions/api) `FAL_KEY` ile çalışır; ayrıca OpenRouter anahtarı gerekmez. Düşünme seviyesi AI settings içindedir.
+**AI settings → AI Text Model** içinde görsel **Enhance** (galeri düzenleyicisi dahil), video **Enhance** ve **Brainstorm** için ayrı ayrı model seçebilirsin. Her biri, araca özel seçim yoksa **GPT-6.3 Astra / High** kullanır. Astra’yı kendin seçtiğinde de düşünme seviyesi **High** olur. Başka bir model seçtiysen o seçim geçerlidir.
+
+Genel ayar **Claude Opus 5.5 / Medium** ile başlar. Varyasyonlar için ayrı bir model seçmediysen genel ayar kullanılır. Kayıtlı tercihler, sabitlenmiş sağlayıcılar ve geçmiş sonuçlar değişmez.
+
+Astra ve GPT-6.2 Sol ayrı modellerdir; **Provider routing** içinde her birinin rotasını ayrı seç. fal.ai üzerinden metin üretirken [OpenRouter geçidi](https://fal.ai/models/openrouter/router/openai/v1/chat/completions/api) `FAL_KEY` ile çalışır; ayrıca OpenRouter anahtarı gerekmez.
 
 **Gerçek YouTube görüntülerini okumak** ayrı bir işlemdir: Gemini 4 Hydrogen açık olmalı ve doğrudan **`GEMINI_API_KEY`** tanımlanmalıdır. Yaratıcı metin için kullandığın fal.ai, EvoLink veya OpenRouter anahtarı bunun yerini tutmaz. Seçilen yaratıcı model, videoyu kendisi izlemeden Gemini'nin gözlemlerinden brief hazırlayabilir. Arama ve video bilgileri için **`YOUTUBE_API_KEY`** (YouTube Data API v3) gerekir. Google OAuth bilgileri yalnızca webde oturum açmak içindir.
 
@@ -198,8 +203,8 @@ YouTube için kendi Google Cloud projeni oluştur/seç, **YouTube Data API v3** 
 | --- | --- |
 | Görsel, yaratıcı metin ve desteklenen videolar için tek fatura | `FAL_KEY` ekle; modelleri fal.ai'da bırak. MAGI-2 ve görüntü analizi için başka sağlayıcılar gerekir. |
 | Yalnızca MAGI-2 | `EVOLINK_API_KEY` ekle; MAGI-2'yi EvoLink'te bırak. |
-| Doğrudan Gemini ile Nano görsel ve Enhance / Brainstorm | `GEMINI_API_KEY` ekle; Nano ve Gemini 4 Hydrogen için Google Gemini'yi seç. |
-| Doğrudan GPT görsel ve GPT metin | `OPENAI_API_KEY` ekle; Sunburst ve GPT-6.2 Sol için OpenAI'ı seç. |
+| Doğrudan Gemini ile Nano, görsel ve video Enhance, Brainstorm | `GEMINI_API_KEY` ekle; Nano ve Gemini 4 Hydrogen için Google Gemini’yi seç. Üç metin aracının menüsünde de Gemini 4 Hydrogen seç. |
+| Doğrudan OpenAI ile Sunburst, görsel ve video Enhance, Brainstorm | `OPENAI_API_KEY` ekle; Sunburst ve GPT-6.3 Astra için OpenAI rotasını seç. GPT-6.2 Sol kullanmak istersen onun da rotasını ayarla ve ilgili araçta Sol’u seç. |
 | YouTube analizi ve yeni kapak fikirleri | Arama için YouTube Data API'yi, görüntüler için doğrudan Gemini'yi yapılandır; ardından metin ve görsel rotalarını seç. |
 | OpenRouter gibi desteklenen alternatif bir sağlayıcıyla devam | Anahtarını koruyup sağlayıcıyı sabitle veya yapılandırılmış ilk rotayı kullanmak için açıkça Auto seç. |
 

@@ -1,9 +1,8 @@
 import { DEFAULT_TEXT_MODEL, TEXT_MODEL_OPTIONS, type TextModelId } from '../../types';
-import { DEFAULT_OPENAI_REASONING, isOpenAIReasoningEffort, type OpenAIReasoningEffort } from './openaiText.js';
+import { ASTRA_TEXT_MODEL, DEFAULT_OPENAI_REASONING, isOpenAIReasoningEffort, type OpenAIReasoningEffort } from './openaiText.js';
 import { DEFAULT_OPENROUTER_REASONING, OPENROUTER_TEXT_MODEL } from './openrouterText.js';
 import { upgradeModelId } from '../providers.js';
 
-export { OPENAI_TEXT_MODEL, calculateOpenAITextCost } from './openaiText.js';
 export { OPENROUTER_TEXT_MODEL, calculateOpenRouterTextCost } from './openrouterText.js';
 export const GEMINI_THINKING_LEVELS = ['LOW', 'MEDIUM', 'HIGH'] as const;
 export type GeminiThinkingLevel = typeof GEMINI_THINKING_LEVELS[number];
@@ -16,19 +15,41 @@ const defaultPreferences = (): TextModelPreferences => ({ model: DEFAULT_TEXT_MO
 let accountPreferences: TextModelPreferences | null = null;
 let preferenceLoader: (() => Promise<TextModelPreferences>) | null = null;
 
+/** Only tasks without a preset inherit the shared model. Presets never become saved overrides. */
+export const getTextFeatureSelection = (feature: TextFeature | undefined, featureModels?: FeatureModels, modelOverride?: TextModelId) => {
+  const defaultModel = feature === 'enhance' || feature === 'video_enhance' || feature === 'brainstorm' ? ASTRA_TEXT_MODEL : undefined;
+  const model = modelOverride ?? (feature ? featureModels?.[feature] : undefined) ?? defaultModel;
+  return { defaultModel, model, fixedHigh: defaultModel !== undefined && model === defaultModel };
+};
+
+const forFeature = (preferences: TextModelPreferences, feature?: TextFeature, modelOverride?: TextModelId): TextModelPreferences => {
+  const { model, fixedHigh } = getTextFeatureSelection(feature, preferences.featureModels, modelOverride);
+  return {
+    ...preferences,
+    model: model ?? preferences.model,
+    reasoningEffort: fixedHigh ? 'high' : preferences.reasoningEffort,
+  };
+};
+
 /** The authorized workspace installs an account-bound loader; old browser values never cross accounts. */
 export const configureTextModelPreferences = (loader: () => Promise<TextModelPreferences>): (() => void) => {
   preferenceLoader = loader;
   accountPreferences = defaultPreferences();
   return () => { if (preferenceLoader === loader) { preferenceLoader = null; accountPreferences = null; } };
 };
-export const resolveTextModelPreferences = (feature?: TextFeature): TextModelPreferences | Promise<TextModelPreferences> => {
-  if (!preferenceLoader) return { model: getTextModel(), thinkingLevel: getGeminiThinkingLevel(), reasoningEffort: getOpenAIReasoningEffort() };
+export const resolveTextModelPreferences = (feature?: TextFeature, modelOverride?: TextModelId): TextModelPreferences | Promise<TextModelPreferences> => {
+  if (!preferenceLoader) {
+    return forFeature({
+      model: getTextModel(),
+      thinkingLevel: getGeminiThinkingLevel(),
+      reasoningEffort: getOpenAIReasoningEffort(),
+    }, feature, modelOverride);
+  }
   const loader = preferenceLoader;
   return loader().then(value => {
     if (preferenceLoader !== loader) throw new Error('Session changed. Please try again.');
     accountPreferences = { ...value };
-    return { ...value, model: (feature && value.featureModels?.[feature]) || value.model };
+    return forFeature(value, feature, modelOverride);
   });
 };
 const GEMINI_THINKING_STORAGE_KEY = 'nanogen-gemini-thinking';

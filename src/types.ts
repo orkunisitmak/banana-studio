@@ -1,4 +1,5 @@
 import type { AIProvider, StoredAIProvider } from './lib/providers.js';
+import { ASTRA_TEXT_MODEL, OPENAI_TEXT_MODEL, getOpenAITextModelLabel, type OpenAITextModel } from './lib/prompts/openaiText.js';
 import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.js';
 import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.js';
 import { NANO_BANANA_3_MODEL, type NanoBanana3Options, type NanoBanana3Result } from './lib/images/nanoBanana3.js';
@@ -132,7 +133,7 @@ export const VIDEO_DURATION_OPTIONS: { label: string; value: VideoDuration }[] =
   }
 );
 
-export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | 'gpt-6.2-sol' | 'claude-opus-5.5';
+export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | OpenAITextModel | 'claude-opus-5.5';
 
 export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; description: string }[] = [
   {
@@ -151,9 +152,14 @@ export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; descriptio
     description: 'Adjustable thinking · Medium by default. Enhance, brainstorm, and variations.',
   },
   {
-    label: 'GPT-6.2 Sol',
-    value: 'gpt-6.2-sol',
+    label: getOpenAITextModelLabel(OPENAI_TEXT_MODEL),
+    value: OPENAI_TEXT_MODEL,
     description: 'Adjustable reasoning · High by default. Enhance, brainstorm, variations and evidence-based video briefs with image references.',
+  },
+  {
+    label: getOpenAITextModelLabel(ASTRA_TEXT_MODEL),
+    value: ASTRA_TEXT_MODEL,
+    description: 'Default for image and video prompt enhancement and Brainstorm. These tasks always use High reasoning with Astra.',
   },
 ];
 

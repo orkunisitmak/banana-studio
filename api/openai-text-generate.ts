@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
-import { OPENAI_TEXT_MODEL, calculateOpenAITextCost, DEFAULT_OPENAI_REASONING, isOpenAIReasoningEffort } from '../src/lib/prompts/openaiText.js';
+import { calculateOpenAITextCost, DEFAULT_OPENAI_REASONING, getOpenAITextModelLabel, isOpenAIReasoningEffort, isOpenAITextModel } from '../src/lib/prompts/openaiText.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
 import { startOpenAIRequest, startPaidRequest, openAIErrorMessage } from './_lib/openaiGuard.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
@@ -25,9 +25,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   catch { return res.status(400).json({ error: 'Invalid JSON body' }); }
   const parts = body?.contents?.parts;
   const usageContext = body?.usageContext;
-  if (body?.model !== OPENAI_TEXT_MODEL) return res.status(400).json({ error: 'Unsupported text model' });
+  const model: unknown = body?.model;
+  if (!isOpenAITextModel(model)) return res.status(400).json({ error: 'Unsupported text model' });
+  const modelLabel = getOpenAITextModelLabel(model);
   const reasoningEffort = body.reasoningEffort ?? DEFAULT_OPENAI_REASONING;
-  if (!isOpenAIReasoningEffort(reasoningEffort)) return res.status(400).json({ error: 'Unsupported GPT-6.2 Sol reasoning effort.' });
+  if (!isOpenAIReasoningEffort(reasoningEffort)) return res.status(400).json({ error: `Unsupported ${modelLabel} reasoning effort.` });
   if (!Array.isArray(parts) || !parts.length || parts.length > 256 || !parts.some(part => typeof part?.text === 'string' && part.text.trim())) {
     return res.status(400).json({ error: 'Provide text and optional image references.' });
   }
@@ -44,7 +46,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (Buffer.byteLength(JSON.stringify(parts), 'utf8') > 4_100_000) return res.status(413).json({ error: 'Reference images are too large. Use fewer or smaller images.' });
   const references = chatContent(parts);
   if (!references) return res.status(400).json({ error: 'Unsupported reference content. Use text or JPEG, PNG, WebP images.' });
-  const vendor = await admitProvider(req, res, OPENAI_TEXT_MODEL, body.provider);
+  const vendor = await admitProvider(req, res, model, body.provider);
   if (!vendor) return;
   if (vendor !== 'openai' && vendor !== 'evolink') return res.status(409).json({ error: 'This provider requires the chat endpoint.' });
   const key = process.env[PROVIDER_KEYS[vendor]]?.trim();
@@ -87,7 +89,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const response = await waitForTask(fetch(vendor === 'evolink' ? 'https://direct.evolink.ai/v1/responses' : 'https://api.openai.com/v1/responses', {
       method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Client-Request-Id': guard.id },
       body: JSON.stringify({
-        model: OPENAI_TEXT_MODEL, input: [{ role: 'user', content }],
+        model, input: [{ role: 'user', content }],
         instructions: analysisFormat ? 'Prepare the requested factual episode analysis using only the verified footage observations. Do not claim to watch a video yourself or invent events, identities, prices, outcomes or timestamps. Return exactly the requested JSON object.' : 'Complete the requested prompt-writing task now using the supplied brief and references. Make reasonable creative decisions without asking follow-up questions. Return only the requested finished deliverable.'
           + (usageContext.action === 'brainstorm' ? brainstormOutputInstruction(wardrobeFormat, body.brainstormCount) : ''),
         ...(analysisFormat || usageContext.action === 'brainstorm' ? { text: { format: analysisFormat ? YOUTUBE_ANALYSIS_FORMAT : buildBrainstormOutputFormat(wardrobeFormat, body.brainstormCount) } } : {}),
@@ -115,33 +117,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     try {
       const db = createUserScopedClient(req);
       const { error } = await waitForTask(db.from('usage_logs').insert({
-        user_id: user.id, action: usageContext.action, model: OPENAI_TEXT_MODEL,
+        user_id: user.id, action: usageContext.action, model,
         prompt: usageContext.prompt.slice(0, 500), image_count: 0,
-        estimated_cost: vendor === 'openai' ? calculateOpenAITextCost(data?.usage) : vendorCost(data?.usage),
+        estimated_cost: vendor === 'openai' ? calculateOpenAITextCost(data?.usage, model) : vendorCost(data?.usage),
       }).abortSignal(accounting.signal), accounting.signal);
       usageLogged = !error;
-      if (error) console.warn('Could not record GPT-6.2 Sol text usage');
+      if (error) console.warn(`Could not record ${modelLabel} text usage`);
     } catch {
       // A timed-out write may still commit. Do not create another charge record
       // from the browser when the database outcome is uncertain.
       usageLoggingPending = true;
-      console.warn('Could not confirm GPT-6.2 Sol text usage recording');
+      console.warn(`Could not confirm ${modelLabel} text usage recording`);
     } finally { accounting.dispose(); }
 
-    if (data?.status !== 'completed') return fail(502, 'GPT-6.2 Sol yanıtı tamamlanamadı. İsteği kısaltıp yeniden dene.');
+    if (data?.status !== 'completed') return fail(502, `${modelLabel} yanıtı tamamlanamadı. İsteği kısaltıp yeniden dene.`);
     const output = (Array.isArray(data.output) ? data.output : [])
       .filter((item: any) => item?.type === 'message' && item.role === 'assistant')
       .flatMap((item: any) => Array.isArray(item.content) ? item.content : []);
     const refusal = output.find((item: any) => item?.type === 'refusal');
-    if (refusal) return fail(422, 'GPT-6.2 Sol bu isteği yanıtlayamadı.');
+    if (refusal) return fail(422, `${modelLabel} bu isteği yanıtlayamadı.`);
     let text = output.filter((item: any) => item?.type === 'output_text' && typeof item.text === 'string').map((item: any) => item.text).join('\n');
-    if (!text.trim()) return fail(502, 'GPT-6.2 Sol boş yanıt döndürdü. Yeniden dene.');
+    if (!text.trim()) return fail(502, `${modelLabel} boş yanıt döndürdü. Yeniden dene.`);
     if (usageContext.action === 'brainstorm') {
       // Keep the browser's existing array contract while enforcing provider-side
       // structure. A clarification or prose response must never become an idea.
       const normalized = normalizeBrainstormOutput(text, wardrobeFormat, body.brainstormCount);
       if (!normalized) {
-        return fail(502, 'GPT-6.2 Sol fikirleri beklenen biçimde döndürmedi. Yeniden dene.');
+        return fail(502, `${modelLabel} fikirleri beklenen biçimde döndürmedi. Yeniden dene.`);
       }
       // Missing wardrobe is recoverable in the client. Keep otherwise usable
       // scenes and metadata intact; do not convert objects to strings.
@@ -156,7 +158,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: any) {
     const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     return fail(timeout ? 504 : 502, timeout
-      ? 'GPT-6.2 Sol yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.'
+      ? `${modelLabel} yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.`
       : vendor === 'openai' ? openAIErrorMessage(undefined, undefined, true) : routedChatError(vendor));
   } finally {
     provider.dispose(); clearInterval(heartbeat); res.off?.('close', close);

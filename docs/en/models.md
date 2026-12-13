@@ -35,6 +35,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Text | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 GPT Image 2.6 Sunburst is the only GPT Image model for new images and edits.
@@ -172,7 +173,9 @@ Some reference-video preparation uses a separate fal.ai request and needs `FAL_K
 
 ## Creative text and YouTube footage
 
-Enhance, Brainstorm and variations use the selected creative text model and its provider. On fal.ai, creative text uses the [OpenRouter gateway](https://fal.ai/models/openrouter/router/openai/v1/chat/completions/api) with `FAL_KEY`; you do not also need an OpenRouter key. Thinking/reasoning is configured in AI settings.
+**Enhance image prompt** (including the gallery editor), **Enhance video prompt** and **Brainstorm** default to **GPT-6.3 Astra / High**. In **AI settings → AI Text Model**, you can choose a different model for each. All three use High when you select Astra explicitly. **Prompt variations** use their own selection or the global default, initially **Claude Opus 5.5 / Medium**.
+
+Choose the provider for each model separately. A provider pinned for GPT-6.2 Sol does not apply to Astra. On fal.ai, creative text uses the [OpenRouter gateway](https://fal.ai/models/openrouter/router/openai/v1/chat/completions/api) with `FAL_KEY`; you do not also need an OpenRouter key.
 
 Reading **actual YouTube footage** is separate: enable Gemini 4 Hydrogen and configure a **direct `GEMINI_API_KEY`**. A creative fal.ai, EvoLink or OpenRouter key does not replace it. The chosen creative model can write from Gemini's observations; it is not credited with watching the footage itself. Search and metadata require **`YOUTUBE_API_KEY`** (YouTube Data API v3); Google OAuth credentials are for hosted sign-in, not footage or search.
 
@@ -198,8 +201,8 @@ For YouTube, create/select your own Google Cloud project, enable **YouTube Data 
 | --- | --- |
 | One billing account for images, creative text and supported video | Add `FAL_KEY`; leave the models on fal.ai. MAGI-2 and footage analysis need other providers. |
 | MAGI-2 only | Add `EVOLINK_API_KEY`; leave MAGI-2 on EvoLink. |
-| Nano images + Gemini Enhance / Brainstorm with a direct key | Add `GEMINI_API_KEY`; select Google Gemini for Nano and Gemini 4 Hydrogen. |
-| Direct GPT images + GPT text | Add `OPENAI_API_KEY`; select OpenAI for Sunburst and GPT-6.2 Sol. |
+| Nano images + Gemini Enhance / Brainstorm with a direct key | Add `GEMINI_API_KEY`; route Nano Banana Pro or 2.1 and Gemini 4 Hydrogen to Google Gemini. Select Hydrogen for the global text model, Enhance image prompt, Enhance video prompt and Brainstorm. |
+| Direct GPT images + GPT text | Add `OPENAI_API_KEY`; route Sunburst and GPT-6.3 Astra to OpenAI. For the global text model, select Astra or route GPT-6.2 Sol to OpenAI and select Sol. |
 | YouTube analysis + new thumbnail concepts | Configure YouTube Data API for search and direct Gemini for footage, then select your creative text and image routes. |
 | Continue using a supported alternative such as OpenRouter | Keep your key and pin that provider, or explicitly choose Auto to use the first available route. |
 

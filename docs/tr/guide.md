@@ -41,7 +41,9 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
-**AI settings** bölümünde Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen veya Gemini 4 Neon seç ve düşünme seviyesini ayarla. Başlangıç ayarı Opus 5.5 / Medium'dur. Her modelin desteklediği rotalar [sağlayıcı tablosunda](models.md) yer alır.
+Görsel ve video için aynı **Enhance** düğmesini kullanırsın. **AI settings → AI Text Model** bölümünde görsel **Enhance** (galeri düzenleyicisi dahil), video **Enhance** ve **Brainstorm** için ayrı ayrı model seçebilirsin. Üçünde de varsayılan **GPT-6.3 Astra / High**. Astra’yı kendin seçsen de düşünme seviyesi **High** olur. Başka bir model istersen ilgili aracın menüsünden Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen veya Gemini 4 Neon seçip kaydet.
+
+Yalnızca genel modeli değiştirmek bu üç aracı etkilemez. Genel ayar **Claude Opus 5.5 / Medium** ile başlar. Varyasyonlar için ayrı bir model seçmediysen bu ayar kullanılır. [Her modelin desteklediği sağlayıcılara bak](models.md).
 
 Üretim açıklamaları Türkçe yazsan da İngilizce hazırlanır. Görselde görünmesini istediğin yazılar, özel isimler ve alıntılanan diyaloglar istenen dilde korunur. Tam ifade önemliyse geliştirilmiş promptu gözden geçir.
 

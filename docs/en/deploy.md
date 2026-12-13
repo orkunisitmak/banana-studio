@@ -36,7 +36,7 @@ Use an empty project reserved for this application. The baseline creates tables 
 
 1. Open [the baseline SQL file](../../supabase/migrations/20261019123903_banana_studio_baseline.sql). On GitHub, use **Raw** or the copy button to copy the **entire file**.
 2. In your new Supabase project, open **SQL Editor → New query**.
-3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order. The later migrations include the server-side model and routing preferences. For an existing installation, apply only the migrations not already installed.
+3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order, including the GPT-6.3 Astra migration for text model and provider preferences. For an existing installation, apply only the migrations not already installed.
 4. In **Table Editor**, check for tables such as `profiles`, `generations`, `folders` and `authorized_emails`.
 5. In **Storage**, confirm the `media` bucket is **private**. The [image output access migration](../../supabase/migrations/20261128121000_image_output_access.sql) grants access to server-saved results, including GIF/SVG and Seedream outputs; do not make the bucket public to work around a missing migration. Serve user media from a separate storage origin that does not receive application cookies.
 
@@ -69,7 +69,7 @@ An environment variable is a named setting supplied to the application by Vercel
 | `CRON_SECRET` | A fresh random secret, preferably at least 32 characters, generated with your password manager | Yes |
 | `FAL_KEY` | fal.ai key | Default image, creative text and video routes except MAGI-2; some video preprocessing |
 | `EVOLINK_API_KEY` | EvoLink key | Required for MAGI-2; alternative for Seedance, H3 Max and creative text |
-| `OPENAI_API_KEY` | OpenAI key | Direct route for Sunburst images and GPT-6.2 Sol |
+| `OPENAI_API_KEY` | OpenAI key | Direct route for Sunburst images, GPT-6.3 Astra and GPT-6.2 Sol |
 | `OPENROUTER_API_KEY` | OpenRouter key | Alternative for supported images, creative text and Seedance modes |
 | `ANTHROPIC_API_KEY` | Anthropic key | Direct route for Claude Opus 5.5 |
 | `GEMINI_API_KEY` | Google Gemini key | Required for YouTube footage; direct route for Nano images and Gemini 4 Hydrogen |
@@ -119,7 +119,7 @@ The script deliberately refuses its placeholder and unverified/nonexistent accou
 
 ## 8. Check the complete workspace
 
-1. Open **AI settings**. Choose an enabled text model and provider. With `FAL_KEY` configured, Claude Opus 5.5 can use its default fal.ai route.
+1. In **AI settings**, check the [provider routes](models.md) for the text models you use. Image Enhance, video Enhance and Brainstorm default to GPT-6.3 Astra / High. Prompt variations use the global default, initially Claude Opus 5.5 / Medium, unless overridden. `FAL_KEY` covers both default routes. With another provider, configure each model's route or select a supported model for each feature.
 2. Choose an image model and match its route to a configured key. For example, use Sunburst on fal.ai or explicitly select OpenAI if using `OPENAI_API_KEY`.
 3. Submit one test image with your own prompt. This is a real provider request and uses your provider's balance.
 4. Verify that the result finishes, stays in the gallery after refresh and can be downloaded.

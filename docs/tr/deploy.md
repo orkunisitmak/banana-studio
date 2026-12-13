@@ -36,7 +36,7 @@ Bu uygulamaya ayrılmış boş bir proje kullan. Başlangıç SQL'i sabit adlarl
 
 1. [Başlangıç SQL dosyasını](../../supabase/migrations/20261019123903_banana_studio_baseline.sql) aç. GitHub'daki **Raw** veya kopyalama düğmesiyle **dosyanın tamamını** kopyala.
 2. Yeni Supabase projen içinde **SQL Editor → New query** aç.
-3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. Sunucuda saklanan model ve yönlendirme tercihleri bu ek dosyalarla kurulur. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
+3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. [GPT-6.3 Astra migration’ı](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) kayıtlı seçimleri değiştirmeden model ve sağlayıcı tercihlerine Astra desteği ekler. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
 4. **Table Editor** bölümünde `profiles`, `generations`, `folders`, `authorized_emails` gibi tabloları kontrol et.
 5. **Storage** bölümünde `media` alanının **private / özel** olduğunu doğrula. [Görsel çıktı erişim kuralı](../../supabase/migrations/20261128121000_image_output_access.sql), sunucunun kaydettiği GIF/SVG ve Seedream çıktıları dahil sonuçlara erişimi düzenler. Eksik migration'ı telafi etmek için alanı herkese açma. Kullanıcı medyasını uygulama çerezlerini almayan ayrı bir depolama adresinden sun.
 
@@ -69,7 +69,7 @@ Ortam değişkeni, Vercel'in uygulamaya verdiği isimli bir ayardır. Kurulum ek
 | `CRON_SECRET` | Parola yöneticinle ürettiğin yeni rastgele sır; tercihen en az 32 karakter | Evet |
 | `FAL_KEY` | fal.ai anahtarı | MAGI-2 dışındaki varsayılan görsel, yaratıcı metin ve video rotaları; bazı video ön işlemleri |
 | `EVOLINK_API_KEY` | EvoLink anahtarı | MAGI-2 için gerekli; Seedance, H3 Max ve yaratıcı metin için alternatif |
-| `OPENAI_API_KEY` | OpenAI anahtarı | Sunburst görselleri ve GPT-6.2 Sol için doğrudan rota |
+| `OPENAI_API_KEY` | OpenAI anahtarı | Sunburst görselleri, GPT-6.3 Astra ve GPT-6.2 Sol için doğrudan rota |
 | `OPENROUTER_API_KEY` | OpenRouter anahtarı | Desteklenen görsel, yaratıcı metin ve Seedance modları için alternatif |
 | `ANTHROPIC_API_KEY` | Anthropic anahtarı | Claude Opus 5.5 için doğrudan rota |
 | `GEMINI_API_KEY` | Google Gemini anahtarı | YouTube görüntülerini okumak için gerekli; Nano görselleri ve Gemini 4 Hydrogen için doğrudan rota |
@@ -119,7 +119,7 @@ Script, örnek adresi ve doğrulanmamış/bulunmayan hesapları özellikle redde
 
 ## 8. Uçtan uca kontrol et
 
-1. **AI settings** bölümünde açık bir metin modeli ve sağlayıcı seç. `FAL_KEY` ayarlıysa Claude Opus 5.5 varsayılan fal.ai rotasını kullanabilir.
+1. **AI settings → Provider routing** bölümünde metin modelinin rotasını kontrol et. Görsel **Enhance** (galeri dahil), video **Enhance** ve **Brainstorm**, araca özel seçim yoksa **GPT-6.3 Astra / High** kullanır. Astra’nın varsayılan rotası fal.ai’dır; [alternatifler](models.md) EvoLink, OpenAI ve OpenRouter’dır.
 2. Görsel modelini seçip rotasını tanımlı anahtarla eşleştir. Örneğin Sunburst için fal.ai kullan veya `OPENAI_API_KEY` kullanacaksan açıkça OpenAI seç.
 3. Kendi promptunla tek bir test görseli gönder. Bu gerçek sağlayıcı isteğidir, bakiyenden kullanım yapar.
 4. Sonucun tamamlandığını, sayfayı yenileyince galeride kaldığını ve indirildiğini doğrula.

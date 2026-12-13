@@ -34,7 +34,9 @@ Brainstorm; brief'ini, seçtiğin People kayıtlarını ve referansların roller
 
 Kısa fikrini kendi cümlelerinle yaz. **Enhance**, seçili görsel veya video modeline uygun daha açık talimatlar hazırlar: kişi/nesne, kompozisyon, ışık, referans rolleri; videoda hareket ve zamanlama. Alan düzenleme içinde de çalışır. Sonucu kontrol et, kendin düzenle veya **Revert** ile ilk taslağına dön.
 
-Türkçe taslaklardan da üretim açıklamaları İngilizce hazırlanır; görselde görünmesini istediğin yazılar, özel isimler ve alıntılanan diyaloglar istenen dilde kalır. **AI settings** bölümünde **Claude Opus 5.5, GPT-6.2 Sol veya Gemini 4 Hydrogen** ve düşünme seviyesini seç. Başlangıç ayarı **Opus 5.5 / Medium**. Kayıt varsa kullanılan hazırlama modeli ve düşünme seviyesi detaylarda saklanır.
+Türkçe taslaklardan da üretim açıklamaları İngilizce hazırlanır; görselde görünmesini istediğin yazılar, özel isimler ve alıntılanan diyaloglar istenen dilde kalır. Kayıt varsa kullanılan hazırlama modeli ve düşünme seviyesi detaylarda saklanır.
+
+Görsel **Enhance** (galeri düzenleyicisi dahil), video **Enhance** ve **Brainstorm** varsayılan olarak **GPT-6.3 Astra / High** kullanır. **AI settings** içinde bir araç için başka bir model seçtiysen o seçim geçerlidir. Varyasyonlar için ayrı bir seçim yapmadıysan genel metin ayarı kullanılır; bu ayar **Claude Opus 5.5 / Medium** ile başlar.
 
 ## Bir alanı düzenle, geri kalanını koru
 

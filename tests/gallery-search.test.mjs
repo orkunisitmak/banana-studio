@@ -36,6 +36,70 @@ const video = (id, overrides = {}) => ({
   ...overrides,
 });
 
+test('nested folders loaded child first support Turkish cross-field matches without leaking into Unfiled', () => {
+  const folders = Array.from({ length: 300 }, (_, n) => ({
+    id: `p${n}`, parentId: n ? `p${n - 1}` : 'absent', name: n ? `Level ${n}` : 'Çığ', createdAt: n,
+  }));
+  const index = buildGallerySearchIndex([
+    ...folders.slice().reverse(),
+    { id: 'one', name: 'First', parentId: 'two', createdAt: 0 },
+    { id: 'two', name: 'Second', parentId: 'one', createdAt: 0 },
+  ], [
+    video('deep', { folderId: 'p299', providerExpandedPrompt: 'ŞAFAK' }),
+    video('circle', { folderId: 'two' }),
+    video('partial', { folderId: 'unloaded' }),
+    video('root'),
+  ]);
+  const nested = searchGallery(index, 'cig 299 safak', { ...EMPTY_SEARCH_FILTERS, folder: 'p150' });
+  assert.deepEqual(nested.map(row => row.path), [folders.map(folder => folder.name).join(' / ')]);
+  assert.deepEqual(searchGallery(index, 'first', { ...EMPTY_SEARCH_FILTERS, type: 'video', folder: 'one' }).map(row => row.path), ['First / Second']);
+  assert.deepEqual(searchGallery(index, '', { ...EMPTY_SEARCH_FILTERS, folder: '__root__' }).map(row => row.id), ['root']);
+});
+
+test('person keys fold Turkish aliases, ignore empty labels, and prefer attached names over saved names', () => {
+  const ref = personName => ({ personName, personId: 2 });
+  const index = buildGallerySearchIndex([], [
+    video('attached', { referenceImages: [ref(' İpek '), ref('IPEK')], isFavorite: true }),
+    video('stored'), video('empty'), video('toString'),
+  ], { attached: ['Other'], stored: ['İpek', 'ipek'], empty: ['\t', '\u0301'] });
+  assert.deepEqual(getSearchFacets(index).people, [{ value: 'ipek', label: 'İpek' }]);
+  assert.deepEqual(index[0].people, ['İpek']);
+  assert.deepEqual(searchGallery(index, 'ipek', { ...EMPTY_SEARCH_FILTERS, person: '  İPEK ', favorites: true }).map(row => row.id), ['attached']);
+  assert.deepEqual(searchGallery(index, '', { ...EMPTY_SEARCH_FILTERS, person: '__unnamed__' }).map(row => row.id), ['empty', 'toString']);
+  assert.deepEqual(searchGallery(index, 'other', EMPTY_SEARCH_FILTERS), []);
+});
+
+test('overlapping pages preserve the first selectable result and score, kind, time and key tie-breakers', () => {
+  const index = buildGallerySearchIndex([
+    { id: 'bay', name: 'Kıyı', createdAt: 1 },
+    { id: 'bay', name: 'Obsolete', createdAt: 20 },
+  ], [
+    video('bay', { folderId: 'bay', createdAt: 9 }),
+    video('inside', { prompt: 'Bir kıyı', createdAt: 8 }),
+    video('start', { prompt: 'Kıyı şeridi', createdAt: 7 }),
+    video('b', { prompt: 'Kıyı', createdAt: 2 }),
+    video('a', { prompt: 'Kıyı', originalPrompt: '  ', createdAt: 2 }),
+    video('a', { prompt: 'Obsolete', createdAt: 10 }),
+  ]);
+  assert.deepEqual(getSearchFacets(index).folders, [{ value: 'bay', label: 'Kıyı' }]);
+  assert.deepEqual(searchGallery(index, ' KIYI ', EMPTY_SEARCH_FILTERS).map(row => row.key), ['folder:bay', 'video:a', 'video:b', 'video:start', 'video:inside', 'video:bay']);
+  assert.deepEqual(searchGallery(index, '\n', EMPTY_SEARCH_FILTERS).map(row => row.id), ['bay', 'bay', 'inside', 'start', 'a', 'b']);
+  assert.deepEqual(searchGallery(index, 'obsolete', EMPTY_SEARCH_FILTERS), []);
+});
+
+test('an exact date boundary is inclusive and empty video models do not advertise the default', () => {
+  const day = 86_400_000;
+  const index = buildGallerySearchIndex([], [
+    video('boundary', { createdAt: day, videoModel: undefined }),
+    video('expired', { createdAt: day - 1 }),
+    video('epoch', { createdAt: '0' }),
+    video('unknown', { createdAt: NaN }),
+  ]);
+  assert.equal(index[0].modelLabel, '');
+  const result = searchGallery(index, '', { ...EMPTY_SEARCH_FILTERS, days: 1 }, day * 2);
+  assert.deepEqual(result.map(row => row.id), ['boundary']);
+});
+
 test('Gallery search labels Happy Wan Prime rows, matches prime queries, and keeps a single Happy Wan model facet', () => {
   const primeOptions = video('prime-opt', {
     createdAt: 3000,

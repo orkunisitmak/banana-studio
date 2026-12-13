@@ -24,6 +24,59 @@ test('one failed item no longer cancels the rest of the ZIP', async () => {
   assert.ok(files.every(file => file.blob.size === 1));
 });
 
+test('four workers bound renewal through body reads, refill after failure and keep selection order', { timeout: 1000 }, async () => {
+  const ids = ['first', 'broken', 'third', 'fourth', 'fifth', 'last'];
+  const rows = ids.map(id => ({ id, url: id, mediaType: 'image' })).reverse();
+  const renewed = [], bodies = new Map();
+  const download = collectBatchDownload(ids, rows, async url => new Response(new ReadableStream({
+    start(controller) {
+      bodies.set(url, controller);
+      controller.enqueue(Uint8Array.of(1));
+    },
+  }), { headers: { 'content-type': 'image/png' } }), async url => {
+    renewed.push(url);
+    return url;
+  });
+
+  // Allow all ready workers to run; no stream finishes until explicitly released.
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  await turn();
+  assert.deepEqual(renewed, ids.slice(0, 4));
+  assert.deepEqual([...bodies.keys()], ids.slice(0, 4));
+  bodies.get('broken').error(new Error('body interrupted'));
+  await turn();
+  assert.deepEqual(renewed, ids.slice(0, 5));
+  assert.deepEqual([...bodies.keys()], ids.slice(0, 5));
+  bodies.get('fifth').close();
+  await turn();
+  assert.deepEqual([...bodies.keys()], ids);
+  for (const id of ['last', 'fourth', 'third', 'first']) bodies.get(id).close();
+
+  const { files, failed } = await download;
+  assert.equal(failed, 1);
+  assert.deepEqual(files.map(file => file.name), [
+    'banana-first.png', 'banana-third.png', 'banana-fourth.png', 'banana-fifth.png', 'banana-last.png',
+  ]);
+});
+
+test('empty responses discard only the affected items, including incomplete layer and vector groups', async () => {
+  const rows = [
+    { id: 'empty', url: 'empty.png' },
+    { id: 'layers', url: 'a.png', seedreamResult: { images: [{ url: 'a.png' }, { url: 'empty.png' }] } },
+    { id: 'vector', url: 'b.png', nanoBanana3Result: { images: [{ url: 'b.png' }], svg: { url: 'empty.svg' } } },
+    { id: 'no-content', url: 'missing' },
+    { id: 'ok', url: 'ok.png' },
+  ];
+  const { files, failed } = await collectBatchDownload(rows.map(item => item.id), rows, async url => {
+    if (url === 'missing') return new Response(null, { status: 204 });
+    return new Response(url.startsWith('empty') ? null : 'image', {
+      headers: { 'content-type': url.endsWith('.svg') ? 'image/svg+xml' : 'image/png' },
+    });
+  });
+  assert.equal(failed, 4);
+  assert.deepEqual(files.map(file => file.name), ['banana-ok.png']);
+});
+
 test('items missing from the loaded list count as failed', async () => {
   const { files, failed } = await collectBatchDownload(['a', 'gone'], media, fetcher);
   assert.deepEqual([files.length, failed], [1, 1]);

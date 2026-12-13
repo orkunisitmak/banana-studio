@@ -6,6 +6,14 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { auditPublicRelease, inspectContent } from '../scripts/audit-public-release.mjs';
 
+function initRepository(root) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  return git;
+}
+
 test('release auditing detects secrets without returning their values', () => {
   const secret = ['sk', 'proj', 'A'.repeat(40)].join('-');
   const findings = inspectContent('source.ts', Buffer.from(secret));
@@ -29,20 +37,111 @@ test('fresh source scans reject unexpected private files and external symlinks',
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('a deleted secret in an earlier commit still blocks publishing the repository', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-history-audit-'));
-  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+test('a linked checkout skips only its Git pointer, not private or tracked build files', async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-worktree-audit-'));
+  const root = path.join(base, 'main');
+  const linked = path.join(base, 'linked checkout');
   try {
-    git('init', '-b', 'main');
-    git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
-    await fs.writeFile(path.join(root, 'source.ts'), ['sb', 'secret', 'A'.repeat(40)].join('_'));
-    git('add', '.'); git('commit', '-m', 'Initial');
+    await fs.mkdir(root);
+    const git = initRepository(root);
     await fs.writeFile(path.join(root, 'source.ts'), 'export const clean = true;');
-    git('add', '.'); git('commit', '-m', 'Remove secret');
+    git('add', 'source.ts'); git('commit', '-m', 'Initial');
+    git('worktree', 'add', '--detach', linked, 'HEAD');
+    assert.deepEqual(await auditPublicRelease(linked, { history: true }), {
+      ok: true, files: 1, historyBlobs: 1, findings: [],
+    });
+
+    await fs.mkdir(path.join(linked, 'dist'));
+    await fs.writeFile(path.join(linked, 'dist', 'asset.js'), 'export {};');
+    git('-C', linked, 'add', '-f', 'dist/asset.js');
+    await fs.writeFile(path.join(linked, '.env.local'), 'EMPTY=');
+    await fs.mkdir(path.join(linked, 'nested'));
+    await fs.writeFile(path.join(linked, 'nested', '.git'), ['sk', 'B'.repeat(40)].join('-'));
+    const report = await auditPublicRelease(linked);
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.findings.map(f => `${f.rule}:${f.path}`).sort(), [
+      'private-file:.env.local', 'provider-credential:nested/.git', 'tracked-build-product:dist/asset.js',
+    ]);
+  } finally { await fs.rm(base, { recursive: true, force: true }); }
+});
+
+test('a forged root gitfile or symlink cannot bypass the source scan', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-gitfile-audit-'));
+  const admin = path.join(root, '.git');
+  try {
+    const fakePath = ['', 'home', 'synthetic-owner', 'missing-repository'].join('/');
+    await fs.writeFile(admin, `gitdir: ${fakePath}\n`);
+    assert.deepEqual((await auditPublicRelease(root)).findings, [{ path: '.git', rule: 'machine-path' }]);
+    await fs.unlink(admin);
+    await fs.symlink(os.tmpdir(), admin, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.deepEqual((await auditPublicRelease(root)).findings, [{ path: '.git', rule: 'unreviewed-symlink' }]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('history checks deleted binary secrets after empty blobs and rejects oversized objects without leaking values', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-history-audit-'));
+  try {
+    const git = initRepository(root);
+    const secret = ['sb', 'secret', 'A'.repeat(40)].join('_');
+    await fs.writeFile(path.join(root, 'a-empty'), '');
+    await fs.writeFile(path.join(root, 'b-large'), '');
+    await fs.truncate(path.join(root, 'b-large'), 20 * 1024 * 1024 + 1);
+    await fs.writeFile(path.join(root, 'source.ts'), secret);
+    await fs.writeFile(path.join(root, 'z binary'), `\0\nblob 0\n\n${secret}\0`);
+    git('add', '.'); git('commit', '-m', 'Initial');
+    git('rm', 'b-large', 'z binary');
+    await fs.writeFile(path.join(root, 'source.ts'), 'export const clean = true;');
+    git('add', '.'); git('commit', '-m', 'Remove secrets');
     assert.equal((await auditPublicRelease(root)).ok, true);
     const result = await auditPublicRelease(root, { history: true });
     assert.equal(result.ok, false);
-    assert.equal(result.historyBlobs, 2);
-    assert.ok(result.findings.some(f => f.rule === 'provider-credential' && f.object));
+    assert.equal(result.historyBlobs, 4);
+    assert.ok(!JSON.stringify(result).includes(secret));
+    for (const name of ['source.ts', 'z binary', 'b-large']) {
+      const object = git('rev-parse', `HEAD^:${name}`).toString().trim();
+      const rule = name === 'b-large' ? 'oversized-history-object' : 'provider-credential';
+      assert.ok(result.findings.some(f => f.rule === rule && f.path === name && f.object === object));
+    }
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('history checks every historical path even for blobs reused under clean names', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-history-paths-'));
+  try {
+    const git = initRepository(root);
+    const content = 'SETTING=not-empty\n';
+    await fs.mkdir(path.join(root, 'dist'));
+    for (const name of ['.env.example', 'dist/old.js', 'old.key', 'clean.txt']) {
+      await fs.writeFile(path.join(root, name), content);
+    }
+    git('add', '-f', '.'); git('commit', '-m', 'Shared contents');
+    git('rm', '.env.example', 'dist/old.js', 'old.key'); git('commit', '-m', 'Keep only clean name');
+    const result = await auditPublicRelease(root, { history: true });
+    assert.equal(result.historyBlobs, 1);
+    assert.ok(result.findings.some(f => f.history && f.rule === 'tracked-build-product' && f.path === 'dist/old.js'));
+    assert.ok(result.findings.some(f => f.history && f.rule === 'private-file' && f.path === 'old.key'));
+    assert.ok(result.findings.some(f => f.object && f.rule === 'nonempty-environment-template' && f.path === '.env.example'));
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('large history listings reach later batches and paths on another ref', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-history-stream-'));
+  try {
+    initRepository(root);
+    // A long shared prefix grows both Git listings past 1 MiB without checking out long paths.
+    const prefix = `${'p'.repeat(200)}/`.repeat(5);
+    const secret = ['sk', 'proj', 'C'.repeat(40)].join('-');
+    const records = ['commit refs/heads/archive', 'committer Test <test@example.invalid> 1234567890 +0000', 'data 7', 'Archive'];
+    for (let i = 0; i < 1100; i++) {
+      const body = String(i);
+      records.push(`M 100644 inline ${prefix}${i}.txt`, `data ${body.length}`, body);
+    }
+    records.push('M 100644 inline z last.key', `data ${secret.length}`, secret, '', 'done', '');
+    execFileSync('git', ['fast-import', '--quiet'], { cwd: root, input: records.join('\n'), stdio: 'pipe' });
+    const result = await auditPublicRelease(root, { history: true });
+    assert.equal(result.historyBlobs, 1101);
+    assert.ok(result.findings.some(f => f.history && f.path === 'z last.key' && f.rule === 'private-file'));
+    assert.ok(result.findings.some(f => f.object && f.path === 'z last.key' && f.rule === 'provider-credential'));
+    assert.ok(!JSON.stringify(result).includes(secret));
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

@@ -11,7 +11,9 @@ const BRAINSTORM_ID = /^(brainstorm-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})
  * Ordinary cards retain their relative order; input objects are unchanged. */
 export const groupBrainstormImages = <T extends GalleryItem>(images: readonly T[]): T[] => {
   const batches = new Map<string, Array<{ image: T; index: number }>>();
-  const positions: Array<{ image: T } | { batchId: string }> = [];
+  const ordered: T[] = [];
+  // Only the suffix starting at the first batch needs to wait for later siblings.
+  let pending: Array<T | string> | undefined;
 
   for (const image of images) {
     const match = image.mediaType == null || image.mediaType === 'image'
@@ -19,7 +21,7 @@ export const groupBrainstormImages = <T extends GalleryItem>(images: readonly T[
       : null;
     const index = match ? Number(match[2]) : NaN;
     if (!match || !Number.isSafeInteger(index)) {
-      positions.push({ image });
+      (pending ?? ordered).push(image);
       continue;
     }
 
@@ -28,13 +30,21 @@ export const groupBrainstormImages = <T extends GalleryItem>(images: readonly T[
     if (!batch) {
       batch = [];
       batches.set(batchId, batch);
-      positions.push({ batchId });
+      pending ??= [];
+      pending.push(batchId);
     }
     batch.push({ image, index });
   }
 
-  for (const batch of batches.values()) batch.sort((a, b) => a.index - b.index);
-  return positions.flatMap(position => 'image' in position
-    ? [position.image]
-    : batches.get(position.batchId)!.map(item => item.image));
+  if (!pending) return ordered;
+  for (const entry of pending) {
+    if (typeof entry !== 'string') {
+      ordered.push(entry);
+      continue;
+    }
+    const batch = batches.get(entry)!;
+    batch.sort((a, b) => a.index - b.index);
+    for (const item of batch) ordered.push(item.image);
+  }
+  return ordered;
 };

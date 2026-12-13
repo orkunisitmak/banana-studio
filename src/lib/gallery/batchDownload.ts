@@ -5,6 +5,33 @@ import { readMediaDownloadBlob, originalDownloadExtension } from './mediaDownloa
 export interface BatchDownloadFile { name: string; blob: Blob }
 
 const RESPONSE_TIMEOUT_MS = 30_000;
+const DOWNLOAD_CONCURRENCY = 4;
+
+/** Keep the first matching row or archive entry, as a lookup in input order would. */
+export const indexBatchItems = <T>(items: T[], key: (item: T) => string | undefined): Map<string, T> => {
+  const byId = new Map<string, T>();
+  for (const item of items) {
+    const id = key(item);
+    if (id !== undefined && !byId.has(id)) byId.set(id, item);
+  }
+  return byId;
+};
+
+/** Each worker takes the next selection as soon as its entire previous item settles. */
+export const mapBatchItems = async <T>(
+  ids: string[], concurrency: number, load: (id: string) => Promise<T>,
+): Promise<T[]> => {
+  const results: T[] = new Array(ids.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const position = next++;
+      results[position] = await load(ids[position]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(ids.length, Math.max(1, concurrency)) }, worker));
+  return results;
+};
 
 /** Fetch every selected item on its own, so one failed download no longer
  * cancels the whole ZIP. Items missing from the loaded list count as failed.
@@ -16,8 +43,9 @@ export const collectBatchDownload = async (
   refreshUrl: (url: string) => Promise<string> = async url => url, renewTimeoutMs = 10_000,
   responseTimeoutMs = RESPONSE_TIMEOUT_MS,
 ): Promise<{ files: BatchDownloadFile[]; failed: number }> => {
-  const results = await Promise.allSettled(ids.map(async id => {
-    const item = media.find(entry => entry.id === id);
+  const byId = indexBatchItems(media, item => item.id);
+  const collectItem = async (id: string): Promise<BatchDownloadFile[]> => {
+    const item = byId.get(id);
     if (!item?.url) throw new Error('This item is not available.');
     const load = async (source: string) => {
       let url = source;
@@ -33,7 +61,9 @@ export const collectBatchDownload = async (
       } finally {
         request.dispose();
       }
-      return readMediaDownloadBlob(response);
+      const blob = await readMediaDownloadBlob(response);
+      if (!blob.size) throw new Error('The download was empty.');
+      return blob;
     };
     const nb3Result = item.nanoBanana3Result;
     if (nb3Result && (nb3Result.images.length > 0 || nb3Result.svg?.url)) {
@@ -77,9 +107,19 @@ export const collectBatchDownload = async (
       layers: result.layers?.map((layer, i) => ({ ...layer, image: { ...layer.image, url: names[i] } })) };
     files.push({ name: `banana-${id}/manifest.json`, blob: new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }) });
     return files;
-  }));
-  const files = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
-  return { files, failed: results.filter(result => result.status === 'rejected').length };
+  };
+
+  let failed = 0;
+  const groups = await mapBatchItems(ids, DOWNLOAD_CONCURRENCY, async id => {
+    try {
+      return await collectItem(id);
+    } catch {
+      // A failed layer or vector invalidates this item's whole group, not the ZIP.
+      failed++;
+      return [];
+    }
+  });
+  return { files: groups.flat(), failed };
 };
 
 export const describeBatchDownloadFailure = (failed: number, total: number): string => failed >= total

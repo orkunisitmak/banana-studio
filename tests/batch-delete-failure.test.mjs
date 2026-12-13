@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import { WorkspaceQuery } from '../desktop/shared/query.mjs';
 
 // Run the real deleteImage, deleteImages, handleDelete and handleDeleteMultiple sources;
 // the pending-deletion queue and retry are the real code over a fake localStorage; only Supabase, IndexedDB opening and the UI are faked.
@@ -11,6 +12,8 @@ const storage = read('../src/services/storageService.ts');
 const app = read('../src/App.tsx');
 const code = transformSync(`module.exports = env => { const { supabase, bindMediaSession, MEDIA_BUCKET_NAME, STORE_NAME, openDB, getOriginalStoragePath, getThumbnailStoragePath, PENDING_DELETIONS_KEY, localStorage, mediaSessionUserId,
   generatedMedia, setGeneratedMedia, toast, deletedMediaIdsRef, describeMediaCount } = env;
+${slice(storage, 'const extractStoragePathFromUrl', 'const persistMediaReference')}
+${slice(storage, 'const extraOutputPaths', '// Pending rows record identity')}
 ${slice(storage, 'const deleteImagesFromIndexedDb', 'const clearImagesFromIndexedDb')}
 ${slice(storage, '// --- Pending Deletions Queue ---', '// --- Helper: Create Thumbnail ---')}
 ${slice(storage, '/** The delete never ran', 'export const toggleFavorite').replaceAll('export ', '')}
@@ -32,12 +35,17 @@ const setup = ({ signedOutCalls = [], sessionErrorCalls = [], dbErrors = {}, ind
   let list = items.slice(), calls = 0;
   const supabase = {
     storage: { from: () => ({ remove: async () => {} }) },
-    from: () => ({ delete: () => ({ eq: async (_, id) => {
+    from: table => new WorkspaceQuery(async plan => {
+      assert.equal(table, 'generations');
+      assert.equal(plan.operation, 'delete');
+      const id = plan.filters.find(filter => filter.column === 'id')?.value;
+      const owner = plan.filters.find(filter => filter.column === 'user_id')?.value;
+      if (owner !== undefined && owner !== 'u1') return { error: null };
       const failure = dbErrors[id];
       if (failure instanceof Error) throw failure;
       if (!failure) serverRows.delete(id);
       return { error: failure ? { message: failure } : null };
-    } }) }),
+    }, table),
   };
   const store = { delete: id => log.idbDeleted.push(id) };
   const env = {
@@ -149,10 +157,13 @@ test('a queued id leaves the queue and the server row goes once a later retry wo
   await quiet(() => assert.rejects(t.deleteImage(items[0])));
   assert.deepEqual(t.pending(), ['a']);
   assert.ok(t.serverRows.has('a'));
-  await quiet(() => t.retryPendingDeletions());
+  await quiet(() => t.retryPendingDeletions(t.env.mediaSessionUserId));
   assert.deepEqual(t.pending(), ['a']); // still failing: stays queued
   delete t.dbErrors.a;
-  await t.retryPendingDeletions();
+  await t.retryPendingDeletions('other');
+  assert.deepEqual(t.pending(), ['a']);
+  assert.ok(t.serverRows.has('a'));
+  await t.retryPendingDeletions(t.env.mediaSessionUserId);
   assert.deepEqual(t.pending(), []);
   assert.ok(!t.serverRows.has('a'));
 });

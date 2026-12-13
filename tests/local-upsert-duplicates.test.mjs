@@ -66,3 +66,56 @@ test('reused WorkspaceQuery resets ignoreDuplicates on subsequent upsert without
     assert.equal(store.get('generations', 'g2').prompt, 'v2');
     assert.equal(store.get('generations', 'g2').created_at, 1000);
   }));
+
+test('a failed returning query rolls back inserts, updates and deletes, including a singular response mismatch', () =>
+  withStore(async (store, db) => {
+    const rows = [{ id: 'a', name: 'First' }, { id: 'b', name: 'Second' }];
+    const badSelection = await db.from('folders').insert(rows).select('id,bad column');
+    assert.ok(badSelection.error);
+    assert.deepEqual(store.all('folders'), []);
+
+    assert.equal((await db.from('folders').insert(rows)).error, null);
+    const updated = await db.from('folders').update({ name: 'Renamed' }).in('id', ['a', 'b']).select('id').single();
+    assert.equal(updated.error?.code, 'PGRST116');
+    const removed = await db.from('folders').delete().in('id', ['a', 'b']).select('id').maybeSingle();
+    assert.equal(removed.error?.code, 'PGRST116');
+    assert.deepEqual((await db.from('folders').select('id,name').order('id')).data, rows);
+  }));
+
+test('changing a row ID cannot overwrite another record or leave a second copy', () =>
+  withStore(async (store, db) => {
+    await db.from('folders').insert([{ id: 'a', name: 'First' }, { id: 'b', name: 'Second' }]);
+    for (const id of ['b', 'new']) {
+      const result = await db.from('folders').update({ id, name: 'Changed' }).eq('id', 'a');
+      assert.ok(result.error);
+    }
+    assert.equal(store.get('folders', 'a').name, 'First');
+    assert.equal(store.get('folders', 'b').name, 'Second');
+    assert.equal(store.get('folders', 'new'), null);
+  }));
+
+test('batch deletion honors owner and ID predicates, deduplicates IDs and does not echo removed media', () =>
+  withStore(async (store, db) => {
+    await db.from('generations').insert([
+      { id: 'keep', user_id: 'other' }, { id: 'drop', reference_images: [{ data: 'inline photo' }] },
+      { id: 'also-keep' },
+    ]);
+    await db.from('folders').insert({ id: 'drop', name: 'Not a generation' });
+    const removed = await db.from('generations').delete().eq('user_id', store.user.id).in('id', ['keep', 'drop', 'drop']);
+    assert.deepEqual(removed, { data: null, error: null });
+    assert.deepEqual((await db.from('generations').select('id').order('id')).data, [{ id: 'also-keep' }, { id: 'keep' }]);
+    assert.equal(store.get('folders', 'drop').name, 'Not a generation');
+  }));
+
+test('provider tracking accepts a full-length task ID without counting the local provider prefix', () =>
+  withStore(async (_store, db) => {
+    const task = 'x'.repeat(200);
+    const registry = () => db.from('provider_tasks');
+    for (const provider of ['fal', 'evolink']) {
+      const { error } = await registry().insert({ provider, task_id: task });
+      assert.equal(error, null);
+      assert.equal((await registry().insert({ provider, task_id: task })).error?.code, '23505');
+      assert.deepEqual((await registry().select('provider').eq('provider', provider).eq('task_id', task).single()).data, { provider });
+    }
+    assert.ok((await registry().insert({ provider: 'fal', task_id: task + 'x' })).error);
+  }));

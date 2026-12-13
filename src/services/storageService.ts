@@ -35,10 +35,15 @@ const getThumbnailStoragePath = (id: string): string => `${id}_thumb.${THUMBNAIL
 
 const MEDIA_URL_TTL_SECONDS = 15 * 60;
 const PROVIDER_URL_TTL_SECONDS = 60 * 60;
+const MEDIA_RENEWAL_MARGIN_MS = 5 * 60_000;
+const pendingMediaBatches = new Map<string, Promise<void>>();
+const pendingGalleryLinks = new Map<string, Promise<string | undefined>>();
+const pendingProviderLinks = new Map<string, Promise<string | undefined>>();
 const signedMediaUrls = new Map<string, { url: string; expiresAt: number }>();
 // Keyed by the verified owner and reused only while the saved version matches.
 const savedPersonCovers = new Map<string, { updatedAt: number; cover: string }>();
 let mediaSessionUserId: string | null = null;
+let mediaSessionVersion = 0;
 const cacheConnections = new Set<IDBDatabase>();
 // One shared connection per account database. Opening a new connection for every
 // read left each one open until sign-out, so batch reads piled up connections.
@@ -57,41 +62,109 @@ const getStorageReferenceUrl = (path: string): string =>
 const getSignedMediaUrl = (path: string | null | undefined): string | undefined => {
   if (!path) return undefined;
   const cached = signedMediaUrls.get(path);
-  return cached && cached.expiresAt > Date.now() + 5 * 60_000 ? cached.url : undefined;
+  return cached && cached.expiresAt > Date.now() ? cached.url : undefined;
+};
+
+const resetMediaSession = (userId: string | null) => {
+  mediaSessionVersion++;
+  mediaSessionUserId = userId;
+  signedMediaUrls.clear();
+  pendingMediaBatches.clear();
+  pendingGalleryLinks.clear();
+  pendingProviderLinks.clear();
 };
 
 const bindMediaSession = async (): Promise<string | null> => {
+  const version = mediaSessionVersion;
   const userId = supabase ? await getCurrentUserId() : null;
-  if (mediaSessionUserId !== userId) signedMediaUrls.clear();
-  mediaSessionUserId = userId;
+  if (mediaSessionUserId !== userId) {
+    if (version !== mediaSessionVersion) return null;
+    resetMediaSession(userId);
+  }
   return userId;
 };
 
-const signMediaPaths = async (paths: Array<string | null | undefined>): Promise<void> => {
-  if (!supabase || !await bindMediaSession()) return;
-  const missing = Array.from(new Set(paths.filter((path): path is string => !!path && !getSignedMediaUrl(path))));
-  for (let offset = 0; offset < missing.length; offset += 100) {
-    const userId = mediaSessionUserId;
-    const { data, error } = await supabase.storage.from(MEDIA_BUCKET_NAME)
-      .createSignedUrls(missing.slice(offset, offset + 100), MEDIA_URL_TTL_SECONDS);
-    if (error) throw new Error('Private media access could not be authorized.');
-    if (mediaSessionUserId !== userId) return;
-    for (const entry of data || []) {
-      if (entry.path && entry.signedUrl && !entry.error) {
-        signedMediaUrls.set(entry.path, { url: entry.signedUrl, expiresAt: Date.now() + MEDIA_URL_TTL_SECONDS * 1000 });
-      }
-    }
+// An upsert can replace the bytes at an existing path. Retire the old requests
+// before signing the replacement; their identity checks discard late replies.
+const uploadMediaObject = async (path: string, blob: Blob, contentType: string) => {
+  const version = mediaSessionVersion;
+  const result = await supabase.storage.from(MEDIA_BUCKET_NAME).upload(path, blob, {
+    contentType, cacheControl: '0', upsert: true,
+  });
+  if (version !== mediaSessionVersion) throw new Error('Media session changed');
+  if (!result.error) {
+    signedMediaUrls.delete(path);
+    pendingMediaBatches.delete(path);
+    pendingGalleryLinks.delete(path);
+    pendingProviderLinks.delete(path);
   }
+  return result;
 };
 
-const createMediaAccessUrl = async (path: string, forProvider = false): Promise<string | undefined> => {
-  if (!supabase || !await bindMediaSession()) return undefined;
-  const userId = mediaSessionUserId;
-  const url = await signMediaUrl(supabase.storage.from(MEDIA_BUCKET_NAME), path,
-    forProvider ? PROVIDER_URL_TTL_SECONDS : MEDIA_URL_TTL_SECONDS);
-  if (mediaSessionUserId !== userId) return undefined;
-  if (!forProvider) signedMediaUrls.set(path, { url, expiresAt: Date.now() + MEDIA_URL_TTL_SECONDS * 1000 });
-  return url;
+const signMediaPaths = async (paths: Array<string | null | undefined>, viewer: string | null): Promise<void> => {
+  if (!supabase || !viewer || !paths.some(Boolean) || await bindMediaSession() !== viewer) return;
+  const version = mediaSessionVersion;
+  const waiting = new Set<Promise<unknown>>();
+  const missing: string[] = [];
+  const renewBefore = Date.now() + MEDIA_RENEWAL_MARGIN_MS;
+  for (const path of new Set(paths)) {
+    if (!path) continue;
+    const cached = signedMediaUrls.get(path);
+    if (cached && cached.expiresAt > renewBefore) continue;
+    if (cached) signedMediaUrls.delete(path);
+    const active = pendingGalleryLinks.get(path) || pendingMediaBatches.get(path);
+    if (active) waiting.add(active);
+    else missing.push(path);
+  }
+
+  // Reserve every path before yielding, but keep the 100-file requests sequential.
+  // A detail read only waits for its own batch, not the entire gallery.
+  let tail = Promise.resolve();
+  for (let offset = 0; offset < missing.length; offset += 100) {
+    const batch = missing.slice(offset, offset + 100);
+    const request: Promise<void> = tail.then(async () => {
+      if (version !== mediaSessionVersion) return;
+      const expiresAt = Date.now() + MEDIA_URL_TTL_SECONDS * 1000;
+      const { data, error } = await supabase.storage.from(MEDIA_BUCKET_NAME).createSignedUrls(batch, MEDIA_URL_TTL_SECONDS);
+      if (error) throw new Error('Private media access could not be authorized.');
+      for (const entry of data || []) {
+        if (entry.path && entry.signedUrl && !entry.error && pendingMediaBatches.get(entry.path) === request) {
+          signedMediaUrls.set(entry.path, { url: entry.signedUrl, expiresAt });
+        }
+      }
+    }).finally(() => {
+      for (const path of batch) if (pendingMediaBatches.get(path) === request) pendingMediaBatches.delete(path);
+    });
+    for (const path of batch) pendingMediaBatches.set(path, request);
+    tail = request;
+  }
+  if (missing.length) waiting.add(tail);
+  if (waiting.size) await Promise.all(waiting);
+};
+
+const createMediaAccessUrl = async (path: string, forProvider = false, expectedUserId?: string): Promise<string | undefined> => {
+  if (!supabase) return undefined;
+  const userId = await bindMediaSession();
+  if (!userId || (expectedUserId !== undefined && userId !== expectedUserId)) return undefined;
+  // Explicit renewals bypass cached links. Only share simultaneous requests for the same lifetime.
+  const pending = forProvider ? pendingProviderLinks : pendingGalleryLinks;
+  const active = pending.get(path);
+  if (active) return active;
+  const ttl = forProvider ? PROVIDER_URL_TTL_SECONDS : MEDIA_URL_TTL_SECONDS;
+  const expiresAt = Date.now() + ttl * 1000;
+  const request: Promise<string | undefined> = signMediaUrl(supabase.storage.from(MEDIA_BUCKET_NAME), path, ttl)
+    .then(async url => {
+      if (await bindMediaSession() !== userId || pending.get(path) !== request || expiresAt <= Date.now()) return undefined;
+      if (!forProvider) {
+        pendingMediaBatches.delete(path);
+        signedMediaUrls.set(path, { url, expiresAt });
+      }
+      return url;
+    }).finally(() => {
+      if (pending.get(path) === request) pending.delete(path);
+    });
+  pending.set(path, request);
+  return request;
 };
 
 const isPublicHttpUrl = (url: unknown): url is string => {
@@ -145,25 +218,21 @@ export const uploadBlobToPublicUrl = async (
     const contentType = mimeType || blob.type || 'application/octet-stream';
     const ext = getStorageExtension(contentType, fallbackExtension);
     const userId = await bindMediaSession();
-    if (!userId || (options?.expectedUserId && userId !== options.expectedUserId)) return null;
+    if (!userId || (options?.expectedUserId !== undefined && userId !== options.expectedUserId)) return null;
     const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '_');
     const path = `${userId}/${safePrefix}_${Date.now()}_${Math.random().toString(36).substr(2, 6)}.${ext}`;
 
     // Record the attempted path before I/O: an upload or signing error can
     // still leave bytes in storage that the caller needs to roll back.
     options?.onUploadPath?.(path);
-    const { error } = await supabase.storage.from(MEDIA_BUCKET_NAME).upload(path, blob, {
-      contentType,
-      cacheControl: '0',
-      upsert: true,
-    });
+    const { error } = await uploadMediaObject(path, blob, contentType);
 
     if (error) {
       console.warn('Upload blob failed:', error.message);
       return null;
     }
 
-    return await createMediaAccessUrl(path, true) || null;
+    return await createMediaAccessUrl(path, true, userId) || null;
   } catch (e: any) {
     console.warn('uploadBlobToPublicUrl error:', e.message);
     return null;
@@ -250,7 +319,7 @@ export const uploadVideoBlobToPublicUrl = async (
   }
 };
 
-export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: string, prefix = 'ref'): Promise<string | null> => {
+export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: string, prefix = 'ref', expectedUserId?: string): Promise<string | null> => {
   if (!supabase) return null;
   try {
     let raw = base64Data;
@@ -260,7 +329,7 @@ export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: stri
     for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
     const blob = new Blob([byteArray], { type: mimeType });
 
-    return uploadBlobToPublicUrl(blob, mimeType, prefix, 'jpg');
+    return uploadBlobToPublicUrl(blob, mimeType, prefix, 'jpg', { expectedUserId });
   } catch (e: any) {
     console.warn('uploadBase64ToPublicUrl error:', e.message);
     return null;
@@ -402,7 +471,7 @@ async function saveGenerationReference(
   if (source !== destination) {
     await assertSameUser();
     if (blob) {
-      const { error } = await bucket.upload(destination, blob, { contentType: mimeType, cacheControl: '0', upsert: true });
+      const { error } = await uploadMediaObject(destination, blob, mimeType);
       if (error) throw error;
     } else if (source) {
       const { error } = await bucket.copy(source, destination);
@@ -423,7 +492,18 @@ export const refreshMediaAccessUrl = async (url: string, forProvider = true): Pr
   return signedUrl;
 };
 
-const hydrateMediaRows = async (rows: any[]): Promise<void> => {
+interface GalleryMediaRow {
+  id?: string;
+  type?: string;
+  url?: string | null;
+  storage_path?: string | null;
+  thumbnail_url?: string | null;
+  thumbnail_path?: string | null;
+  reference_images?: GeneratedMedia['referenceImages'] | null;
+  metadata?: Pick<GeneratedMedia, 'falSeedanceResult' | 'referenceVideos' | 'referenceAudios'> | null;
+}
+
+const hydrateMediaRows = async (rows: GalleryMediaRow[], viewer: string | null): Promise<number> => {
   const paths: Array<string | undefined> = [];
   for (const row of rows) {
     paths.push(row.storage_path || extractStoragePathFromUrl(row.url));
@@ -433,20 +513,24 @@ const hydrateMediaRows = async (rows: any[]): Promise<void> => {
     for (const ref of row.reference_images || []) {
       paths.push(extractStoragePathFromUrl(ref.data));
     }
-    for (const ref of [...(row.metadata?.referenceVideos || []), ...(row.metadata?.referenceAudios || [])]) {
-      paths.push(extractStoragePathFromUrl(ref.url));
-    }
+    for (const ref of row.metadata?.referenceVideos || []) paths.push(extractStoragePathFromUrl(ref.url));
+    for (const ref of row.metadata?.referenceAudios || []) paths.push(extractStoragePathFromUrl(ref.url));
   }
-  await signMediaPaths(paths);
+  await signMediaPaths(paths, viewer);
+  let renewAt = Infinity;
+  for (const path of paths) {
+    const cached = path && signedMediaUrls.get(path);
+    if (cached) renewAt = Math.min(renewAt, cached.expiresAt - MEDIA_RENEWAL_MARGIN_MS);
+  }
+  return renewAt;
 };
 
 /** Session transitions remove bearer URLs and caches tied to the previous account. */
 export const clearLocalMediaCache = async (previousUserId?: string): Promise<void> => {
-  signedMediaUrls.clear();
+  resetMediaSession(null);
   savedPersonCovers.clear();
   for (const url of localMediaObjectUrls) URL.revokeObjectURL(url);
   localMediaObjectUrls.clear();
-  mediaSessionUserId = null;
   for (const db of cacheConnections) db.close();
   cacheConnections.clear();
   if (typeof indexedDB !== 'undefined') sharedConnections.get(indexedDB)?.clear();
@@ -540,17 +624,18 @@ const removePendingDeletion = (id: string): void => {
   }
 };
 
-const retryPendingDeletions = async (): Promise<void> => {
-  if (!supabase || !await bindMediaSession()) return;
+const retryPendingDeletions = async (viewer: string | null): Promise<void> => {
+  if (!supabase || !viewer) return;
   const pending = getPendingDeletions();
-  if (pending.size === 0) return;
+  if (pending.size === 0 || await bindMediaSession() !== viewer) return;
 
   console.log(`Retrying ${pending.size} pending deletion(s)...`);
 
   for (const id of pending) {
     try {
-      const { error } = await supabase.from('generations').delete().eq('id', id);
-      if (!error) {
+      if (mediaSessionUserId !== viewer) return;
+      const { error } = await supabase.from('generations').delete().eq('id', id).eq('user_id', viewer);
+      if (!error && mediaSessionUserId === viewer) {
         removePendingDeletion(id);
         try {
           await supabase.storage.from(MEDIA_BUCKET_NAME).remove([
@@ -740,6 +825,11 @@ const openDB = async (expectedUserId?: string | null): Promise<IDBDatabase> => {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
+      if (connections.get(scopedName) !== opening || userId !== mediaSessionUserId) {
+        db.close();
+        reject(new Error('Media session changed'));
+        return;
+      }
       cacheConnections.add(db);
       const forget = () => {
         db.close();
@@ -917,9 +1007,9 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
   };
 };
 
-const readImagesFromIndexedDb = async (): Promise<GeneratedMedia[]> => {
+const readImagesFromIndexedDb = async (viewer: string | null): Promise<GeneratedMedia[]> => {
   try {
-    const db = await openDB();
+    const db = await openDB(viewer);
     const keys = await new Promise<string[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAllKeys();
@@ -936,11 +1026,11 @@ const readImagesFromIndexedDb = async (): Promise<GeneratedMedia[]> => {
         req.onerror = () => reject(req.error);
       });
       
-      if (media) {
+      if (media && isLocalOnlyMedia(media)) {
         await hydrateMediaRows([{
           url: media.url, thumbnail_url: media.thumbnailUrl, type: media.mediaType,
           reference_images: media.referenceImages, metadata: { falSeedanceResult: media.falSeedanceResult, referenceVideos: media.referenceVideos, referenceAudios: media.referenceAudios },
-        }]);
+        }], viewer);
         media.url = resolveMediaReference(media.url) || '';
         media.thumbnailUrl = resolveMediaReference(media.thumbnailUrl);
         if (media.falSeedanceResult?.lastFrameUrl) media.falSeedanceResult.lastFrameUrl = resolveMediaReference(media.falSeedanceResult.lastFrameUrl);
@@ -1033,9 +1123,9 @@ const deleteImagesFromIndexedDb = async (ids: string[]): Promise<void> => {
   }
 };
 
-const clearImagesFromIndexedDb = async (): Promise<void> => {
+const clearImagesFromIndexedDb = async (viewer: string | null): Promise<void> => {
   try {
-    const db = await openDB();
+    const db = await openDB(viewer);
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).clear();
@@ -1047,33 +1137,14 @@ const clearImagesFromIndexedDb = async (): Promise<void> => {
   }
 };
 
-const mergeMediaCollections = (primary: GeneratedMedia[], secondary: GeneratedMedia[]): GeneratedMedia[] => {
-  const merged = new Map<string, GeneratedMedia>();
-
-  [...primary, ...secondary].forEach(media => {
-    if (!media?.id) return;
-    if (!merged.has(media.id)) {
-      merged.set(media.id, media);
-    }
-  });
-
-  return Array.from(merged.values()).sort((a, b) => b.createdAt - a.createdAt);
-};
-
-const getPendingLocalImages = (images: GeneratedMedia[]): GeneratedMedia[] => {
-  return images
-    .filter(isLocalOnlyMedia)
-    .map((media) => ({ ...media, syncStatus: 'local-only' }));
-};
-
-type GenerationRowsProgressHandler = (rows: any[]) => void | Promise<void>;
+type GenerationRowsProgressHandler = (page: GalleryMediaRow[], allRows: GalleryMediaRow[]) => Promise<void>;
 
 const selectPagedGenerationRows = async (
   userId: string | null,
   columns: string,
   onProgress?: GenerationRowsProgressHandler,
 ): Promise<{ data: any[] | null; error: any }> => {
-  const rows: any[] = [];
+  const rows: GalleryMediaRow[] = [];
   let from = 0;
 
   while (true) {
@@ -1085,7 +1156,7 @@ const selectPagedGenerationRows = async (
       : BACKGROUND_GENERATIONS_PAGE_SIZE;
     let query = supabase
       .from('generations')
-      .select(columns)
+      .select<string, GalleryMediaRow>(columns)
       .order('created_at', { ascending: false })
       // Stable page boundaries when a batch shares the same creation time.
       // Gallery applies the brainstorm's numeric slot order after filtering.
@@ -1101,7 +1172,7 @@ const selectPagedGenerationRows = async (
     if (!data || data.length === 0) break;
 
     rows.push(...data);
-    await onProgress?.([...rows]);
+    await onProgress?.(data, rows);
 
     // Data API max_rows may be lower than our requested page size.
     // Only an empty page proves exhaustion; advance by rows actually received.
@@ -1215,31 +1286,19 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
         if (!res.ok) throw new Error('Saved image could not be downloaded.');
         const originalBlob = await res.blob();
         await assertSameUser();
-        const { error: uploadError } = await supabase.storage
-          .from(MEDIA_BUCKET_NAME)
-          .upload(storagePath, originalBlob, {
-            contentType: originalBlob.type || 'image/png',
-            cacheControl: '0',
-            upsert: true
-          });
+        const { error: uploadError } = await uploadMediaObject(storagePath, originalBlob, originalBlob.type || 'image/png');
         if (uploadError) throw new Error(`Storage upload failed: ${uploadError.message}`);
       }
 
       if (thumbBlob) {
         await assertSameUser();
-        await supabase.storage
-          .from(MEDIA_BUCKET_NAME)
-          .upload(thumbnailPath, thumbBlob, {
-            contentType: 'image/png',
-            cacheControl: '0',
-            upsert: true
-          });
+        await uploadMediaObject(thumbnailPath, thumbBlob, 'image/png');
       }
 
-      const publicUrl = await createMediaAccessUrl(storagePath);
+      const publicUrl = await createMediaAccessUrl(storagePath, false, userId);
       if (!publicUrl) throw new Error('Could not authorize access to the saved image.');
       const resolvedThumbnailPath = thumbBlob ? thumbnailPath : null;
-      const thumbnailUrl = thumbBlob ? await createMediaAccessUrl(thumbnailPath) : undefined;
+      const thumbnailUrl = thumbBlob ? await createMediaAccessUrl(thumbnailPath, false, userId) : undefined;
 
       // Save reference images using the safe version
       const generationInsertBase = {
@@ -1414,14 +1473,13 @@ const saveVideoWithoutQueue = async (
       // The poster is optional: retry a failed poster upload, but never block the video row on it.
       try {
         if (!previousTransfer.thumbnailPath && previousTransfer.pendingThumbnail) {
-          const { error: thumbnailUploadError } = await supabase.storage.from(MEDIA_BUCKET_NAME)
-            .upload(thumbnailPath, previousTransfer.pendingThumbnail, { contentType: 'image/png', cacheControl: '0', upsert: true });
+          const { error: thumbnailUploadError } = await uploadMediaObject(thumbnailPath, previousTransfer.pendingThumbnail, 'image/png');
           if (!thumbnailUploadError) { previousTransfer.thumbnailPath = thumbnailPath; delete previousTransfer.pendingThumbnail; }
         }
         if (previousTransfer.thumbnailPath) {
           // The row stores the durable path; a fresh signed URL is only for this session.
           uploadedThumbnailPath = previousTransfer.thumbnailPath;
-          const reusedThumbnailUrl = await createMediaAccessUrl(previousTransfer.thumbnailPath);
+          const reusedThumbnailUrl = await createMediaAccessUrl(previousTransfer.thumbnailPath, false, userId);
           if (reusedThumbnailUrl) thumbnailUrl = reusedThumbnailUrl;
         }
       } catch (thumbnailError: any) {
@@ -1482,18 +1540,12 @@ const saveVideoWithoutQueue = async (
         }
 
         await assertSameUser();
-        const { error: uploadError } = await supabase.storage
-          .from(MEDIA_BUCKET_NAME)
-          .upload(storagePath, videoBlob, {
-            contentType: mov ? 'video/quicktime' : 'video/mp4',
-            cacheControl: '0',
-            upsert: true,
-          });
+        const { error: uploadError } = await uploadMediaObject(storagePath, videoBlob, mov ? 'video/quicktime' : 'video/mp4');
 
         if (uploadError) {
           throw new Error(`Video storage upload failed: ${uploadError.message}`);
         }
-        const storagePublicUrl = await createMediaAccessUrl(storagePath);
+        const storagePublicUrl = await createMediaAccessUrl(storagePath, false, userId);
         if (!storagePublicUrl) {
           throw new Error('Could not resolve the durable video URL after upload');
         }
@@ -1503,17 +1555,11 @@ const saveVideoWithoutQueue = async (
 
         if (thumbnailBlob) {
           await assertSameUser();
-          const { error: thumbnailUploadError } = await supabase.storage
-            .from(MEDIA_BUCKET_NAME)
-            .upload(thumbnailPath, thumbnailBlob, {
-              contentType: 'image/png',
-              cacheControl: '0',
-              upsert: true,
-            });
+          const { error: thumbnailUploadError } = await uploadMediaObject(thumbnailPath, thumbnailBlob, 'image/png');
           if (thumbnailUploadError) {
             console.warn(`Video thumbnail upload failed: ${thumbnailUploadError.message}`);
           } else {
-            const savedThumbnailUrl = await createMediaAccessUrl(thumbnailPath);
+            const savedThumbnailUrl = await createMediaAccessUrl(thumbnailPath, false, userId);
             if (savedThumbnailUrl) {
               thumbnailUrl = savedThumbnailUrl;
               uploadedThumbnailPath = thumbnailPath;
@@ -1592,7 +1638,7 @@ const saveVideoWithoutQueue = async (
         const blob = await frame.blob();
         if (!blob.size || !/^image\/(?:jpeg|png|webp)$/i.test(blob.type)) throw new Error('Invalid last frame image.');
         await assertSameUser();
-        const { error } = await supabase.storage.from(MEDIA_BUCKET_NAME).upload(path, blob, { contentType: blob.type, cacheControl: '0', upsert: true });
+        const { error } = await uploadMediaObject(path, blob, blob.type);
         if (error) throw error;
       }
       falSeedanceResult = { ...falSeedanceResult, lastFrameUrl: getStorageReferenceUrl(path) };
@@ -2089,6 +2135,7 @@ export const toggleFavorite = async (id: string, isFavorite: boolean): Promise<v
 export const getImageById = async (id: string, userId?: string | null, options?: { requireRemote?: boolean }): Promise<GeneratedMedia | null> => {
   const operationUserId = await bindMediaSession();
   if (supabase && !operationUserId) return null;
+  const version = mediaSessionVersion;
   if (supabase) {
     try {
       const resolvedUserId = userId || operationUserId;
@@ -2102,11 +2149,11 @@ export const getImageById = async (id: string, userId?: string | null, options?:
       if (data) {
         // Queued/running rows have no output to sign. Avoid signing every
         // reference on every three-second status poll in a large batch.
-        if (!options?.requireRemote || data.status === 'completed') await hydrateMediaRows([data]);
-        if (await bindMediaSession() !== operationUserId) return null;
+        if (!options?.requireRemote || data.status === 'completed') await hydrateMediaRows([data], operationUserId);
+        if (await bindMediaSession() !== operationUserId || version !== mediaSessionVersion) return null;
         return mapRowToMedia(data);
       }
-      if (options?.requireRemote) return null;
+      if (options?.requireRemote || (userId && userId !== operationUserId)) return null;
     } catch (e) {
       if (options?.requireRemote) throw e;
       console.warn(`Supabase fetch specific image ${id} failed:`, e);
@@ -2122,7 +2169,7 @@ export const getImageById = async (id: string, userId?: string | null, options?:
       const transaction = db.transaction(STORE_NAME, 'readonly');
       const store = transaction.objectStore(STORE_NAME);
       const request = store.get(id);
-      request.onsuccess = () => resolve(request.result as GeneratedMedia || null);
+      request.onsuccess = () => resolve(version === mediaSessionVersion ? request.result || null : null);
       request.onerror = () => reject(request.error);
     });
   } catch (e) {
@@ -2136,42 +2183,51 @@ export const getImages = async (
 ): Promise<GeneratedMedia[]> => {
   const operationUserId = await bindMediaSession();
   if (supabase && !operationUserId) return [];
-  const localImages = await readImagesFromIndexedDb();
-  const pendingLocalImages = getPendingLocalImages(localImages);
-
-  // Retry any previously-failed deletions before fetching
-  await retryPendingDeletions();
+  const version = mediaSessionVersion;
+  const local = await readImagesFromIndexedDb(operationUserId);
+  if (version !== mediaSessionVersion) return [];
+  await retryPendingDeletions(operationUserId);
   const pendingDeletions = getPendingDeletions();
+  const remote = new Map<string, GeneratedMedia>();
+  const snapshot = () => {
+    // Remote pages already have the gallery sort order. Only local additions need merging.
+    const items = Array.from(remote.values());
+    for (const item of local) if (item.id && !remote.has(item.id)) items.push({ ...item, syncStatus: 'local-only' });
+    return items.length === remote.size ? items : items.sort((a, b) => b.createdAt - a.createdAt);
+  };
 
-  let latestRemoteImages: GeneratedMedia[] = [];
-  if (supabase) {
+  if (supabase && operationUserId) {
+    const current = async () => await bindMediaSession() === operationUserId && version === mediaSessionVersion;
     try {
-      const userId = await bindMediaSession();
-      if (!userId || userId !== operationUserId) return [];
-      const mapVisibleRemoteRows = (rows: any[]) => rows
-        .map(mapRowToMedia)
-        .filter(img => (img.url && img.url.trim() !== '') || img.status === 'pending' || img.status === 'processing' || img.status === 'failed')
-        .filter(img => !pendingDeletions.has(img.id));
-
-      const data = await selectGenerationRowsForUser(userId, async (rows) => {
-        await hydrateMediaRows(rows);
-        if (await bindMediaSession() !== operationUserId) throw new Error('Media session changed');
-        latestRemoteImages = mapVisibleRemoteRows(rows);
-        onProgress?.(mergeMediaCollections(latestRemoteImages, pendingLocalImages));
+      if (!await current()) return [];
+      let renewAt = Infinity;
+      const loadPage: GenerationRowsProgressHandler = async (page, allRows) => {
+        // Normally only new rows need mapping. A long-running load may outlive its first links.
+        const renewing = renewAt <= Date.now();
+        const rows = renewing ? allRows : page;
+        const deadline = await hydrateMediaRows(rows, operationUserId);
+        if (!await current()) throw new Error('Media session changed');
+        if (renewing) remote.clear();
+        renewAt = renewing ? deadline : Math.min(renewAt, deadline);
+        for (const row of rows) {
+          if (!row.id || pendingDeletions.has(row.id) || remote.has(row.id)) continue;
+          const img = mapRowToMedia(row);
+          if (img.url?.trim() || img.status === 'pending' || img.status === 'processing' || img.status === 'failed') remote.set(img.id, img);
+        }
+      };
+      const data = await selectGenerationRowsForUser(operationUserId, async (page, rows) => {
+        await loadPage(page, rows);
+        onProgress?.(snapshot());
       });
-
-      if (await bindMediaSession() !== operationUserId) return [];
-      const remoteImages = mapVisibleRemoteRows(data);
-      return mergeMediaCollections(remoteImages, pendingLocalImages);
-    } catch (e: any) {
+      if (!await current()) return [];
+      if (renewAt <= Date.now()) await loadPage(data, data);
+    } catch (e) {
       console.warn("Supabase fetch failed, falling back to IndexedDB merge", e);
-      if (await bindMediaSession() !== operationUserId) return [];
+      if (!await current()) return [];
       onLoadError?.(new Error('Some generations could not be loaded. Reload the gallery to retry.'));
-      return mergeMediaCollections(latestRemoteImages, pendingLocalImages);
     }
   }
-
-  return mergeMediaCollections([], pendingLocalImages);
+  return snapshot();
 };
 
 /**
@@ -2185,17 +2241,18 @@ export const getImagesForUser = async (userId: string): Promise<GeneratedMedia[]
 
   const operationUserId = await bindMediaSession();
   if (!operationUserId) throw new Error('Not authenticated');
+  const version = mediaSessionVersion;
   const data = await selectGenerationRowsForUser(userId);
-  await hydrateMediaRows(data);
-  if (await bindMediaSession() !== operationUserId) return [];
+  await hydrateMediaRows(data, operationUserId);
+  if (await bindMediaSession() !== operationUserId || version !== mediaSessionVersion) return [];
   return data
     .map(mapRowToMedia)
     .filter(img => (img.url && img.url.trim() !== '') || img.status === 'pending' || img.status === 'processing' || img.status === 'failed');
 };
 
 export const clearImages = async (): Promise<void> => {
+  const userId = await bindMediaSession();
   if (supabase) {
-    const userId = await bindMediaSession();
     if (!userId) throw new Error('Not authenticated');
     const { data: rows, error: selectError } = await selectPagedGenerationRows(
       userId, 'id, created_at, storage_path, thumbnail_path, url, type, metadata',
@@ -2207,6 +2264,7 @@ export const clearImages = async (): Promise<void> => {
     // Read the complete snapshot before deleting. Bound each storage request
     // to 1,000 paths and avoid a single oversized ID filter for large galleries.
     for (let offset = 0; rows && offset < rows.length; offset += 500) {
+      if (await bindMediaSession() !== userId) throw new Error('Media session changed');
       const batch = rows.slice(offset, offset + 500);
       const ids = batch.map((r: any) => r.id);
       const filenames = batch.map((row: any) => row.storage_path || extractStoragePathFromUrl(row.url) || `${userId}/${row.id}.${row.type === 'video' ? 'mp4' : ORIGINAL_EXTENSION}`);
@@ -2225,8 +2283,8 @@ export const clearImages = async (): Promise<void> => {
   }
 
   // Clear pending deletions queue along with images
-  if (mediaSessionUserId) localStorage.removeItem(`${PENDING_DELETIONS_KEY}:${mediaSessionUserId}`);
-  await clearImagesFromIndexedDb();
+  if (userId) localStorage.removeItem(`${PENDING_DELETIONS_KEY}:${userId}`);
+  await clearImagesFromIndexedDb(userId);
 };
 
 export const syncLocalImages = async (): Promise<void> => {
@@ -2788,7 +2846,7 @@ export const getReferenceGallery = async (): Promise<SavedReferenceImage[]> => {
         .range(offset, offset + 249), userId, 'Saved references could not be loaded.');
 
       if (data && data.length > 0) {
-        await signMediaPaths(data.map(row => extractStoragePathFromUrl(row.data)));
+        await signMediaPaths(data.map(row => extractStoragePathFromUrl(row.data)), userId);
         await requirePeopleSession(userId);
         return data.map((row: any) => ({
           id: row.id,

@@ -27,6 +27,37 @@ test('the manifest lists every selected item next to its ZIP file name', () => {
   assert.equal(items[0].createdAt, '2026-10-30T00:00:00.000Z');
 });
 
+test('dotted and prefix IDs match only their own file or nested manifest, never a child asset', () => {
+  const ids = ['a', 'a.layer', 'a.layer.v2', 'a.layer.v2.png', 'ab', 'a.missing'];
+  const rows = ids.map(id => ({ ...media[0], id })).reverse();
+  const archive = [
+    'banana-a.layer/0.png',
+    'banana-a.layer/vector.svg',
+    'banana-a.layer/manifest.json',
+    'banana-a.layer.v2.png.webp',
+    'banana-ab.jpg',
+    'banana-a.layer.v2.png',
+    'banana-a.missing/0.png',
+    'banana-a.png',
+  ].map(name => ({ name }));
+  const { items } = JSON.parse(buildBatchManifest(ids, rows, archive));
+  assert.deepEqual(items.map(item => [item.id, item.file]), [
+    ['a', 'banana-a.png'],
+    ['a.layer', 'banana-a.layer/manifest.json'],
+    ['a.layer.v2', 'banana-a.layer.v2.png'],
+    ['a.layer.v2.png', 'banana-a.layer.v2.png.webp'],
+    ['ab', 'banana-ab.jpg'],
+    ['a.missing', null],
+  ]);
+});
+
+test('duplicate gallery rows and archive names keep the first match on fallback', async () => {
+  const index = [media[0], { ...media[0], prompt: 'older' }];
+  const loaded = await loadManifestMedia(['a'], index, async () => null);
+  const { items } = JSON.parse(buildBatchManifest(['a'], [...loaded, index[1]], [...files, { name: 'banana-a.jpg' }]));
+  assert.deepEqual([items[0].prompt, items[0].source, items[0].file], ['A pear', 'index', 'banana-a.png']);
+});
+
 test('signed media and reference URLs never reach the manifest', () => {
   const text = buildBatchManifest(['a', 'v'], media, files);
   assert.ok(!/https?:|data:|secret|sig=/.test(text), text);

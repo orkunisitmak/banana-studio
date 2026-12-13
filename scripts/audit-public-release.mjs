@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const rules = [
@@ -11,21 +11,30 @@ const rules = [
   ['signed-media-link', /https?:\/\/[^\s"'<>]+\/storage\/v1\/(?:object|render\/image)\/sign\/[^\s"'<>]+[?&]token=[A-Za-z0-9_.-]{25,}/],
 ];
 const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|outputs?|\.local-runtime|\.local-data|\.vercel|\.DS_Store)(?:\/|$)|\.(?:p12|pfx|p8|pem|key|csr|cer|crt|provisionprofile|sqlite(?:3)?|db|log|dmg|zip)$/i;
-const ignoredDirectories = new Set(['.git', 'node_modules', 'dist', '.build', 'DerivedData', 'release-artifacts', 'bin', 'obj']);
+const ignoredDirectories = new Set(['node_modules', 'dist', '.build', 'DerivedData', 'release-artifacts', 'bin', 'obj']);
+const maxBlobBytes = 20 * 1024 * 1024;
+const maxBatchObjects = 1024;
+
+function inspectPath(name) {
+  const findings = [];
+  if (name !== '.env.example' && forbiddenPath.test(name)) findings.push({ path: name, rule: 'private-file' });
+  if (/(?:^|\/)(?:node_modules|dist|dist-ssr|\.build|DerivedData|release-artifacts)(?:\/|$)|^desktop\/windows\/(?:bin|obj)\//.test(name)) findings.push({ path: name, rule: 'tracked-build-product' });
+  return findings;
+}
+
+function inspectTemplate(text, findings) {
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    if (!/^[A-Z][A-Z0-9_]*=\s*$/.test(line)) findings.push({ path: '.env.example', rule: 'nonempty-environment-template' });
+  }
+}
 
 /** Reports rule IDs and paths only. Never print matching credential values. */
 export function inspectContent(name, bytes) {
-  const findings = [];
-  if (name !== '.env.example' && forbiddenPath.test(name)) findings.push({ path: name, rule: 'private-file' });
-  if (/(?:^|\/)(?:node_modules|dist|dist-ssr|\.build|DerivedData|release-artifacts)(?:\/|$)|^desktop\/windows\/(?:bin|obj)\//.test(name)) findings.push({path:name,rule:'tracked-build-product'});
+  const findings = inspectPath(name);
   const text = bytes.toString('utf8');
   for (const [rule, pattern] of rules) if (pattern.test(text)) findings.push({ path: name, rule });
-  if (name === '.env.example') {
-    for (const line of text.split(/\r?\n/)) {
-      if (/^\s*(?:#|$)/.test(line)) continue;
-      if (!/^[A-Z][A-Z0-9_]*=\s*$/.test(line)) findings.push({ path: name, rule: 'nonempty-environment-template' });
-    }
-  }
+  if (name === '.env.example') inspectTemplate(text, findings);
   for (const token of text.matchAll(/\beyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\b/g)) {
     try {
       const payload = JSON.parse(Buffer.from(token[0].split('.')[1], 'base64url').toString());
@@ -35,49 +44,173 @@ export function inspectContent(name, bytes) {
   return findings;
 }
 
-async function sourceFiles(root, relative = '') {
-  const files = [];
-  for (const entry of await fs.readdir(path.join(root, relative), { withFileTypes: true })) {
-    const name = path.posix.join(relative, entry.name);
-    if (entry.isDirectory() && ignoredDirectories.has(entry.name)) continue;
-    if (entry.isDirectory()) files.push(...await sourceFiles(root, name));
-    else files.push(name);
+// Keep filenames and object lists streaming; only individual cat-file batches have a size limit.
+async function gitRecords(root, args, separator, visit) {
+  const child = spawn('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] });
+  const completed = new Promise(resolve => {
+    child.once('error', () => resolve(false));
+    child.once('close', code => resolve(code === 0));
+  });
+  let pending = '';
+  try {
+    for await (const chunk of child.stdout.setEncoding('utf8')) {
+      const records = (pending + chunk).split(separator);
+      pending = records.pop();
+      for (const record of records) if (record) visit(record);
+    }
+    if (!await completed || pending) throw new Error('Incomplete Git release audit.');
+  } finally {
+    if (child.exitCode === null) child.kill();
   }
+}
+
+async function hasRepository(root, admin) {
+  if (admin && !admin.isDirectory()) {
+    if (!admin.isFile()) return false;
+    const pointer = await fs.readFile(path.join(root, '.git'), 'utf8');
+    if (!/^gitdir: [^\0\r\n]+(?:\r?\n)?$/.test(pointer)) return false;
+  }
+  // A gitfile must actually resolve, not merely resemble a worktree pointer.
+  const args = admin ? ['--resolve-git-dir', '.git'] : ['--git-dir'];
+  const { status, error } = spawnSync('git', ['rev-parse', ...args], { cwd: root, stdio: 'ignore' });
+  if (!admin && error?.code === 'ENOENT') return false; // Pre-Git source copy.
+  if (error || status === null) throw new Error('Could not identify Git metadata.');
+  return status === 0;
+}
+
+async function sourceFiles(root, entries, admin) {
+  const files = new Set();
+  async function walk(relative, children) {
+    for (const entry of children) {
+      if (entry === admin || (entry.isDirectory() && ignoredDirectories.has(entry.name))) continue;
+      const name = path.posix.join(relative, entry.name);
+      if (entry.isDirectory()) await walk(name, await fs.readdir(path.join(root, name), { withFileTypes: true }));
+      else files.add(name);
+    }
+  }
+  await walk('', entries);
   return files;
+}
+
+async function auditHistoryPaths(root, findings) {
+  // rev-list only supplies one name per object. Check every name, including renames
+  // and merge results, and remember blobs used as templates under any other name.
+  const flagged = new Set();
+  const templates = new Set();
+  let oid;
+  await gitRecords(root, ['log', '--all', '--root', '-m', '--raw', '--no-renames', '--no-abbrev', '--format=', '-z'], '\0', record => {
+    if (!oid) {
+      const header = /^:[0-7]{6} [0-7]{6} [0-9a-f]+ ([0-9a-f]+) [ADMT]$/.exec(record.trim());
+      if (!header) throw new Error('Invalid Git path metadata.');
+      oid = header[1];
+      return;
+    }
+    if (record === '.env.example') templates.add(oid);
+    if (!flagged.has(record)) {
+      for (const finding of inspectPath(record)) {
+        findings.push({ ...finding, history: true });
+        flagged.add(record);
+      }
+    }
+    oid = undefined;
+  });
+  if (oid) throw new Error('Missing Git history path.');
+  return templates;
+}
+
+function catFile(root, mode, objects, bodyBytes = 0) {
+  // SHA-256 ID, type, decimal size and both delimiters fit in 128 bytes per object.
+  const { status, error, stdout } = spawnSync('git', ['cat-file', mode], {
+    cwd: root, input: objects.map(item => item.oid).join('\n') + '\n',
+    maxBuffer: bodyBytes + objects.length * 128, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  // Never propagate an error containing Git's stdout (which may include credentials).
+  if (error || status !== 0) throw new Error('Could not read Git history objects.');
+  return stdout;
+}
+
+function auditObjectBatch(root, objects, templates, findings) {
+  const rows = catFile(root, '--batch-check', objects).toString('utf8').split('\n');
+  if (rows.length !== objects.length + 1 || rows.pop() !== '') throw new Error('Incomplete Git object metadata.');
+
+  const blobs = [];
+  let bodyBytes = 0;
+  let inspected = 0;
+  function flush() {
+    if (!blobs.length) return;
+    const data = catFile(root, '--batch', blobs, bodyBytes);
+    let offset = 0;
+    for (const { oid, name, size } of blobs) {
+      // Binary payloads can contain arbitrary newlines, NULs and header-like text.
+      const header = `${oid} blob ${size}\n`;
+      const start = offset + header.length;
+      const end = start + size;
+      if (data.toString('utf8', offset, start) !== header || data[end] !== 10) throw new Error('Invalid Git blob frame.');
+      const bytes = data.subarray(start, end);
+      const matches = inspectContent(name, bytes);
+      if (name !== '.env.example' && templates.has(oid)) inspectTemplate(bytes.toString('utf8'), matches);
+      for (const finding of matches) findings.push({ ...finding, object: oid });
+      offset = end + 1;
+      inspected++;
+    }
+    if (offset !== data.length) throw new Error('Unexpected Git blob data.');
+    blobs.length = 0;
+    bodyBytes = 0;
+  }
+
+  for (const [index, { oid, name }] of objects.entries()) {
+    const match = /^([0-9a-f]+) (blob|tree|commit|tag) (\d+)$/.exec(rows[index]);
+    if (!match || match[1] !== oid) throw new Error('Invalid Git object metadata.');
+    if (match[2] !== 'blob') continue;
+    const size = Number(match[3]);
+    if (size > maxBlobBytes) {
+      findings.push({ path: name, object: oid, rule: 'oversized-history-object' });
+      continue;
+    }
+    if (bodyBytes + size > maxBlobBytes) flush();
+    blobs.push({ oid, name, size });
+    bodyBytes += size;
+  }
+  flush();
+  return inspected;
+}
+
+async function auditHistory(root, findings) {
+  const templates = await auditHistoryPaths(root, findings);
+  const objects = [];
+  let count = 0;
+  await gitRecords(root, ['rev-list', '--objects', '--all'], '\n', record => {
+    const space = record.indexOf(' ');
+    const oid = space < 0 ? record : record.slice(0, space);
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) throw new Error('Invalid Git object ID.');
+    objects.push({ oid, name: space < 0 ? oid : record.slice(space + 1) || oid });
+    if (objects.length === maxBatchObjects) {
+      count += auditObjectBatch(root, objects, templates, findings);
+      objects.length = 0;
+    }
+  });
+  if (objects.length) count += auditObjectBatch(root, objects, templates, findings);
+  return count;
 }
 
 export async function auditPublicRelease(root, { history = false } = {}) {
   root = path.resolve(root);
   const findings = [];
-  const discovered = await sourceFiles(root);
-  let tracked=[];
-  try { tracked=execFileSync('git',['ls-files','-z'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).split('\0').filter(Boolean); } catch { /* A pre-Git source copy is still audited. */ }
-  const files=[...new Set([...discovered,...tracked])];
+  const entries = await fs.readdir(root, { withFileTypes: true });
+  const admin = entries.find(entry => entry.name === '.git');
+  const repository = await hasRepository(root, admin);
+  if (history && !repository) throw new Error('Release history requires a Git repository.');
+  const files = await sourceFiles(root, entries, repository ? admin : undefined);
+  // Always include tracked paths, even inside otherwise ignored directories.
+  if (repository) await gitRecords(root, ['ls-files', '-z'], '\0', name => files.add(name));
   for (const name of files) {
-    const stat = await fs.lstat(path.join(root, name));
+    const file = path.join(root, name);
+    const stat = await fs.lstat(file);
     if (stat.isSymbolicLink()) { findings.push({ path: name, rule: 'unreviewed-symlink' }); continue; }
-    findings.push(...inspectContent(name, await fs.readFile(path.join(root, name))));
+    for (const finding of inspectContent(name, await fs.readFile(file))) findings.push(finding);
   }
-  let historyBlobs = 0;
-  if (history) {
-    const historicNames=execFileSync('git',['log','--all','--name-only','--format=','-z'],{cwd:root,encoding:'utf8'}).split('\0').map(name=>name.trim()).filter(Boolean);
-    for(const name of new Set(historicNames))findings.push(...inspectContent(name,Buffer.alloc(0)).filter(f=>['private-file','tracked-build-product'].includes(f.rule)).map(f=>({...f,history:true})));
-    const objects = execFileSync('git', ['rev-list', '--objects', '--all'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-    // Batch object metadata first; trees/commits are not executable source data.
-    const metadata = execFileSync('git', ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
-      cwd: root, input: objects.map(line => line.split(' ')[0]).join('\n') + '\n', encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-    }).trim().split('\n');
-    for (const item of metadata) {
-      const [oid, type, size] = item.split(' ');
-      if (type !== 'blob') continue;
-      const name = objects.find(line => line.startsWith(oid + ' '))?.slice(oid.length + 1) || oid;
-      if (Number(size) > 20 * 1024 * 1024) { findings.push({ path: name, object: oid, rule: 'oversized-history-object' }); continue; }
-      const bytes = execFileSync('git', ['cat-file', 'blob', oid], { cwd: root, maxBuffer: 21 * 1024 * 1024 });
-      findings.push(...inspectContent(name, bytes).map(finding => ({ ...finding, object: oid })));
-      historyBlobs++;
-    }
-  }
-  return { ok: findings.length === 0, files: files.length, historyBlobs, findings };
+  const historyBlobs = history ? await auditHistory(root, findings) : 0;
+  return { ok: findings.length === 0, files: files.size, historyBlobs, findings };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -9,6 +9,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private var webView: WKWebView!
     private var updater: SPUStandardUpdaterController?
     private var origin: URL?
+    private var confirmation: WorkspaceConfirmation?
     private var launchMessage: NSTextField!
     private let placement = WindowPlacementStore(url: WorkspaceProcess.dataDirectory.appendingPathComponent("window-placement.json"))
     private var normalWindowFrame: NSRect?
@@ -93,9 +94,16 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             try workspace.refreshKeys()
         } catch { let failure = NSAlert(); failure.messageText = "The keys could not be saved or activated."; failure.informativeText = "Unlock your login Keychain and try again. No key value is included in this message."; failure.runModal() }
     }
-    func showFailure() { launchMessage.isHidden = false; launchMessage.stringValue = "The local workspace could not start. Reopen Banana Studio. Your data is kept on this Mac." }
+    private func disconnectWorkspace() {
+        origin = nil
+        confirmation?.cancel()
+    }
+    func showFailure() {
+        disconnectWorkspace()
+        launchMessage.isHidden = false; launchMessage.stringValue = "The local workspace could not start. Reopen Banana Studio. Your data is kept on this Mac."
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { saveWindowPlacement(); workspace.stop() }
+    func applicationWillTerminate(_ notification: Notification) { disconnectWorkspace(); saveWindowPlacement(); workspace.stop() }
     private func fitWindow(_ frame: NSRect) {
         let fitted = WindowPlacement.constrain(frame, to: NSScreen.screens.map(\.visibleFrame))
         window.minSize = NSSize(width: min(760, fitted.width), height: min(560, fitted.height))
@@ -111,7 +119,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     func windowDidMove(_ notification: Notification) { captureNormalWindowFrame() }
     func windowDidResize(_ notification: Notification) { captureNormalWindowFrame() }
-    func windowWillClose(_ notification: Notification) { saveWindowPlacement() }
+    func windowWillClose(_ notification: Notification) { disconnectWorkspace(); saveWindowPlacement() }
     func windowWillEnterFullScreen(_ notification: Notification) { captureNormalWindowFrame(); fullscreenTransition = true }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullscreenTransition = false; captureNormalWindowFrame() }
     func windowDidExitFullScreen(_ notification: Notification) { fullscreenTransition = false; captureNormalWindowFrame() }
@@ -120,11 +128,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         fitWindow(normalWindowFrame ?? window.frame); captureNormalWindowFrame()
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let origin,
-              message.frameInfo.securityOrigin.host == origin.host,
-              message.frameInfo.securityOrigin.port == origin.port,
-              message.frameInfo.securityOrigin.protocol == origin.scheme,
-              let body = message.body as? [String: String] else { return }
+        guard WorkspaceFrame(message.frameInfo).isTrusted(by: origin), let body = message.body as? [String: String] else { return }
         if body["action"] == "keys" { showKeys() }
         if body["action"] == "lock" { NSApp.terminate(self) }
     }
@@ -139,6 +143,21 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if let url = navigationAction.request.url, url.scheme == "https" { NSWorkspace.shared.open(url) }; return nil
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard webView === self.webView, WorkspaceFrame(frame).isTrusted(by: origin), allowed(frame.request.url),
+              let window, webView.window === window, window.isVisible, window.attachedSheet == nil, confirmation == nil else {
+            completionHandler(false); return
+        }
+        let dialog = WorkspaceConfirmation(message: message) { [weak self] accepted in
+            self?.confirmation = nil
+            completionHandler(accepted)
+        }
+        confirmation = dialog
+        dialog.alert.beginSheetModal(for: window) { response in dialog.finish(response) }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        confirmation?.cancel()
+    }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard frame.isMainFrame, allowed(frame.request.url) else { completionHandler(nil); return }
         let panel = NSOpenPanel(); panel.canChooseDirectories = parameters.allowsDirectories; panel.canChooseFiles = true; panel.allowsMultipleSelection = parameters.allowsMultipleSelection
@@ -148,5 +167,52 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let panel = NSSavePanel(); panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.url : nil) }
+    }
+}
+
+struct WorkspaceFrame {
+    let isMainFrame: Bool
+    let scheme: String
+    let host: String
+    let port: Int
+
+    func isTrusted(by origin: URL?) -> Bool {
+        guard isMainFrame, let origin else { return false }
+        return scheme == origin.scheme && host == origin.host && port == origin.port
+    }
+}
+
+private extension WorkspaceFrame {
+    @MainActor init(_ frame: WKFrameInfo) {
+        let source = frame.securityOrigin
+        self.init(isMainFrame: frame.isMainFrame, scheme: source.protocol, host: source.host, port: source.port)
+    }
+}
+
+@MainActor
+final class WorkspaceConfirmation {
+    let alert = NSAlert()
+    private var completion: ((Bool) -> Void)?
+
+    init(message: String, completion: @escaping (Bool) -> Void) {
+        self.completion = completion
+        alert.messageText = message
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let accept = alert.addButton(withTitle: String(localized: "OK"))
+        cancel.keyEquivalent = "\u{1b}"
+        accept.keyEquivalent = ""
+    }
+
+    func finish(_ response: NSApplication.ModalResponse) {
+        // A window close can race the sheet's completion, including during endSheet.
+        let reply = completion
+        completion = nil
+        reply?(response == .alertSecondButtonReturn)
+    }
+
+    func cancel() {
+        finish(.cancel)
+        let sheet = alert.window
+        sheet.sheetParent?.endSheet(sheet, returnCode: .cancel)
     }
 }

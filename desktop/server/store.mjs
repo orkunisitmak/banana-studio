@@ -1,12 +1,13 @@
 import { isProviderChoice, upgradeModelId, upgradeProviderPreferences } from '../../src/lib/providers.ts';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceQuery } from '../shared/query.mjs';
 
 const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
+const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed')";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
 const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol']);
 const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
@@ -37,8 +38,28 @@ const ownField = (row, field) => {
   if (typeof field !== 'string' || !/^[a-z_][a-z0-9_]*(?:->>?[a-z0-9_]+)*$/i.test(field)) throw new Error('Invalid field.');
   const parts = field.split(/->>?/); return parts.reduce((v,p) => v == null ? null : Object.hasOwn(v,p) ? v[p] : null, row);
 };
-// PostgREST compares a jsonb column with JSON text by value, not key order.
-const canonical = v => Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
+const localMediaKey = value => {
+  // Most strings in a result are IDs, prompts or inline photos, not URLs.
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (!['127.0.0.1','localhost'].includes(url.hostname)) return null;
+    const match = url.pathname.match(/^\/storage\/v1\/object\/(?:authenticated|sign|public)\/media\/(.+)$/);
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch { return null; }
+};
+const mediaUrlFor = (origin, key) => `${origin}/storage/v1/object/authenticated/media/${key.split('/').map(encodeURIComponent).join('/')}`;
+// A jsonb snapshot from a read has the current loopback port, while the stored
+// metadata can predate a restart. Compare the same local objects by key.
+const canonical = value => {
+  if (typeof value === 'string') {
+    const key = localMediaKey(value);
+    return key ? mediaUrlFor('http://127.0.0.1', key) : value;
+  }
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
+};
 const equal = (x, value) => {
   if (!x || typeof x !== 'object' || typeof value !== 'string') return x === value;
   try { return JSON.stringify(canonical(x)) === JSON.stringify(canonical(JSON.parse(value))); } catch { return false; }
@@ -53,7 +74,7 @@ const filter = (row, { column, operator, value }) => {
     case 'is': return value === null ? x == null : x === value;
     case 'gt': return x > value; case 'gte': return x >= value;
     case 'lt': return x < value; case 'lte': return x <= value;
-    case 'in': if (!Array.isArray(value)) throw new Error('Invalid list.'); return value.includes(x);
+    case 'in': if (value instanceof Set) return value.has(x); if (!Array.isArray(value)) throw new Error('Invalid list.'); return value.includes(x);
     case 'ilike': case 'like': return wildcard(value).test(String(x ?? ''));
     case 'contains': return Array.isArray(x) && Array.isArray(value) && value.every(v=>x.includes(v));
     default: throw new Error('Unsupported filter.');
@@ -76,12 +97,20 @@ const project = (row, columns = '*') => {
 };
 
 export class LocalWorkspace {
+  #readRecord;
+  #writeRecord;
+  #idleVersion;
+
   constructor(directory) {
     fs.mkdirSync(directory,{ recursive:true, mode:0o700 }); fs.chmodSync(directory,0o700);
     this.directory=fs.realpathSync(directory);
-    this.mediaRoot=path.join(this.directory,'media'); fs.mkdirSync(this.mediaRoot,{recursive:true,mode:0o700}); fs.chmodSync(this.mediaRoot,0o700);
+    this.mediaRoot=path.join(this.directory,'media'); fs.mkdirSync(this.mediaRoot,{recursive:true,mode:0o700});
+    if (fs.lstatSync(this.mediaRoot).isSymbolicLink()) throw new Error('Media symlinks are not allowed.');
+    fs.chmodSync(this.mediaRoot,0o700);
     this.db=new DatabaseSync(path.join(directory,'workspace.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
+    this.#readRecord=this.db.prepare('SELECT payload FROM records WHERE collection=? AND id=?');
+    this.#writeRecord=this.db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;
     const routes = this.setting('providerRoutes');
     if (routes && (Object.hasOwn(routes,'gpt-image-2.5-sunburst') || Object.hasOwn(routes,'seedance-2.0') || Object.keys(routes).some(id => upgradeModelId(id) !== id))) this.setting('providerRoutes',upgradeProviderPreferences(routes));
@@ -92,29 +121,47 @@ export class LocalWorkspace {
     this.origin='http://127.0.0.1';
   }
   setting(key,value) { if(value!==undefined)this.db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)').run(key,JSON.stringify(value));const row=this.db.prepare('SELECT value FROM settings WHERE key=?').get(key);return row?JSON.parse(row.value):null; }
-  all(table) { return this.db.prepare('SELECT payload FROM records WHERE collection=?').all(table).map(r=>JSON.parse(r.payload)); }
-  get(table,id) { const row=this.db.prepare('SELECT payload FROM records WHERE collection=? AND id=?').get(table,id); return row?JSON.parse(row.payload):null; }
-  put(table,id,value) { this.db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)').run(table,String(id),JSON.stringify(value)); }
-  mediaPath(key) {
-    if(typeof key!=='string'||key.length>800||!key||key.includes('\\')||key.includes('\0')||key.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')))throw new Error('Invalid media path.');
-    if(process.platform==='win32'&&key.split('/').some(p=>/[<>:"|?*]/.test(p)||/[. ]$/.test(p)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw new Error('Invalid Windows media path.');
-    const result=path.resolve(this.mediaRoot,key);if(!result.startsWith(this.mediaRoot+path.sep))throw new Error('Invalid media path.');
-    let current=this.mediaRoot;for(const part of key.split('/')) { current=path.join(current,part);if(fs.existsSync(current)&&fs.lstatSync(current).isSymbolicLink())throw new Error('Media symlinks are not allowed.'); }
-    return result;
+  all(table) { return Array.from(this.db.prepare('SELECT payload FROM records WHERE collection=?').iterate(table), r=>JSON.parse(r.payload)); }
+  get(table,id) { const row=this.#readRecord.get(table,id); return row?JSON.parse(row.payload):null; }
+  put(table,id,value) { this.#writeRecord.run(table,String(id),JSON.stringify(value)); }
+  #mediaEntry(key) {
+    if(typeof key!=='string'||key.length>800||!key||key.includes('\\')||key.includes('\0'))throw new Error('Invalid media path.');
+    const parts=key.split('/');
+    if(parts.some(p=>!p||p.startsWith('.')))throw new Error('Invalid media path.');
+    if(process.platform==='win32'&&parts.some(p=>/[<>:"|?*]/.test(p)||/[. ]$/.test(p)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw new Error('Invalid Windows media path.');
+    const file=path.resolve(this.mediaRoot,key);if(!file.startsWith(this.mediaRoot+path.sep))throw new Error('Invalid media path.');
+    let current=this.mediaRoot;
+    // lstat also catches dangling links, which existsSync silently skips.
+    for (let i=0;;i++) {
+      const stat=fs.lstatSync(current,{throwIfNoEntry:false});
+      if(stat?.isSymbolicLink())throw new Error('Media symlinks are not allowed.');
+      if(!stat||i===parts.length)return {file,stat};
+      current=path.join(current,parts[i]);
+    }
   }
-  mediaKey(value) {
-    try { const url=new URL(value);if(!['127.0.0.1','localhost'].includes(url.hostname))return null;const m=url.pathname.match(/^\/storage\/v1\/object\/(?:authenticated|sign|public)\/media\/(.+)$/);return m?decodeURIComponent(m[1]):null; } catch{return null;}
+  mediaPath(key) { return this.#mediaEntry(key).file; }
+  mediaKey(value) { return localMediaKey(value); }
+  mediaUrl(key) { this.mediaPath(key);return mediaUrlFor(this.origin,key); }
+  #hasMedia(key) { return this.#mediaEntry(key).stat?.isFile() ?? false; }
+  #removeMedia(keys) {
+    const files=keys.map(key=>{
+      const {file,stat}=this.#mediaEntry(key);
+      if(stat&&!stat.isFile())throw new Error('Invalid media file.');
+      return file;
+    });
+    for(const file of files)fs.rmSync(file,{force:true});
   }
-  mediaUrl(key) { this.mediaPath(key);return `${this.origin}/storage/v1/object/authenticated/media/${key.split('/').map(encodeURIComponent).join('/')}`; }
   materialize(value) { if(typeof value==='string'){const key=this.mediaKey(value);return key?this.mediaUrl(key):value;}if(Array.isArray(value))return value.map(v=>this.materialize(v));if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,this.materialize(v)]));return value; }
   async upload(key,bytes,options={}) {
     const target=this.mediaPath(key);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
     if(fs.existsSync(target)&&!options.upsert)return fail('Media already exists.','23505');
-    const temp=target+'.'+randomUUID()+'.tmp';fs.writeFileSync(temp,bytes,{mode:0o600,flag:'wx'});
+    const temp=target+'.'+randomUUID()+'.tmp';
+    const discard=()=>{try{fs.rmSync(temp,{force:true});}catch{/* Preserve the original write or rename error. */}};
+    try{fs.writeFileSync(temp,bytes,{mode:0o600,flag:'wx'});}
+    catch(error){if(error.code!=='EEXIST')discard();throw error;}
     // Windows cannot replace a file while another handle has it open (the gallery streaming it, an antivirus scan).
     // Retry briefly, as those handles close, and never leave the temporary copy behind.
     // Each check and rename runs without yielding, so an upload that created the file meanwhile is never overwritten.
-    const discard=()=>{try{fs.rmSync(temp,{force:true});}catch{/* The rename's own error matters more. */}};
     for(let attempt=1;;attempt++) {
       if(attempt>1&&!options.upsert&&fs.existsSync(target)){discard();return fail('Media already exists.','23505');}
       try{fs.renameSync(temp,target);break;}
@@ -124,48 +171,128 @@ export class LocalWorkspace {
   }
   storage() { return { upload:async(key,data,options)=>this.upload(key,Buffer.isBuffer(data)?data:Buffer.from(await data.arrayBuffer()),options),
     download:async key=>{try{return {data:new Blob([fs.readFileSync(this.mediaPath(key))]),error:null};}catch{return {data:null,error:{statusCode:404,message:'Local media not found.'}};}},
-    createSignedUrl:async key=>fs.existsSync(this.mediaPath(key))?{data:{signedUrl:this.mediaUrl(key)},error:null}:fail('Local media not found.'),
-    createSignedUrls:async keys=>({data:keys.map(key=>({path:key,signedUrl:fs.existsSync(this.mediaPath(key))?this.mediaUrl(key):'',error:fs.existsSync(this.mediaPath(key))?null:'Not found'})),error:null}),
-    remove:async keys=>{for(const key of keys)fs.rmSync(this.mediaPath(key),{force:true});return {data:keys,error:null};} }; }
-  client(trusted = true) { const send=async plan=>this.materialize(this.execute(plan,trusted));return { from:table=>new WorkspaceQuery(send,table),rpc:(rpc,args)=>new WorkspaceQuery(send,undefined,rpc,args),storage:{from:bucket=>{if(bucket!=='media')throw new Error('Unknown media bucket.');return this.storage();}} }; }
+    createSignedUrl:async key=>this.#hasMedia(key)?{data:{signedUrl:mediaUrlFor(this.origin,key)},error:null}:{data:null,error:{statusCode:404,message:'Local media not found.'}},
+    createSignedUrls:async keys=>({data:keys.map(key=>{
+      const exists=this.#hasMedia(key);
+      return {path:key,signedUrl:exists?mediaUrlFor(this.origin,key):'',error:exists?null:'Not found'};
+    }),error:null}),
+    remove:async keys=>{this.#removeMedia(keys);return {data:keys,error:null};} }; }
+  client(trusted = true) { const send=async (plan,signal)=>{signal?.throwIfAborted();return this.materialize(this.execute(plan,trusted));};return { from:table=>new WorkspaceQuery(send,table),rpc:(rpc,args)=>new WorkspaceQuery(send,undefined,rpc,args),storage:{from:bucket=>{if(bucket!=='media')throw new Error('Unknown media bucket.');return this.storage();}} }; }
+  #transaction(run) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result=run();
+      this.db.exec('COMMIT');
+      return result;
+    } catch(error) {
+      if(this.db.isTransaction)this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   execute(plan,trusted=false) {
     try {
       if(!plan||typeof plan!=='object'||Array.isArray(plan))throw new Error('Invalid workspace operation.');
       if(plan.rpc)return {data:this.rpc(plan.rpc,plan.args||{},trusted),error:null};
-      if(plan.storage){if(!Array.isArray(plan.paths)||plan.paths.length>1000)throw new Error('Invalid media request.');if(plan.storage==='stat')return {data:plan.paths.map(key=>({exists:fs.existsSync(this.mediaPath(key))})),error:null};if(plan.storage==='remove'){for(const key of plan.paths)fs.rmSync(this.mediaPath(key),{force:true});return {data:[],error:null};}throw new Error('Invalid media operation.');}
+      if(plan.storage){if(!Array.isArray(plan.paths)||plan.paths.length>1000)throw new Error('Invalid media request.');if(plan.storage==='stat')return {data:plan.paths.map(key=>({exists:this.#hasMedia(key)})),error:null};if(plan.storage==='remove'){this.#removeMedia(plan.paths);return {data:[],error:null};}throw new Error('Invalid media operation.');}
       const { table, operation='select', filters=[], order=[] }=plan;
       if(!TABLES.has(table)||!['select','insert','upsert','update','delete'].includes(operation)||(!trusted&&INTERNAL.has(table)&&operation!=='select'))throw new Error('Unsupported workspace operation.');
       if(!Array.isArray(filters)||filters.length>30||!Array.isArray(order)||order.length>10)throw new Error('Invalid filters.');
-      let rows=this.all(table).filter(row=>filters.every(f=>filter(row,f)));
-      if(plan.or) { if(typeof plan.or!=='string'||plan.or.length>2000)throw new Error('Invalid filter.');const ors=plan.or.split(',').map(v=>{const [column,operator,...value]=v.split('.');const raw=value.join('.');return {column,operator,value:raw==='true'?true:raw==='false'?false:raw};});rows=rows.filter(row=>ors.some(f=>filter(row,f))); }
-      if(operation==='insert'||operation==='upsert') {
-        const values=Array.isArray(plan.value)?plan.value:[plan.value];if(values.length>1000)throw new Error('Too many rows.');
-        this.db.exec('BEGIN IMMEDIATE');
-        try{
-          const seen=new Map(),written=new Map();
-          for(const value of values){
-            if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid row.');
-            const cloned=clone(value),rawId=cloned.id??(table==='provider_tasks'?`${cloned.provider}:${cloned.task_id}`:randomUUID()),rowId=String(rawId);
-            if(rowId.length>200)throw new Error('Invalid row ID.');
-            const old=seen.has(rowId)?seen.get(rowId):this.get(table,rowId);
-            if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});
-            if(old&&operation==='upsert'&&plan.ignoreDuplicates===true)continue;
-            const row={created_at:Date.now(),user_id:this.user.id,...old,...cloned,id:rawId};
-            seen.set(rowId,row);written.set(rowId,row);
-          }
-          rows=[...written.values()];
-          for(const row of rows)this.put(table,row.id,row);
-          this.db.exec('COMMIT');
-        }catch(error){this.db.exec('ROLLBACK');throw error;}
-      } else if(operation==='update') { if(!filters.length)throw new Error('An update needs an explicit filter.');rows=rows.map(row=>({...row,...clone(plan.value)}));for(const row of rows)this.put(table,row.id,row);
-      } else if(operation==='delete') { if(!filters.length)throw new Error('A deletion needs an explicit filter.');for(const row of rows)this.db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(table,String(row.id)); }
-      const count=rows.length;
-      if(order.length)rows.sort((a,b)=>{for(const item of order){const x=ownField(a,item.column),y=ownField(b,item.column);if(x!==y)return (x<y?-1:1)*(item.ascending===false?-1:1);}return 0;});
-      const from=plan.range?.[0]??0,to=plan.range?.[1];if(!Number.isSafeInteger(from)||from<0||(to!=null&&(!Number.isSafeInteger(to)||to<from)))throw new Error('Invalid range.');
-      const limit=plan.limit??(to!=null?to-from+1:10000);if(!Number.isSafeInteger(limit)||limit<0||limit>10000)throw new Error('Invalid limit.');rows=rows.slice(from,from+limit).map(row=>project(row,plan.columns));
-      if(plan.single&&(rows.length>1||(plan.single===true&&!rows.length)))return fail('The requested row was not found or is ambiguous.','PGRST116');
-      return { data:plan.head?null:plan.single?(rows[0]??null):rows, error:null, ...(plan.count?{count}:{}) };
-    } catch(error) { return fail(error.code==='23505'?'Row already exists.':'Local workspace operation could not be completed.',error.code||'LOCAL_VALIDATION'); }
+      const from=plan.range?.[0]??0,to=plan.range?.[1];
+      if(!Number.isSafeInteger(from)||from<0||(to!=null&&(!Number.isSafeInteger(to)||to<from)))throw new Error('Invalid range.');
+      const limit=plan.limit??(to!=null?to-from+1:10000);
+      if(!Number.isSafeInteger(limit)||limit<0||limit>10000)throw new Error('Invalid limit.');
+      const run=()=>this.#query(plan,operation,filters,order,from,limit);
+      return operation==='select'?run():this.#transaction(run);
+    } catch(error) {
+      if(error.code==='PGRST116')return fail('The requested row was not found or is ambiguous.',error.code);
+      return fail(error.code==='23505'?'Row already exists.':'Local workspace operation could not be completed.',error.code||'LOCAL_VALIDATION');
+    }
+  }
+  #query(plan,operation,filters,order,from,limit) {
+    const {table}=plan;
+    let rows;
+    if(operation==='insert'||operation==='upsert') {
+      const values=Array.isArray(plan.value)?plan.value:[plan.value];
+      if(values.length>1000)throw new Error('Too many rows.');
+      const written=new Map();
+      for(const value of values){
+        if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid row.');
+        const cloned=clone(value);
+        const taskKey=table==='provider_tasks'&&cloned.id==null;
+        const rawId=cloned.id??(taskKey?`${cloned.provider}:${cloned.task_id}`:randomUUID()),rowId=String(rawId);
+        if(taskKey ? typeof cloned.task_id!=='string'||cloned.task_id.length>200 : rowId.length>200)throw new Error('Invalid row ID.');
+        const old=written.get(rowId)??this.get(table,rowId);
+        if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});
+        if(old&&plan.ignoreDuplicates===true)continue;
+        written.set(rowId,{created_at:Date.now(),user_id:this.user.id,...old,...cloned,id:rawId});
+      }
+      rows=[...written.values()];
+      for(const row of rows)this.put(table,row.id,row);
+    } else {
+      if(operation!=='select'&&!filters.length)throw new Error('A mutation needs an explicit filter.');
+      if(operation==='select'&&!limit&&!plan.count)rows=[];
+      else if(operation==='select'&&!plan.or&&!plan.count&&order.length===2
+        &&order[0].column==='created_at'&&order[0].ascending===false&&order[1].column==='id'&&order[1].ascending!==false
+        &&(!filters.length||(filters.length===1&&filters[0].column==='user_id'&&filters[0].operator==='eq'&&typeof filters[0].value==='string'))) {
+        // Gallery pages: sort only keys, not the potentially large photos in
+        // every payload. The open cursor keeps the reads on one snapshot.
+        const owner=filters[0]?.value??null;
+        const page=this.db.prepare(`SELECT id FROM records WHERE collection=?
+          AND (? IS NULL OR json_extract(payload,'$.user_id')=?)
+          ORDER BY json_extract(payload,'$.created_at') DESC,id LIMIT ? OFFSET ?`);
+        rows=Array.from(page.iterate(table,owner,owner,limit,from),({id})=>this.get(table,id));
+        order=[];
+        from=0;
+      } else rows=this.#matchingRows(table,filters,plan.or);
+      if(operation==='update') {
+        if(!plan.value||typeof plan.value!=='object'||Array.isArray(plan.value))throw new Error('Invalid update.');
+        const patch=clone(plan.value);
+        for(const [index,row] of rows.entries()) {
+          if(Object.hasOwn(patch,'id')&&patch.id!==row.id)throw new Error('Row IDs cannot change.');
+          rows[index]={...row,...patch};
+          this.put(table,row.id,rows[index]);
+        }
+      } else if(operation==='delete') {
+        const remove=this.db.prepare('DELETE FROM records WHERE collection=? AND id=?');
+        for(const row of rows)remove.run(table,String(row.id));
+      }
+    }
+    const count=rows.length;
+    const result={data:null,error:null,...(plan.count?{count}:{})};
+    // As in PostgREST, only .select() requests the mutated records. In
+    // particular, a bulk delete must not send all removed photos back.
+    if(operation!=='select'&&!plan.returning&&!plan.single&&plan.columns==null)return result;
+    if(order.length)rows.sort((a,b)=>{for(const item of order){const x=ownField(a,item.column),y=ownField(b,item.column);if(x!==y)return (x<y?-1:1)*(item.ascending===false?-1:1);}return 0;});
+    if(from||limit<count)rows=rows.slice(from,from+limit);
+    if(plan.single&&(rows.length>1||(plan.single===true&&!rows.length)))throw Object.assign(new Error('Invalid cardinality.'),{code:'PGRST116'});
+    if(!plan.head)result.data=plan.single?(rows.length?project(rows[0],plan.columns):null):rows.map(row=>project(row,plan.columns));
+    return result;
+  }
+  #matchingRows(table,filters,or) {
+    let ors;
+    if(or) {
+      if(typeof or!=='string'||or.length>2000)throw new Error('Invalid filter.');
+      ors=or.split(',').map(v=>{const [column,operator,...value]=v.split('.');const raw=value.join('.');return {column,operator,value:raw==='true'?true:raw==='false'?false:raw};});
+    }
+    // Narrow by the existing composite key first. Still apply every predicate
+    // (including owner, status and metadata snapshots) to the stored row.
+    const byId=filters.find(f=>f.column==='id'&&f.operator==='eq');
+    const byIds=filters.find(f=>f.column==='id'&&f.operator==='in'&&Array.isArray(f.value));
+    const checks=byIds?filters.map(f=>f===byIds?{...f,value:new Set(f.value)}:f):filters;
+    const matches=row=>checks.every(f=>filter(row,f))&&(!ors||ors.some(f=>filter(row,f)));
+    if(byId) {
+      const row=this.get(table,String(byId.value));
+      return row&&matches(row)?[row]:[];
+    }
+    const records=byIds
+      ?this.db.prepare('SELECT payload FROM records WHERE collection=? AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?))').iterate(table,JSON.stringify(byIds.value))
+      :this.db.prepare('SELECT payload FROM records WHERE collection=?').iterate(table);
+    const rows=[];
+    for(const {payload} of records) {
+      const row=JSON.parse(payload);
+      if(matches(row))rows.push(row);
+    }
+    return rows;
   }
   rpc(name,args,trusted) {
     if(name==='get_provider_preferences'){
@@ -201,7 +328,13 @@ export class LocalWorkspace {
       if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isFinite(limit)||limit<0||limit>1000000)))throw new Error('Invalid spending limit.');
       this.setting('spendingLimit',{monthlyLimitUsd:args.p_mode==='limit'?limit:null});return this.spendingStatus();
     }
-    if(name==='get_gallery_search_people')return this.all('generations').filter(row=>!args.p_after_id||row.id>args.p_after_id).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,args.p_limit||500).map(row=>({id:row.id,people:searchPeople(row.reference_images)}));
+    if(name==='get_gallery_search_people') {
+      const page=this.db.prepare(`SELECT id,payload FROM records WHERE collection='generations'
+        AND id>? AND json_extract(payload,'$.user_id')=? ORDER BY id LIMIT ?`);
+      const limit=Math.max(1,Math.min(500,args.p_limit??500));
+      return Array.from(page.iterate(args.p_after_id??'',args.p_owner_id??this.user.id,limit),
+        ({id,payload})=>({id,people:searchPeople(JSON.parse(payload).reference_images)}));
+    }
     if(!trusted)throw new Error('This operation belongs to the local worker.');
     return this.workerRpc(name,args);
   }
@@ -212,7 +345,8 @@ export class LocalWorkspace {
     // NaN, Infinity, text) stays untouched in usage_logs and is counted here at
     // a conservative per-unit reserve rather than as free or an instant lockout.
     let spent=0,unknownCostRequests=0;
-    for(const row of this.all('usage_logs')){
+    for(const {payload} of this.db.prepare("SELECT payload FROM records WHERE collection='usage_logs'").iterate()){
+      const row=JSON.parse(payload);
       if(!(time(row.created_at)>=periodStart))continue;
       const cost=row.estimated_cost==null||row.estimated_cost===''?NaN:Number(row.estimated_cost);
       if(Number.isFinite(cost))spent+=Math.max(0,cost);
@@ -222,21 +356,47 @@ export class LocalWorkspace {
     const limit=this.setting('spendingLimit')?.monthlyLimitUsd??null;
     return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&spent>=limit};
   }
-  job(id,value) {if(value!==undefined)this.db.prepare('INSERT OR REPLACE INTO jobs VALUES (?,?)').run(id,JSON.stringify(value));const row=this.db.prepare('SELECT payload FROM jobs WHERE id=?').get(id);return row?JSON.parse(row.payload):null;}
-  pendingJobs() {return this.db.prepare('SELECT payload FROM jobs').all().map(r=>JSON.parse(r.payload)).filter(j=>!['completed','failed'].includes(j.state));}
-  workerRpc(name,a) {
-    this.db.exec('BEGIN IMMEDIATE');try{const value=this.workerOperation(name,a);this.db.exec('COMMIT');return value;}catch(error){this.db.exec('ROLLBACK');throw error;}
+  job(id,value) {
+    if(value!==undefined) {
+      this.db.prepare('INSERT OR REPLACE INTO jobs VALUES (?,?)').run(id,JSON.stringify(value));
+      this.#idleVersion=undefined;
+      return value;
+    }
+    const row=this.db.prepare('SELECT payload FROM jobs WHERE id=?').get(id);
+    return row?JSON.parse(row.payload):null;
   }
+  pendingJobs() {
+    // The worker wakes every five seconds even in an idle workspace. Local
+    // writes invalidate this hint above; data_version covers other connections.
+    const version=this.db.prepare('PRAGMA data_version').get().data_version;
+    if(version===this.#idleVersion)return [];
+    const active=this.db.prepare(`SELECT payload ${ACTIVE_JOBS}`);
+    const jobs=Array.from(active.iterate(),row=>JSON.parse(row.payload));
+    if(!jobs.length)this.#idleVersion=version;
+    return jobs;
+  }
+  workerRpc(name,a) { return this.#transaction(()=>this.workerOperation(name,a)); }
   workerOperation(name,a) {
-    if(name==='start_openai_request') { const pending=this.db.prepare('SELECT payload FROM ledger').all().map(r=>JSON.parse(r.payload));if(a.p_kind==='image'&&a.p_generation_id&&(pending.some(r=>r.generationId===a.p_generation_id&&r.kind==='image'&&r.state!=='rejected')||Boolean(this.job(a.p_generation_id)?.dispatchedAt)))return {allowed:false,reason:'duplicate'};this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(a.p_id,JSON.stringify({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,state:'accepted',at:Date.now()}));return {allowed:true}; }
+    if(name==='start_openai_request') {
+      if(a.p_kind==='image'&&a.p_generation_id) {
+        const pending=this.db.prepare(`SELECT 1 FROM ledger WHERE json_extract(payload,'$.generationId')=?
+          AND json_extract(payload,'$.kind')='image' AND json_extract(payload,'$.state') IS NOT 'rejected' LIMIT 1`);
+        if(pending.get(a.p_generation_id)||this.job(a.p_generation_id)?.dispatchedAt)return {allowed:false,reason:'duplicate'};
+      }
+      this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(a.p_id,JSON.stringify({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,state:'accepted',at:Date.now()}));
+      return {allowed:true};
+    }
     if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted')this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
     if(name==='enqueue_image_job') {
-      const existing=this.job(a.p_id);if(existing)return {state:existing.state};if(this.pendingJobs().length>=100)return {error:'full'};
+      const existing=this.job(a.p_id);
+      if(existing)return {state:existing.state,created:false};
+      if(this.db.prepare(`SELECT 1 ${ACTIVE_JOBS} LIMIT 1 OFFSET 99`).get())return {error:'full'};
       if(this.get('generations',a.p_id))return {error:'exists'};
       const model = a.p_payload.model;
       if (typeof model === 'string' && model.startsWith('gpt-image-') && !isProviderChoice(model,'auto')) throw new Error('Unsupported image model.');
       const job={id:a.p_id,userId:this.user.id,payload:a.p_payload,metadata:a.p_metadata,state:'queued',at:Date.now()};
-      this.job(a.p_id,job);this.put('generations',a.p_id,{id:a.p_id,user_id:this.user.id,prompt:a.p_payload.displayPrompt,url:'',type:'image',aspect_ratio:a.p_payload.aspectRatio,resolution:a.p_payload.resolution,image_model:a.p_payload.model,folder_id:a.p_payload.folderId,reference_images:a.p_payload.referenceImages,created_at:job.at,status:'pending',is_favorite:false,metadata:{...a.p_metadata,imageQueue:{version:1,queuedAt:job.at},imageStage:'queued',imageJobState:'queued'}});return {state:'queued'};
+      this.job(a.p_id,job);this.put('generations',a.p_id,{id:a.p_id,user_id:this.user.id,prompt:a.p_payload.displayPrompt,url:'',type:'image',aspect_ratio:a.p_payload.aspectRatio,resolution:a.p_payload.resolution,image_model:a.p_payload.model,folder_id:a.p_payload.folderId,reference_images:a.p_payload.referenceImages,created_at:job.at,status:'pending',is_favorite:false,metadata:{...a.p_metadata,imageQueue:{version:1,queuedAt:job.at},imageStage:'queued',imageJobState:'queued'}});
+      return {state:'queued',created:true};
     }
     if(name==='image_job_outbox')return this.pendingJobs().map(j=>({id:j.id,user_id:j.userId}));
     if(name==='mark_image_job_published')return true;

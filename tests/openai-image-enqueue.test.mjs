@@ -3,12 +3,17 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
-// Auth, routing, storage and reference uploads are stubbed; the saved job is already completed.
+// Auth, routing and storage are local fixtures; reference preparation uses the real cache.
 const stubs = {
   providerRouting: 'export const selectProvider=async()=>"openai";',
-  authService: 'const s={access_token:"t",user:{id:"u1"}};export const supabase={};export const getSession=async()=>s;',
-  storageService: 'export const getImageById=async id=>{globalThis.__imageIds.push(id);return {id,status:"completed",url:"https://done"}};export const uploadBase64ToPublicUrl=async()=>"p";export const refreshMediaAccessUrl=async v=>v;',
-  referenceUploadCache: 'export const createReferenceUploader=()=>async()=>"path";',
+  authService: `
+    const s={access_token:"t",user:{id:"u1"}};
+    export const supabase={auth:{refreshSession:async()=>({data:{session:globalThis.__enqueueAuth.refreshed}})}};
+    export const getSession=async()=>globalThis.__enqueueAuth?.session ?? s;`,
+  storageService: `
+    export const getImageById=async id=>{globalThis.__imageIds.push(id);return {id,status:"completed",url:"https://done"}};
+    export const uploadBase64ToPublicUrl=async(data,mime,prefix,owner)=>{globalThis.__enqueueAuth.uploads.push(owner);return "https://media.invalid/item.png"};
+    export const refreshMediaAccessUrl=async v=>v;`,
   imagePrompting: 'export const validateImageGenerationReferences=()=>{};',
 };
 const stubbed = new RegExp(`/(${Object.keys(stubs).join('|')})$`);
@@ -34,6 +39,28 @@ const generate = async (fetch, imageModel = 'gpt-image-2.6-sunburst') => {
 };
 const respond = (status, body) => async () => ({ status, ok: status < 300,
   json: () => body === undefined ? Promise.reject(new DOMException('The operation timed out.', 'TimeoutError')) : Promise.resolve(body) });
+
+test('reference preparation requires a stable account id, never just a credential', async t => {
+  const state = globalThis.__enqueueAuth = { session: { access_token: 'synthetic' }, uploads: [] };
+  t.after(() => { delete globalThis.__enqueueAuth; });
+  const id = 'scoped-reference';
+  globalThis.__imageIds = [];
+  const post = t.mock.method(globalThis, 'fetch', respond(202, { id, durable: true }));
+  const submit = () => generateOpenAIImage({
+    prompt: 'p', imageModel: 'gpt-image-2.6-sunburst', aspectRatio: '1:1', resolution: '1K',
+    referenceImages: [{ id: 'input', data: 'data:image/png;base64,YWJj', mimeType: 'image/png' }],
+  }, 'p', { id });
+  await assert.rejects(submit(), /Sign in/);
+  state.session = { access_token: 'renew', user: { id: 'alice' }, expires_at: 1 };
+  state.refreshed = { access_token: 'replacement', user: { id: 'bob' } };
+  await assert.rejects(submit(), /Session changed/);
+  assert.deepEqual(state.uploads, []);
+  assert.equal(post.mock.callCount(), 0);
+  state.session = { access_token: 'current', user: { id: 'alice' } };
+  await submit();
+  assert.deepEqual(state.uploads, ['alice']);
+  assert.equal(post.mock.callCount(), 1);
+});
 
 test('an explicit retired GPT model never enqueues a replacement or reconnects to another job', async () => {
   for (const model of ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2-beta']) {

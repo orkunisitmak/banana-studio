@@ -10,29 +10,78 @@ export const getFolderPreviewSources = (media: GeneratedMedia): FolderPreviewSou
   return sources.filter((source, index) => sources.findIndex(other => other.kind === source.kind && other.src === source.src) === index);
 };
 
-// Direct media comes first, then the newest descendants. Keep candidates beyond
-// the three visible tiles so failed files can be replaced without a data reload.
-export const buildFolderPreviewIndex = (folders: Folder[], images: GeneratedMedia[]) => {
-  const parents = new Map(folders.map(folder => [folder.id, folder.parentId]));
-  const direct = new Map<string, GeneratedMedia[]>();
-  const descendants = new Map<string, GeneratedMedia[]>();
-  const seenMedia = new Set<string>();
-  for (const media of [...images].sort((a, b) => b.createdAt - a.createdAt)) {
-    if (seenMedia.has(media.id) || media.isLoading || media.error ||
-      (media.status && media.status !== 'completed') || !(media.url?.trim() || media.thumbnailUrl?.trim())) continue;
-    seenMedia.add(media.id);
-    const visited = new Set<string>();
-    let folderId = media.folderId;
-    while (folderId && parents.has(folderId) && !visited.has(folderId)) {
-      const target = visited.size === 0 ? direct : descendants;
-      const items = target.get(folderId) || [];
-      items.push(media);
-      target.set(folderId, items);
-      visited.add(folderId);
-      folderId = parents.get(folderId);
-    }
+type PreviewFolder = {
+  parentId: string | null;
+  children?: PreviewFolder[];
+  direct?: number[];
+};
+
+const indexPreviewFolders = (folders: Folder[], images: GeneratedMedia[]) => {
+  const nodes = new Map<string, PreviewFolder>();
+  for (const { id, parentId } of folders) nodes.set(id, { parentId: parentId || null });
+  for (const [id, node] of nodes) {
+    const parent = node.parentId && nodes.get(node.parentId);
+    if (id && parent) (parent.children ??= []).push(node);
   }
-  return new Map(folders.map(folder => [folder.id, [...(direct.get(folder.id) || []), ...(descendants.get(folder.id) || [])]]));
+
+  // Resolve duplicates globally before checking folder membership: a newer
+  // usable copy at the gallery root can supersede an older one in a folder.
+  const newest = new Map<string, number>();
+  for (let i = 0; i < images.length; i++) {
+    const media = images[i];
+    if (media.isLoading || media.error || (media.status && media.status !== 'completed') ||
+      !(media.url?.trim() || media.thumbnailUrl?.trim())) continue;
+    const previous = newest.get(media.id);
+    if (previous === undefined || media.createdAt > images[previous].createdAt) newest.set(media.id, i);
+  }
+  for (const i of newest.values()) {
+    const folderId = images[i].folderId;
+    const node = folderId && nodes.get(folderId);
+    if (node) (node.direct ??= []).push(i);
+  }
+  return nodes;
+};
+
+export const buildFolderPreviewIndex = (folders: Folder[], images: GeneratedMedia[]) => {
+  let nodes: Map<string, PreviewFolder> | undefined;
+  // Gallery renders siblings together. Drop their lists on navigation rather
+  // than retaining a copy of every candidate at each level of a deep tree.
+  let cachedParent: string | null | undefined;
+  const siblings = new Map<string, GeneratedMedia[]>();
+  const newestFirst = (a: number, b: number) => images[b].createdAt - images[a].createdAt || a - b;
+
+  return {
+    get(id: string) {
+      nodes ??= indexPreviewFolders(folders, images);
+      const root = nodes.get(id);
+      if (!root) return undefined;
+      if (cachedParent !== root.parentId) {
+        siblings.clear();
+        cachedParent = root.parentId;
+      }
+      const cached = siblings.get(id);
+      if (cached) return cached;
+
+      // Keep all fallbacks, with direct items ahead of even newer descendants.
+      const candidates = root.direct?.sort(newestFirst).map(i => images[i]) ?? [];
+      if (root.children) {
+        const descendants: number[] = [];
+        // Set iteration visits newly added children once, even in a cycle.
+        const pending = new Set([root]);
+        for (const node of pending) {
+          if (node !== root && node.direct) {
+            for (const i of node.direct) descendants.push(i);
+          }
+          if (node.children) {
+            for (const child of node.children) pending.add(child);
+          }
+        }
+        for (const i of descendants.sort(newestFirst)) candidates.push(images[i]);
+      }
+      siblings.set(id, candidates);
+      return candidates;
+    },
+  };
 };
 
 export const selectFolderPreviewTiles = (media: GeneratedMedia[], failedSources: ReadonlySet<string>) => {

@@ -50,7 +50,7 @@ internal sealed class StudioWindow : Form
     private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(13, 17, 23) };
     private readonly WorkspaceProcess workspace = new();
     private Uri? origin;
-    private string? profile;
+    private WebViewSession? session;
     private Rectangle normalWindowBounds;
     private bool placementReady;
     private bool fullscreenTransition;
@@ -98,13 +98,16 @@ internal sealed class StudioWindow : Form
             var maximized = (fullScreen ? previousState : lastVisibleState) == FormWindowState.Maximized;
             if (placementReady) WindowPlacement.Save(WorkspaceProcess.DataDirectory, normalWindowBounds, maximized);
         };
-        FormClosed += (_, _) => { workspace.Dispose(); web.Dispose(); if (profile != null) { try { Directory.Delete(profile, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } } };
+        FormClosed += (_, _) => { workspace.Dispose(); web.Dispose(); session?.Dispose(); };
         workspace.Failed += () => { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => ShowFailure("The local workspace stopped. Reopen Banana Studio. Your saved gallery is kept on this PC.")); };
     }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     private void CaptureNormalWindowBounds()
     {
-        if (placementReady && !fullscreenTransition && FormBorderStyle != FormBorderStyle.None && WindowState == FormWindowState.Normal) normalWindowBounds = Bounds;
+        if (!placementReady || fullscreenTransition || FormBorderStyle == FormBorderStyle.None) return;
+        var state = WindowState;
+        if (state == FormWindowState.Minimized) return;
+        normalWindowBounds = WindowPlacement.NormalBounds(state == FormWindowState.Maximized, Bounds, RestoreBounds, normalWindowBounds);
     }
     private void ApplyWindowBounds(Rectangle bounds)
     {
@@ -170,8 +173,8 @@ internal sealed class StudioWindow : Form
         {
             // A fresh browser profile matches the Mac shell's nonpersistent session.
             // Durable user data lives in the shared SQLite workspace, never here.
-            profile = Path.Combine(WorkspaceProcess.DataDirectory, "webview-sessions", Guid.NewGuid().ToString());
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            session = new WebViewSession(WorkspaceProcess.DataDirectory);
+            var environment = await CoreWebView2Environment.CreateAsync(null, session.Profile);
             await web.EnsureCoreWebView2Async(environment);
             var core = web.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
@@ -220,14 +223,29 @@ internal sealed class StudioWindow : Form
     }
     private FormBorderStyle previousBorder;
     private FormWindowState previousState;
-    private Rectangle previousBounds;
     private void ToggleFullScreen()
     {
         CaptureNormalWindowBounds(); fullscreenTransition = true;
         try
         {
-            if (FormBorderStyle != FormBorderStyle.None) { previousBorder = FormBorderStyle; previousState = WindowState; previousBounds = Bounds; WindowState = FormWindowState.Normal; FormBorderStyle = FormBorderStyle.None; MainMenuStrip!.Visible = false; Bounds = Screen.FromControl(this).Bounds; }
-            else { FormBorderStyle = previousBorder; Bounds = previousBounds; WindowState = previousState; MainMenuStrip!.Visible = true; }
+            if (FormBorderStyle != FormBorderStyle.None)
+            {
+                var display = Screen.FromControl(this).Bounds;
+                previousBorder = FormBorderStyle; previousState = WindowState;
+                WindowState = FormWindowState.Normal;
+                MinimumSize = Size.Empty;
+                FormBorderStyle = FormBorderStyle.None; MainMenuStrip!.Visible = false;
+                Bounds = display;
+            }
+            else
+            {
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = previousBorder; MainMenuStrip!.Visible = true;
+                // Fit the normal rectangle to today's displays before maximizing again.
+                ApplyWindowBounds(normalWindowBounds);
+                normalWindowBounds = Bounds;
+                WindowState = previousState;
+            }
         }
         finally { fullscreenTransition = false; CaptureNormalWindowBounds(); }
     }

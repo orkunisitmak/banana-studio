@@ -816,18 +816,22 @@ export const Controls: React.FC<ControlsProps> = ({
     }
     if (videoModel === HAPPY_WAN_MODEL) {
       const next = selectHappyWan(config);
-      const keptImageData = new Set(next.referenceImages.map(image => image.data));
-      const keptVideoUrls = new Set((next.referenceVideos || []).map(video => video.url));
-      const keptAudioUrls = new Set((next.referenceAudios || []).map(audio => audio.url));
-      for (const image of config.referenceImages || []) {
-        if (image.data?.startsWith('blob:') && !keptImageData.has(image.data)) URL.revokeObjectURL(image.data);
+      const trimmedBlobs = new Set<string>();
+      for (const { data } of config.referenceImages) if (data?.startsWith('blob:')) trimmedBlobs.add(data);
+      for (const { url } of config.referenceVideos || []) if (url?.startsWith('blob:')) trimmedBlobs.add(url);
+      for (const { url } of config.referenceAudios || []) if (url?.startsWith('blob:')) trimmedBlobs.add(url);
+      // A reattached file can share a URL with an earlier Clear or image removal.
+      const retain = (images: ReferenceImage[], draft?: GenerationConfig) => {
+        for (const { data } of images) trimmedBlobs.delete(data);
+        for (const { url } of draft?.referenceVideos || []) trimmedBlobs.delete(url);
+        for (const { url } of draft?.referenceAudios || []) trimmedBlobs.delete(url);
+      };
+      retain(next.referenceImages, next);
+      for (const entry of undoStack) {
+        if (!trimmedBlobs.size) break;
+        retain(entry.images, entry.clearedConfig);
       }
-      for (const video of config.referenceVideos || []) {
-        if (video.url?.startsWith('blob:') && !keptVideoUrls.has(video.url)) URL.revokeObjectURL(video.url);
-      }
-      for (const audio of config.referenceAudios || []) {
-        if (audio.url?.startsWith('blob:') && !keptAudioUrls.has(audio.url)) URL.revokeObjectURL(audio.url);
-      }
+      for (const url of trimmedBlobs) URL.revokeObjectURL(url);
       onChange(next);
       return;
     }
@@ -1333,6 +1337,10 @@ export const Controls: React.FC<ControlsProps> = ({
     galleryDropEpochRef.current += 1;
     if (config.prompt || config.referenceImages.length > 0 || config.personGroups?.length || (config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0) {
         setUndoStack(prev => [...prev.slice(-9), { images: [...config.referenceImages], prompt: config.prompt, imagePromptCategory: config.imagePromptCategory, promptPreparation: config.promptPreparation, youtubeSource: config.youtubeSource, personGroups: getPersonDefinitions(config), h3MaxOptions: config.h3MaxOptions, clearedConfig: config }]);
+        const h3MaxOptions = config.h3MaxOptions && { ...config.h3MaxOptions };
+        if (h3MaxOptions) {
+          for (const key of ['startImageId', 'middleImageId', 'endImageId', 'startImageUrl', 'middleImageUrl', 'endImageUrl', 'middleFrameTime'] as const) delete h3MaxOptions[key];
+        }
         onChange({
           ...config,
           prompt: '',
@@ -1348,7 +1356,7 @@ export const Controls: React.FC<ControlsProps> = ({
           enhancedForVideoReferenceKey: undefined,
           enhancedForH3MaxMode: undefined,
           enhancedForH3MaxOptionsKey: undefined,
-          h3MaxOptions: config.h3MaxOptions ? { ...config.h3MaxOptions, startImageId: undefined, middleImageId: undefined, endImageId: undefined, startImageUrl: undefined, middleImageUrl: undefined, endImageUrl: undefined, middleFrameTime: undefined } : undefined,
+          h3MaxOptions,
           referenceImages: [],
           personGroups: [],
           referenceVideos: [],
@@ -1421,26 +1429,48 @@ export const Controls: React.FC<ControlsProps> = ({
       updatedConfig.promptPreparation = lastEntry.promptPreparation;
       updatedConfig.youtubeSource = lastEntry.youtubeSource;
     }
-    if (Object.hasOwn(lastEntry, 'h3MaxOptions')) updatedConfig.h3MaxOptions = lastEntry.h3MaxOptions;
+    const savedOptions = lastEntry.h3MaxOptions;
+    if (isH3VideoConfig && savedOptions && lastEntry.images.length) {
+      // Restore only roles lost with these images. A later assignment or setting wins.
+      const options = { ...config.h3MaxOptions };
+      for (const key of ['startImageId', 'middleImageId', 'endImageId'] as const) {
+        const id = savedOptions[key];
+        if (!id || options[key] || !lastEntry.images.some(image => image.id === id)
+          || config.referenceImages.some(image => image.id === id)) continue;
+        options[key] = id;
+        if (key === 'middleImageId' && savedOptions.middleFrameTime !== undefined) options.middleFrameTime = savedOptions.middleFrameTime;
+      }
+      if (!lastEntry.clearedConfig && config.h3MaxMode === 'image_to_video' && !config.referenceImages.length && !options.imageFrame && savedOptions.imageFrame) {
+        options.imageFrame = savedOptions.imageFrame;
+      }
+      updatedConfig.h3MaxOptions = options;
+    }
     if (lastEntry.personGroups) {
       updatedConfig.personGroups = getPersonDefinitions({ referenceImages: updatedConfig.referenceImages, personGroups: [...(config.personGroups || []), ...lastEntry.personGroups] });
     }
+    // Resolve Auto and shared capacity against the merged draft for both kinds of Undo.
+    const restoredH3 = isH3VideoConfig ? getH3MaxUIState(updatedConfig) : null;
+    const restoredEvo = isEvoH3 ? getEvoH3Limits(updatedConfig) : null;
+    const videoCount = updatedConfig.referenceVideos?.length || 0;
+    const audioCount = updatedConfig.referenceAudios?.length || 0;
+    let imageLimit = restoredH3?.imageLimit ?? restoredEvo?.images ?? getReferenceImageLimit(updatedConfig);
+    if (restoredH3?.mode === 'reference_to_video') {
+      // fal counts at most 12 references, separate from keyframes and a target soundtrack.
+      const keyframes = restoredH3.imageLimit - restoredH3.capabilities.images.max;
+      const referenceAudios = restoredH3.targetSoundtrack ? 0 : audioCount;
+      imageLimit = Math.min(imageLimit, keyframes + 12 - videoCount - referenceAudios);
+    }
     if (lastEntry.clearedConfig) {
-      // Auto H3 actions resolve from the restored inputs, not the empty draft.
-      const restoredH3 = isH3VideoConfig ? getH3MaxUIState(updatedConfig) : null;
-      const videoLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.videos.max : 0) : maxReferenceVideos;
-      const audioLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.audios.max : 0) : maxReferenceAudios;
-      const imageLimit = getReferenceImageLimit(updatedConfig);
-      if (updatedConfig.referenceImages.length > imageLimit
-        || (updatedConfig.referenceVideos?.length || 0) > videoLimit
-        || (updatedConfig.referenceAudios?.length || 0) > audioLimit) {
+      const videoLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.videos.max : 0) : restoredEvo?.videos ?? maxReferenceVideos;
+      const audioLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.audios.max : 0) : restoredEvo?.audios ?? maxReferenceAudios;
+      if (updatedConfig.referenceImages.length > imageLimit || videoCount > videoLimit || audioCount > audioLimit) {
         setAttachmentError('Could not undo Clear: the current action has no room for the previous media references. Remove references or choose the previous action, then try Undo again.');
         return;
       }
       setAttachmentError(null);
     }
     const undoFullMessage = 'Could not undo: the composer has no room for the removed reference image. Undo after removing another image reference restores that image first.';
-    if (!lastEntry.clearedConfig && updatedConfig.referenceImages.length > getReferenceImageLimit(updatedConfig)) {
+    if (!lastEntry.clearedConfig && updatedConfig.referenceImages.length > imageLimit) {
       // Keep an upload error that is already showing and add the Undo warning below it.
       setAttachmentError(previous => previous?.split('\n').includes(undoFullMessage) ? previous : previous ? `${previous}\n${undoFullMessage}` : undoFullMessage);
       return;

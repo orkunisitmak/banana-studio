@@ -1,17 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build, transformSync } from 'esbuild';
 
-// Run the actual Clear, Undo and Revert handlers with the real reference helpers.
+// Run the actual model switch, Clear, Undo and Revert handlers with the real reference helpers.
 const source = readFileSync(new URL('../src/components/Controls.tsx', import.meta.url), 'utf8');
+const modelStart = source.indexOf('  const updateVideoModel =');
+const modelEnd = source.indexOf('  const updateH3Mode =', modelStart);
+assert.ok(modelStart > 0 && modelEnd > modelStart);
 const start = source.indexOf('  const handleRevertEnhancedPrompt =');
 const end = source.indexOf('  // --- Template Handlers ---', start);
 assert.ok(start > 0 && end > start);
 const compiled = await build({ stdin: { contents: `
   export { getPersonDefinitions, getPersonId } from './src/lib/references/personReferences';
-  export { removeH3MaxReferenceImages } from './src/lib/video/h3MaxConfig';
+  export { removeH3MaxReferenceImages, setH3MaxImageRole } from './src/lib/video/h3MaxConfig';
+  export { getEvoH3Limits } from './src/components/EvoH3MaxSettings';
+  export { resolveProvider } from './src/lib/providers';
+  export { MAGI2_MODEL } from './src/lib/video/magi2';
+  export { HAPPY_WAN_MODEL, HAPPY_WAN_LIMITS } from './src/lib/video/happyWan';
+  export { selectHappyWan } from './src/components/HappyWanSettings';
   export { getPromptEnhancementTarget, isEnhancedPromptStale } from './src/types';
   export { getH3MaxUIState } from './src/components/H3MaxSettings';
   export { getReferenceImageLimit } from './src/lib/images/imageReferences';
@@ -19,16 +28,19 @@ const compiled = await build({ stdin: { contents: `
 const helpers = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const code = transformSync(`module.exports = env => {
   const { config, onChange, undoStack, setUndoStack, setEnhanceError, refInputRef,
-    getPersonDefinitions, getPersonId, removeH3MaxReferenceImages, isH3VideoConfig,
+    getPersonDefinitions, getPersonId, removeH3MaxReferenceImages, isH3VideoConfig, isEvoH3, getEvoH3Limits,
+    latestConfigRef, enabled, settings, providerRoute, resolveProvider, MAGI2_MODEL, HAPPY_WAN_MODEL, selectHappyWan,
     h3PromptSupported, preEnhancePrompt, maxReferenceVideos, maxReferenceAudios, setAttachmentError, getH3MaxUIState,
     insertUploadDraftRef, insertSourceUploadRef, getReferenceImageLimit, galleryDropEpochRef } = env;
+  ${source.slice(modelStart, modelEnd)}
   ${source.slice(start, end)}
-  return { clear: handleClearAll, undo: handleUndo, remove: handleRemoveImage, revert: handleRevertEnhancedPrompt };
+  return { clear: handleClearAll, undo: handleUndo, remove: handleRemoveImage, revert: handleRevertEnhancedPrompt,
+    switchToHappyWan: () => updateVideoModel(HAPPY_WAN_MODEL) };
 };`, { loader: 'ts', format: 'cjs' }).code;
 const mod = { exports: {} };
 new Function('module', code)(mod);
 
-function scenario(initial) {
+function scenario(initial, provider = initial.videoProvider ?? 'fal') {
   let config = structuredClone(initial), undoStack = [];
   let shown = null;
   const errors = [], limits = { videos: 4, audios: 3 };
@@ -40,10 +52,14 @@ function scenario(initial) {
     setEnhanceError() {}, refInputRef: { current: null },
     insertUploadDraftRef, insertSourceUploadRef, galleryDropEpochRef: { current: 0 },
     maxReferenceVideos: limits.videos, maxReferenceAudios: limits.audios, setAttachmentError: update => { shown = typeof update === 'function' ? update(shown) : update; errors.push(shown); },
-    isH3VideoConfig: config.mode === 'video' && config.videoModel === 'minimax-h3',
+    latestConfigRef: { current: config }, enabled: model => model === helpers.HAPPY_WAN_MODEL,
+    settings: { preferences: {} }, providerRoute: { provider, available: { fal: true } },
+    isH3VideoConfig: config.mode === 'video' && config.videoModel === 'minimax-h3' && provider === 'fal',
+    isEvoH3: config.mode === 'video' && config.videoModel === 'minimax-h3' && provider === 'evolink',
     h3PromptSupported: true, preEnhancePrompt: config.originalPrompt ?? null,
   });
   return { clear: () => api().clear(), undo: () => api().undo(), remove: id => api().remove(id),
+    switchToHappyWan: () => api().switchToHappyWan(),
     revert: () => api().revert(), shown: () => shown, setShown: value => { shown = value; }, state: () => config, entries: () => undoStack,
     change: update => { config = update(config); }, limits, errors };
 }
@@ -166,6 +182,114 @@ test('later attachments cannot make Undo exceed the current media limit or consu
 });
 
 const images = count => Array.from({ length: count }, (_, index) => image(`image-${index}`));
+const clips = (kind, count) => Array.from({ length: count }, (_, index) => ({ id: `${kind}-${index}`, url: `https://media.invalid/${kind}-${index}` }));
+
+test('Happy Wan trimming keeps blobs used by pending Clear and older image removal entries', t => {
+  const blobUrl = () => {
+    const url = URL.createObjectURL(new Blob(['reference']));
+    t.after(() => URL.revokeObjectURL(url));
+    return url;
+  };
+  const initial = { ...base, videoModel: 'seedance-2.5',
+    referenceImages: ['removed', 'cleared'].map(id => ({ ...image(id), data: blobUrl() })),
+    referenceVideos: [{ id: 'video', url: blobUrl() }], referenceAudios: [{ id: 'audio', url: blobUrl() }] };
+  const f = scenario(initial);
+  f.remove('removed');
+  f.clear();
+  const limits = helpers.HAPPY_WAN_LIMITS;
+  const discarded = blobUrl();
+  const reattach = ref => ({ ...ref, id: `again-${ref.id}` });
+  f.change(config => ({ ...config,
+    referenceImages: [...images(limits.referenceImages), ...initial.referenceImages.map(reattach)],
+    referenceVideos: [...clips('video', limits.referenceVideos), ...initial.referenceVideos.map(reattach)],
+    referenceAudios: [...clips('audio', limits.referenceAudios), ...initial.referenceAudios.map(reattach), { id: 'unused', url: discarded }],
+  }));
+  f.switchToHappyWan();
+  assert.equal(resolveObjectURL(discarded), undefined);
+  f.change(config => ({ ...config, referenceImages: [], referenceVideos: [], referenceAudios: [] }));
+  f.undo();
+  f.undo();
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+  for (const ref of [...f.state().referenceImages, ...f.state().referenceVideos, ...f.state().referenceAudios]) {
+    assert.ok(resolveObjectURL(ref.data ?? ref.url), ref.id);
+  }
+});
+
+for (const action of ['Clear', 'image removal']) test(`H3 ${action} Undo refuses 13 combined references and retries with 12`, () => {
+  const initial = { ...base, h3MaxMode: 'auto', videoDuration: 5, videoQuality: '768p', videoAspectRatio: 'adaptive',
+    referenceImages: images(9), referenceVideos: clips('video', 2) };
+  const f = scenario(initial);
+  if (action === 'Clear') f.clear();
+  else f.remove('image-0');
+  f.change(config => ({ ...config, referenceAudios: [...config.referenceAudios, ...clips('audio', 1)] }));
+  const before = structuredClone(f.state());
+  f.undo();
+  assert.deepEqual(f.state(), before);
+  assert.equal(f.entries().length, 1);
+  assert.match(f.shown(), action === 'Clear' ? /could not undo clear/i : /removed reference image/i);
+  f.change(config => ({ ...config, referenceAudios: config.referenceAudios.slice(0, -1) }));
+  f.undo();
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+  assert.deepEqual(f.state().referenceVideos, initial.referenceVideos);
+  assert.deepEqual(f.state().referenceAudios, initial.referenceAudios);
+  assert.equal(f.entries().length, 0);
+  assert.equal(f.shown(), null);
+});
+
+test('fal Undo restores keyframes outside the shared limit and keeps the new target soundtrack and expansion settings', () => {
+  const frames = { startImageId: 'image-0', middleImageId: 'image-1', endImageId: 'image-2', middleFrameTime: 2 };
+  const initial = { ...base, referenceImages: images(12), referenceVideos: clips('video', 3), referenceAudios: [],
+    h3MaxOptions: { ...frames, useTargetAudio: false, promptExpansionMode: 'balanced' } };
+  const f = scenario(initial);
+  f.clear();
+  const settings = { useTargetAudio: true, promptExpansionMode: 'quality' };
+  f.change(config => ({ ...config, referenceAudios: base.referenceAudios, h3MaxOptions: { ...config.h3MaxOptions, ...settings } }));
+  f.undo();
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+  assert.deepEqual(f.state().referenceAudios, base.referenceAudios);
+  assert.deepEqual(f.state().h3MaxOptions, { ...frames, ...settings });
+  assert.equal(f.entries().length, 0);
+});
+
+test('choosing a target soundtrack after Clear limits Undo to one recording even without previous H3 settings', () => {
+  const f = scenario(base);
+  f.clear();
+  f.change(config => ({ ...config, referenceAudios: clips('later', 1), h3MaxOptions: { useTargetAudio: true } }));
+  const before = structuredClone(f.state());
+  f.undo();
+  assert.deepEqual(f.state(), before);
+  assert.equal(f.entries().length, 1);
+  f.change(config => ({ ...config, referenceAudios: [] }));
+  f.undo();
+  assert.deepEqual(f.state().referenceAudios, base.referenceAudios);
+  assert.equal(f.state().h3MaxOptions.useTargetAudio, true);
+});
+
+test('Undo of a removed H3 keyframe keeps a later frame assignment and prompt expansion choice', () => {
+  const initial = { ...base, referenceImages: images(3), videoQuality: '768p', videoDuration: 5, videoAspectRatio: 'adaptive',
+    h3MaxOptions: { startImageId: 'image-0', endImageId: 'image-1', promptExpansionMode: 'balanced' } };
+  const f = scenario(initial);
+  f.remove('image-0');
+  f.change(config => helpers.setH3MaxImageRole({ ...config, h3MaxOptions: { ...config.h3MaxOptions, promptExpansionMode: 'disabled' } }, 'image-2', 'start'));
+  f.undo();
+  assert.deepEqual(f.state().referenceImages, initial.referenceImages);
+  assert.deepEqual(f.state().h3MaxOptions, { startImageId: 'image-2', endImageId: 'image-1', promptExpansionMode: 'disabled' });
+});
+
+test('the resolved EvoLink route counts every restored attachment, even with saved fal frame and soundtrack settings', () => {
+  const f = scenario({ ...base, videoProvider: 'fal', referenceImages: images(9), referenceVideos: clips('video', 3),
+    referenceAudios: [], h3MaxOptions: { startImageId: 'image-0', useTargetAudio: true } }, 'evolink');
+  f.clear();
+  f.change(config => ({ ...config, referenceAudios: base.referenceAudios, h3MaxOptions: undefined }));
+  f.undo();
+  assert.equal(f.entries().length, 1);
+  assert.match(f.shown(), /could not undo clear/i);
+  f.change(config => ({ ...config, referenceAudios: [] }));
+  f.undo();
+  assert.deepEqual(f.state().referenceImages, images(9));
+  assert.equal(f.state().h3MaxOptions, undefined);
+  assert.equal(f.entries().length, 0);
+});
 
 test('H3 action changes reject excess restored images without consuming Undo, then allow retry', () => {
   for (const [action, count] of [['text_to_video', 1], ['image_to_video', 3], ['lip_sync', 2], ['recast', 5]]) {

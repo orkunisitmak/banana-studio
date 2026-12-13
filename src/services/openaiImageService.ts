@@ -30,12 +30,14 @@ const getImageSession = async (): Promise<Session> => {
         return data.session;
       }).finally(() => { refreshingImageSession = null; });
     }
+    const owner = session.user?.id;
     session = await refreshingImageSession;
+    if (session && session.user?.id !== owner) throw new Error('Session changed before image submission.');
     if (session?.expires_at && session.expires_at < Date.now() / 1000 + 330) {
       throw new Error('Your session expires too soon to safely save this image. Sign in again before generating.');
     }
   }
-  if (!session?.access_token) throw new Error('Sign in before generating an image.');
+  if (!session?.access_token || !session.user?.id) throw new Error('Sign in before generating an image.');
   return session;
 };
 
@@ -141,10 +143,9 @@ export const generateOpenAIImage = async (
   const refs = getSunburstReferences(config.referenceImages || []);
   const referenceError = imageReferenceError(config.imageModel, refs);
   if (referenceError) throw new Error(referenceError);
-  const initialSession = await getImageSession();
-  const owner = initialSession.user?.id;
+  const owner = (await getImageSession()).user.id;
   const id = context?.id || crypto.randomUUID();
-  const jobKey = JSON.stringify([owner || initialSession.access_token, id]);
+  const jobKey = JSON.stringify([owner, id]);
   const existingJob = activeImageJobs.get(jobKey);
   if (existingJob) return existingJob;
   const notifyStage = createImageStageNotifier(context?.onStage);
@@ -154,15 +155,13 @@ export const generateOpenAIImage = async (
       mediaType: 'image', imageModel: config.imageModel, aspectRatio: config.aspectRatio, resolution: config.resolution,
       seedreamOptions: config.seedreamOptions, nanoBanana3Options: nb3Options, imageOperation, generationProvider: config.imageProvider,
       folderId: context?.folderId, referenceImages: refs };
-    const accepted = await imageGenerationQueue.run(initialSession.user?.id || initialSession.access_token, id, async () => {
-      await assertImageSession(owner);
-      let session = await getImageSession();
-      const referenceImages = await Promise.all(refs.map(async ref => {
-        await assertImageSession(owner);
-        return { ...withoutLegacyMask(ref), data: await uploadReference(ref.data, ref.mimeType, 'openai_ref', session.user?.id || session.access_token) };
-      }));
-      session = await getImageSession();
-      if (session.user?.id !== owner) throw new Error('Session changed before image submission.');
+    const accepted = await imageGenerationQueue.run(owner, id, async () => {
+      if (refs.length && (await getImageSession()).user.id !== owner) throw new Error('Session changed before image submission.');
+      const referenceImages = await Promise.all(refs.map(async ref => ({
+        ...withoutLegacyMask(ref), data: await uploadReference(ref.data, ref.mimeType, 'openai_ref', owner),
+      })));
+      const session = await getImageSession();
+      if (session.user.id !== owner) throw new Error('Session changed before image submission.');
       let response: Response;
       try {
         response = await fetch('/api/openai-image-enqueue', {

@@ -44,7 +44,7 @@ import { getGalleryEditSourceId } from './lib/gallery/galleryEditJobs';
 import { isStuckPendingMedia, VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS } from './lib/gallery/stuckPending';
 import { refreshPendingVideoSubmission, saveVideoTaskId, failStalePendingVideo, scheduleStaleVideoCheck, allowPeriodicStaleCheck } from './lib/gallery/videoSubmissionLease';
 import { formatFrameTimestamp, inferAspectRatio, inferResolutionLabel, type CapturedFrameSaveRequest } from './lib/video/frameCapture';
-import { mergeLoadedGalleryHistory } from './lib/gallery/galleryHistoryMerge';
+import { mergeLoadedGalleryHistory, planGalleryResume, renewGalleryLinks, type GalleryResumePlan } from './lib/gallery/galleryHistoryMerge';
 import { hasUnresumableVideoSubmission, useUnloadWarning } from './lib/shared/unloadWarning';
 import { mergeReconciledGalleryCosts } from './lib/gallery/galleryBillingRefresh';
 import { describeMediaCount } from './lib/gallery/deleteConfirmation';
@@ -93,6 +93,12 @@ const normalizeStoredMedia = (media: GeneratedMedia): GeneratedMedia => {
     videoOperation: media.mediaType === 'video' ? (media.videoOperation || 'generate') : undefined,
     videoPromptExpansionMode: media.mediaType === 'video' && media.videoModel !== HAPPY_WAN_MODEL ? (media.videoPromptExpansionMode || 'balanced') : undefined,
   };
+};
+
+const canResumeGalleryJob = (media: GeneratedMedia) => {
+  if (media.status === 'pending' || media.status === 'processing') return true;
+  return media.mediaType === 'video' && media.status === 'failed' && !!media.taskId
+    && /insufficient credits|status.*unavailable|status check failed|failed to fetch|network/i.test(media.error || '');
 };
 
 /** The workspace session check failed. `completed` is set when it failed after the wrapped call had already finished, with that call's value in `result`. */
@@ -204,6 +210,7 @@ const AuthorizedWorkspace: React.FC<{
   }, []);
 
   const [generatedMedia, setGeneratedMedia] = useState<GeneratedMedia[]>([]);
+  const [bootResume, setBootResume] = useState<GalleryResumePlan | null>(null);
   const generatedMediaRef = useRef<GeneratedMedia[]>([]);
   const lastStaleVideoCheckRef = useRef(new Map<string, number>());
   const checkingStaleVideosRef = useRef(new Set<string>());
@@ -365,49 +372,7 @@ const AuthorizedWorkspace: React.FC<{
         mergeHistoryPage(migratedHistory);
         if (savedTemplates) setTemplates(normalizedTemplates);
         
-        // Resume pending/processing videos and recover rows that were marked
-        // failed only because the provider status endpoint returned a transient
-        // balance/transport error after already accepting the task.
-        const resumableVideos = migratedHistory.filter(
-          m => m.mediaType === 'video' && (
-            m.status === 'pending'
-            || m.status === 'processing'
-            || (
-              m.status === 'failed'
-              && !!m.taskId
-              && /insufficient credits|status.*unavailable|status check failed|failed to fetch|network/i.test(m.error || '')
-            )
-          )
-        );
-        for (const pending of resumableVideos) {
-          if (pending.taskId) {
-            // Pass the full media object so the resume path can carry through
-            // videoAspectRatio / videoQuality / videoDuration / audioEnabled /
-            // generationCost when it later calls saveVideo. Reading those from
-            // React state inside resumeVideoPolling is racy.
-            resumeVideoPolling(pending.id, pending.taskId, pending);
-          } else if (isStuckPendingMedia(pending, Date.now())) {
-            // A pending row may belong to another active tab/device. Only the
-            // database's atomic stale-lease check can fail it.
-            const message = 'Generation interrupted before task was created';
-            scheduleStaleVideoCheck(
-              () => failStaleVideoSubmission(pending.id, message, Date.now()),
-              () => cancelled,
-              () => setGeneratedMedia(prev => prev.map(item =>
-                item.id === pending.id && item.status === 'pending'
-                  ? { ...item, isLoading: false, status: 'failed', error: message } : item
-              )),
-            );
-          }
-        }
-
-        // Resume pending image tasks through their provider-specific saved state.
-        const resumableImages = migratedHistory.filter(
-          m => m.mediaType === 'image' && !ownImageJobsRef.current.has(m.id) && (m.status === 'pending' || m.status === 'processing')
-        );
-        for (const pending of resumableImages) {
-          resumePendingImage(pending);
-        }
+        setBootResume(planGalleryResume(migratedHistory, historyLoadStartedAt, canResumeGalleryJob));
 
         // Start background sync for local-only images
         syncLocalImages().then(() => {
@@ -427,6 +392,31 @@ const AuthorizedWorkspace: React.FC<{
       cancelled = true;
     };
   }, [isAuthenticated]);
+
+  // Select once from the committed merge, not from the stale pagination snapshot.
+  useEffect(() => {
+    if (!bootResume) return;
+    setBootResume(null);
+    for (const pending of bootResume.select(generatedMedia, ownImageJobsRef.current)) {
+      if (deletedMediaIdsRef.current.has(pending.id)) continue;
+      if (pending.mediaType === 'image') {
+        void resumePendingImage(pending);
+      } else if (pending.taskId) {
+        void resumeVideoPolling(pending.id, pending.taskId, pending);
+      } else if (isStuckPendingMedia(pending, Date.now())) {
+        // Another tab may still own submission. Only the database can expire its lease.
+        const message = 'Generation interrupted before task was created';
+        scheduleStaleVideoCheck(
+          () => failStaleVideoSubmission(pending.id, message, Date.now()),
+          () => !workspaceActive.current || deletedMediaIdsRef.current.has(pending.id),
+          () => setGeneratedMedia(prev => prev.map(item =>
+            item.id === pending.id && item.status === 'pending' && !item.taskId
+              ? { ...item, isLoading: false, status: 'failed', error: message } : item
+          )),
+        );
+      }
+    }
+  }, [bootResume]);
 
   // A different tab/device may still be submitting the video and renewing its
   // shared lease. Never fail a video based on this tab's stale React snapshot.
@@ -550,16 +540,8 @@ const AuthorizedWorkspace: React.FC<{
           ? await getImagesForUser(adminGalleryUser.user_id)
           : await getImages();
         if (cancelled || adminLoadId !== adminGalleryLoadIdRef.current) return;
-        const refreshed = new Map(media.map(item => [item.id, normalizeStoredMedia(item)]));
-        const renew = (items: GeneratedMedia[]) => items.map(item => {
-          const updated = refreshed.get(item.id);
-          // Keep in-flight generation progress; renew only existing media links.
-          // An empty saved URL (still saving, or read before completion) never blanks a live one.
-          if (!updated?.url) return item;
-          return { ...item, url: updated.url, thumbnailUrl: updated.thumbnailUrl || item.thumbnailUrl };
-        });
-        if (adminGalleryUser) setAdminGalleryMedia(renew);
-        else setGeneratedMedia(renew);
+        const update = adminGalleryUser ? setAdminGalleryMedia : setGeneratedMedia;
+        update(current => renewGalleryLinks(current, media));
       } catch { /* The authorization boundary independently closes revoked sessions. */ }
       finally { refreshing = false; }
     };

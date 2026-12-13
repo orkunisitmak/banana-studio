@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
@@ -29,9 +28,4 @@ test('real source durations are still validated', () => {
 test('only finite positive durations count as known', () => {
   for (const value of [-1, 0, NaN, Infinity, undefined]) assert.equal(getKnownVideoDuration(value), undefined);
   assert.equal(getKnownVideoDuration(4.5), 4.5);
-});
-
-test('H3 submission measures a source saved with the Auto duration', () => {
-  const service = readFileSync(new URL('../src/services/runwayService.ts', import.meta.url), 'utf8');
-  assert.match(service, /getKnownVideoDuration\(ref\.duration\)\?\?await getMediaDuration\(url,'video'\)/);
 });

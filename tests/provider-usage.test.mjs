@@ -143,6 +143,18 @@ test('fal video billing includes standard Seedance 2.0, US Seedance 2.5 and comp
   assert.equal(body.fal.imageActualCostUsd, 0);
 });
 
+test('a fully discounted fal endpoint keeps its zero charge and zero units across pages', async () => {
+  reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
+  const free = row({ cost_total: '0', cost: 8, quantity: '0' });
+  state.falPages = [page([free], 'more'), page([row({ cost_total: 0, quantity: 0 })])];
+  const { body } = await run();
+  assert.equal(body.falStatus, 'ok');
+  assert.equal(body.fal.actualCostUsd, 0);
+  assert.equal(body.fal.quantity, 0);
+  assert.equal(body.fal.quantityUnit, 'image');
+  assert.deepEqual(body.fal.byEndpoint, [{ endpoint: free.endpoint_id, costUsd: 0, quantity: 0, unit: 'image' }]);
+});
+
 test('billing quantities retain their units, including multiple units for one endpoint', async () => {
   reset(); process.env.FAL_ADMIN_KEY = 'admin-test-secret';
   serveFalRows([row(), row({ cost: 2, quantity: 12.5, unit: 'megapixel' }),
@@ -158,6 +170,9 @@ test('incomplete, repeated, or failed pagination never presents a partial total'
   const cases = [
     [page([row()], 'two'), { status: 500 }],
     [page([row()], 'two'), page([row()], 'two')],
+    [page([row()], 'two'), page([row({ endpoint_id: ' ' })])],
+    [page([row()], '   ')],
+    [page([row({ cost: Number.MAX_VALUE })], 'two'), page([row({ cost: Number.MAX_VALUE })])],
     [{ summary: [row()], has_more: true, next_cursor: null }],
     [{ summary: [row()] }],
     [{ arbitrary: 'schema drift' }],
@@ -247,6 +262,9 @@ test('incomplete or malformed OpenAI cost data never presents a partial or zero 
   const cases = [
     [costPage([cost('a', 1)], 'two'), { status: 500 }],
     [costPage([cost('a', 1)], 'two'), costPage([cost('a', 1)], 'two')],
+    [costPage([cost('a', 1)], 'two'), { ...costPage([cost('b', 0)], 'three'), has_more: false }],
+    [costPage([cost('a', 1)], '   '), costPage([])],
+    [costPage([cost('a', Number.MAX_VALUE), cost('b', Number.MAX_VALUE)])],
     [{ data: [], has_more: true, next_page: null }],
     [{ data: [] }],
     [{ arbitrary: 'schema drift' }],

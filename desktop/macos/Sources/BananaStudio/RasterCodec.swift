@@ -12,7 +12,7 @@ struct RasterData {
 enum RasterCodec {
     static let maximumPixels = 33_554_432
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    enum Failure: Error { case invalidImage, invalidSize, encodingFailed }
+    enum Failure: Error { case invalidRequest, invalidImage, invalidSize, encodingFailed }
     static func dimensions(_ width: Int, _ height: Int) throws {
         guard width > 0, height > 0, width <= maximumPixels, height <= maximumPixels, width <= maximumPixels / height else { throw Failure.invalidSize }
     }
@@ -51,17 +51,24 @@ enum RasterCodec {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw Failure.encodingFailed }; return output as Data
     }
+    static func response(to input: Data) throws -> Data {
+        guard input.count < 200 * 1024 * 1024, let request = try JSONSerialization.jsonObject(with: input) as? [String: Any],
+              let operation = request["operation"] as? String, let encoded = request["data"] as? String,
+              let bytes = Data(base64Encoded: encoded) else { throw Failure.invalidRequest }
+        let result: [String: Any]
+        if operation == "decode" {
+            let raster = try decode(bytes)
+            result = ["data": raster.pixels.base64EncodedString(), "width": raster.width, "height": raster.height]
+        } else if operation == "encode", let width = request["width"] as? Int, let height = request["height"] as? Int {
+            result = ["data": try encode(RasterData(pixels: bytes, width: width, height: height)).base64EncodedString()]
+        } else { throw Failure.invalidRequest }
+        // Escaping slashes in white pixels' base64 can exceed the bridge's 200 MiB limit.
+        return try JSONSerialization.data(withJSONObject: result, options: .withoutEscapingSlashes)
+    }
     static func run() -> Int32 {
         do {
-            let input = FileHandle.standardInput.readDataToEndOfFile()
-            guard input.count < 200 * 1024 * 1024, let request = try JSONSerialization.jsonObject(with: input) as? [String: Any], let operation = request["operation"] as? String, let encoded = request["data"] as? String, let bytes = Data(base64Encoded: encoded) else { return 1 }
-            let result: [String: Any]
-            if operation == "decode" {
-                let raster = try decode(bytes); result = ["data": raster.pixels.base64EncodedString(), "width": raster.width, "height": raster.height]
-            } else if operation == "encode", let width = request["width"] as? Int, let height = request["height"] as? Int {
-                result = ["data": try encode(RasterData(pixels: bytes, width: width, height: height)).base64EncodedString()]
-            } else { return 1 }
-            try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: result)); return 0
+            try FileHandle.standardOutput.write(contentsOf: response(to: FileHandle.standardInput.readDataToEndOfFile()))
+            return 0
         } catch { return 1 }
     }
 }

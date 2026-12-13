@@ -174,6 +174,9 @@ BEGIN
  IF public.claim_image_job('sent-job',member,gen_random_uuid())->>'action'<>'observe' THEN RAISE EXCEPTION 'An accepted dispatch was requeued';END IF;
 END $$;
 -- Public share capabilities may sign the primary Seedream raster and nothing else in its archive.
+INSERT INTO public.folders(id,user_id,name,created_at)
+  VALUES('test-share','00000000-0000-4000-8000-000000000002','Shared outputs',1);
+SET ROLE service_role;
 DO $$
 DECLARE
   member uuid := '00000000-0000-4000-8000-000000000002';
@@ -191,7 +194,9 @@ BEGIN
     OR NOT has_function_privilege('service_role','public.resolve_folder_share(text,integer,text)','EXECUTE') THEN
     RAISE EXCEPTION 'Only the service route may resolve share capabilities';
   END IF;
-  INSERT INTO public.folders(id,user_id,name,created_at) VALUES('test-share',member,'Shared outputs',1);
+  IF NOT EXISTS(SELECT id FROM public.folders WHERE id='test-share' AND user_id=member) THEN
+    RAISE EXCEPTION 'Sharing could not verify folder ownership';
+  END IF;
   INSERT INTO public.folder_shares(folder_id,user_id,token_hash,legacy_token_hash,expires_at)
     VALUES('test-share',member,token_hash,legacy_hash,now()+interval '1 day');
   INSERT INTO storage.objects(bucket_id,name,owner_id,metadata) VALUES
@@ -255,10 +260,26 @@ BEGIN
   END IF;
 END $$;
 
+-- The worker can record usage and reconcile its cost, without opening the
+-- gallery, folder lookup, usage records or queue RPCs to anonymous callers.
+DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; receipt uuid; BEGIN
+ IF has_any_column_privilege('anon','public.generations','SELECT,INSERT,UPDATE')
+    OR has_any_column_privilege('anon','public.folders','SELECT,INSERT,UPDATE')
+    OR has_any_column_privilege('anon','public.usage_logs','SELECT,INSERT,UPDATE')
+    OR has_function_privilege('anon','public.claim_image_job(text,uuid,uuid)','EXECUTE')
+    OR has_function_privilege('authenticated','public.claim_image_job(text,uuid,uuid)','EXECUTE') THEN
+   RAISE EXCEPTION 'Worker privileges leaked to clients';
+ END IF;
+ INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost)
+   VALUES(member,'generate','synthetic',1,NULL) RETURNING id INTO receipt;
+ UPDATE public.usage_logs SET estimated_cost=4 WHERE id=receipt AND user_id=member AND action='generate';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Worker could not reconcile usage'; END IF;
+END $$;
+RESET ROLE;
+
 -- Spending limits: a workspace default limits members, not admins; account
 -- limits and exemptions override it; only admins change or read other accounts.
 INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at) VALUES
- ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,4,now()),
  ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,-100,now()),
  ('00000000-0000-4000-8000-000000000002','generate','synthetic',1,50,date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 second');
 SET ROLE authenticated;
@@ -338,20 +359,123 @@ DO $$ BEGIN
 END $$;
 
 -- Durable image queue trigger and spending reserve both cover gemini-nano-banana-3.
-DO $$ DECLARE s jsonb; member uuid:='00000000-0000-4000-8000-000000000002'; BEGIN
-  PERFORM public.enqueue_image_job(member, NULL, 'nb3-queue-test', '{"model":"gemini-nano-banana-3","prompt":"Train"}'::jsonb, '{"imageModel":"gemini-nano-banana-3"}'::jsonb);
+SET ROLE service_role;
+DO $$
+DECLARE
+  member uuid := '00000000-0000-4000-8000-000000000002';
+  session uuid := '00000000-0000-4000-8000-0000000000a2';
+  payload jsonb := '{"model":"gemini-nano-banana-3","provider":"fal","prompt":"Train","displayPrompt":"Train","aspectRatio":"1:1","resolution":"1K"}';
+  result jsonb;
+BEGIN
+  result := public.enqueue_image_job(member,session,'nb3-queue-test',payload,'{"generationProvider":"fal"}');
+  IF result->'created' IS DISTINCT FROM 'true'::jsonb OR NOT EXISTS(
+    SELECT FROM public.generations WHERE id='nb3-queue-test' AND user_id=member AND prompt='Train'
+      AND image_model='gemini-nano-banana-3' AND status='pending'
+  ) THEN RAISE EXCEPTION 'Nano Banana 3 job was not created: %',result; END IF;
   BEGIN
-    PERFORM public.enqueue_image_job(member, NULL, 'bad-queue-test', '{"model":"unknown-model"}'::jsonb, '{}'::jsonb);
+    PERFORM public.enqueue_image_job(member,session,'bad-queue-test',payload||'{"model":"unknown-model"}','{}');
     RAISE EXCEPTION 'Invalid model queued into private.image_jobs';
-  EXCEPTION WHEN check_violation THEN NULL;
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Unsupported image model' THEN RAISE; END IF;
   END;
   INSERT INTO public.usage_logs(user_id,action,model,image_count,estimated_cost,created_at)
     VALUES(member,'generate','gemini-nano-banana-3',1,NULL,now());
-  SET LOCAL ROLE authenticated;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+DO $$ DECLARE s jsonb; BEGIN
   PERFORM set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
   PERFORM set_config('request.jwt.claims','{"email":"owner@example.invalid"}',true);
-  s := public.get_spending_status(member);
-  IF (s->>'spentUsd')::numeric <> 8.14 THEN
+  s := public.get_spending_status('00000000-0000-4000-8000-000000000002');
+  IF (s->>'spentUsd')::numeric IS DISTINCT FROM 8.14 OR (s->>'unknownCostRequests')::integer IS DISTINCT FROM 6 THEN
     RAISE EXCEPTION 'Nano Banana 3 conservative reserve ($0.50) did not apply: %', s;
   END IF;
 END $$;
+RESET ROLE;
+
+-- Exercise the actual worker boundary with a clean per-owner slot count.
+INSERT INTO auth.sessions(id,user_id) VALUES('00000000-0000-4000-8000-0000000000a1','00000000-0000-4000-8000-000000000001');
+SET ROLE service_role;
+DO $$
+DECLARE
+  actor uuid := '00000000-0000-4000-8000-000000000001';
+  session uuid := '00000000-0000-4000-8000-0000000000a1';
+  payload jsonb := '{"model":"gpt-image-2.6-sunburst","provider":"openai","prompt":"Cloud","displayPrompt":"Cloud","aspectRatio":"1:1","resolution":"1K"}';
+  token uuid := gen_random_uuid();
+  fal_token uuid := gen_random_uuid();
+  result jsonb;
+  sweep jsonb;
+BEGIN
+  PERFORM public.enqueue_image_job(actor,session,'quota-source',payload,'{}');
+  result := public.claim_image_job('quota-source',actor,token);
+  IF result->>'action' IS DISTINCT FROM 'prepare' OR NOT public.dispatch_image_job('quota-source',token,'{"generationProvider":"openai"}') THEN
+    RAISE EXCEPTION 'Could not dispatch quota fixture: %',result;
+  END IF;
+  FOR i IN 1..24 LOOP
+    PERFORM public.enqueue_image_job(actor,session,'paused-'||i,payload,'{}');
+  END LOOP;
+  -- The same model can use another account. Gallery metadata is editable;
+  -- routing comes from the server-owned payload, not the gallery row.
+  PERFORM public.enqueue_image_job(actor,session,'fal-ready',payload||'{"provider":"fal"}','{"generationProvider":"openai","keep":true}');
+  PERFORM public.enqueue_image_job(actor,session,'auto-fal',payload-'provider','{}');
+  PERFORM public.enqueue_image_job(actor,session,'auto-openai',payload-'provider','{}');
+  IF public.claim_image_job('fal-ready',actor,fal_token)->>'action' IS DISTINCT FROM 'wait' THEN
+    RAISE EXCEPTION 'Eligible jobs ahead did not reserve their slots';
+  END IF;
+  IF NOT public.defer_refused_image_job('quota-source',token,3600,'quota-request','quota') THEN
+    RAISE EXCEPTION 'Actual quota deferral failed';
+  END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='quota-source' AND status='pending'
+      AND metadata->>'imageQueueWaitReason'='quota' AND metadata ? 'imageRateLimitRetryAt')
+    OR (SELECT metadata->>'imageQueueWaitReason' FROM public.generations WHERE id='paused-1') IS DISTINCT FROM 'quota'
+    OR EXISTS(SELECT FROM public.generations WHERE id IN ('fal-ready','auto-fal','auto-openai')
+      AND (metadata ? 'imageQueueWaitReason' OR metadata ? 'imageRateLimitRetryAt')) THEN
+    RAISE EXCEPTION 'Quota metadata missing or applied to another route';
+  END IF;
+  result := public.claim_image_job('paused-1',actor,gen_random_uuid());
+  IF result->>'action' IS DISTINCT FROM 'wait' OR coalesce((result->>'retryAfter')::integer,0)<=30 THEN
+    RAISE EXCEPTION 'Direct OpenAI job bypassed its cooldown: %',result;
+  END IF;
+  sweep := public.image_job_outbox(5);
+  IF NOT sweep @> '[{"id":"fal-ready"}]' OR sweep @> '[{"id":"paused-1"}]' THEN
+    RAISE EXCEPTION 'Paused jobs consumed the outbox page: %',sweep;
+  END IF;
+  result := public.claim_image_job('fal-ready',actor,fal_token);
+  IF result->>'action' IS DISTINCT FROM 'prepare' OR result->'payload'->>'provider' IS DISTINCT FROM 'fal'
+    OR public.claim_image_job('fal-ready',actor,gen_random_uuid())->>'action' IS DISTINCT FROM 'wait' THEN
+    RAISE EXCEPTION 'Paused jobs blocked fal or a live lease was replaced: %',result;
+  END IF;
+  token := gen_random_uuid();
+  result := public.claim_image_job('auto-fal',actor,token);
+  IF result->>'action' IS DISTINCT FROM 'prepare' OR NOT public.dispatch_image_job('auto-fal',token,'{"generationProvider":"fal"}') THEN
+    RAISE EXCEPTION 'An unpinned legacy job could not use fal: %',result;
+  END IF;
+  token := gen_random_uuid();
+  result := public.claim_image_job('auto-openai',actor,token);
+  IF result->>'action' IS DISTINCT FROM 'prepare' OR public.dispatch_image_job('auto-openai',token,'{"generationProvider":"openai"}') THEN
+    RAISE EXCEPTION 'Legacy Auto did not check the resolved provider before dispatch: %',result;
+  END IF;
+  result := public.claim_image_job('auto-openai',actor,gen_random_uuid());
+  IF result->>'action' IS DISTINCT FROM 'wait' OR coalesce((result->>'retryAfter')::integer,0)<=30 THEN
+    RAISE EXCEPTION 'Per-job retry date was lost: %',result;
+  END IF;
+
+  -- One live preparation and one dispatch leave 22 positions. Neither the
+  -- paused OpenAI prefix nor the delayed Auto job should take one of them.
+  FOR i IN 1..23 LOOP
+    PERFORM public.enqueue_image_job(actor,session,'eligible-'||i,payload||'{"model":"gemini-3-pro-image-preview","provider":"gemini"}','{}');
+  END LOOP;
+  IF public.claim_image_job('eligible-23',actor,gen_random_uuid())->>'action' IS DISTINCT FROM 'wait' THEN
+    RAISE EXCEPTION 'FIFO admitted a 25th job';
+  END IF;
+  IF public.claim_image_job('eligible-22',actor,gen_random_uuid())->>'action' IS DISTINCT FROM 'prepare' THEN
+    RAISE EXCEPTION 'Delayed jobs held the last available slot';
+  END IF;
+  IF NOT public.dispatch_image_job('fal-ready',fal_token,'{"generationProvider":"fal"}') THEN
+    RAISE EXCEPTION 'The original fal lease was lost';
+  END IF;
+  IF NOT EXISTS(SELECT FROM public.generations WHERE id='fal-ready' AND status='processing' AND metadata @> '{"keep":true,"generationProvider":"fal"}') THEN
+    RAISE EXCEPTION 'The dispatch lost unrelated metadata';
+  END IF;
+END $$;
+RESET ROLE;

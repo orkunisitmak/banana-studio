@@ -116,7 +116,7 @@ const loadFalUsage = async () => {
     batches.push(endpointList.slice(offset, offset + FAL_USAGE_ENDPOINT_BATCH_SIZE));
   }
 
-  const rows: FalUsageRow[] = [];
+  const grouped = new Map<string, FalUsageRow>();
   const deadline = Date.now() + 45_000;
   // Keep a fixed end across batches and pages. Never present a truncated result as a total.
   // https://fal.ai/docs/platform-apis/v1/models/usage
@@ -149,21 +149,27 @@ const loadFalUsage = async () => {
       const data = await response.json().catch(() => null);
       const payload = Array.isArray(data?.summary) ? data : data?.data;
       if (!Array.isArray(payload?.summary) || typeof payload.has_more !== 'boolean'
-        || !(payload.next_cursor === null || (typeof payload.next_cursor === 'string' && payload.next_cursor.length > 0))
+        || !(payload.next_cursor === null || (typeof payload.next_cursor === 'string' && payload.next_cursor.trim().length > 0))
         || payload.has_more !== (payload.next_cursor !== null)) {
         throw new UsageError('unavailable', 'fal.ai returned incomplete usage data. Totals are unavailable; retry shortly.');
       }
       for (const row of payload.summary) {
-        if (!row || typeof row.endpoint_id !== 'string') throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
-        if (!batchSet.has(row.endpoint_id)) continue;
+        const endpoint = row?.endpoint_id;
+        if (typeof endpoint !== 'string' || !endpoint || endpoint !== endpoint.trim()) throw new UsageError('unavailable', 'fal.ai returned invalid usage records. Totals are unavailable.');
+        if (!batchSet.has(endpoint)) continue;
         // cost_total is after discounts. `cost` is its legacy alias; never use
         // pre-discount cost_subtotal or coerce null/empty/missing costs to zero.
         const cost = numberOrNull(Object.hasOwn(row, 'cost_total') ? row.cost_total : row.cost);
         if (cost == null || cost < 0 || row.currency !== 'USD') throw new UsageError('unavailable', 'fal.ai returned usage without complete USD costs. Totals are unavailable.');
-        const quantity = numberOrNull(row.quantity);
-        rows.push({ endpoint: row.endpoint_id, costUsd: cost,
-          quantity: quantity != null && quantity >= 0 ? quantity : null,
-          unit: typeof row.unit === 'string' && row.unit.trim() ? row.unit.trim() : null });
+        const amount = numberOrNull(row.quantity);
+        const quantity = amount != null && amount >= 0 ? amount : null;
+        const unit = typeof row.unit === 'string' ? row.unit.trim() || null : null;
+        const key = JSON.stringify([endpoint, unit]);
+        const current = grouped.get(key);
+        if (current) {
+          current.costUsd += cost;
+          current.quantity = current.quantity == null || quantity == null ? null : current.quantity + quantity;
+        } else grouped.set(key, { endpoint, costUsd: cost, quantity, unit });
       }
       if (!payload.has_more) break;
       if (cursors.has(payload.next_cursor)) throw new UsageError('unavailable', 'fal.ai usage pagination repeated a page. Totals are unavailable; retry shortly.');
@@ -171,31 +177,25 @@ const loadFalUsage = async () => {
       params.set('cursor', payload.next_cursor);
     }
   }
-  const grouped = new Map<string, FalUsageRow>();
-  for (const row of rows) {
-    const key = JSON.stringify([row.endpoint, row.unit]);
-    const current = grouped.get(key);
-    if (!current) grouped.set(key, { ...row });
-    else {
-      current.costUsd += row.costUsd;
-      current.quantity = current.quantity == null || row.quantity == null ? null : current.quantity + row.quantity;
-    }
-  }
   const byEndpoint = [...grouped.values()];
   let imageActualCostUsd = 0, videoActualCostUsd = 0, textActualCostUsd = 0;
+  let quantityUnit = byEndpoint[0]?.unit ?? null;
+  let quantity: number | null = 0;
   for (const row of byEndpoint) {
     if (FAL_IMAGE_ENDPOINTS.has(row.endpoint)) imageActualCostUsd += row.costUsd;
     else if (FAL_VIDEO_ENDPOINTS.has(row.endpoint)) videoActualCostUsd += row.costUsd;
     else textActualCostUsd += row.costUsd;
+    if (row.unit !== quantityUnit) quantityUnit = null;
+    quantity = quantity == null || row.quantity == null ? null : quantity + row.quantity;
   }
-  const units = new Set(byEndpoint.map(row => row.unit));
-  const quantityUnit = units.size === 1 ? byEndpoint[0]?.unit ?? null : null;
+  const actualCostUsd = imageActualCostUsd + videoActualCostUsd + textActualCostUsd;
+  if (!Number.isFinite(actualCostUsd)) throw new UsageError('unavailable', 'fal.ai returned invalid usage totals. Totals are unavailable.');
 
   return {
-    actualCostUsd: imageActualCostUsd + videoActualCostUsd + textActualCostUsd,
+    actualCostUsd,
     imageActualCostUsd, videoActualCostUsd, textActualCostUsd,
     // Seconds, images, megapixels, etc. are billing units, not request counts.
-    quantity: quantityUnit && byEndpoint.every(row => row.quantity != null) ? byEndpoint.reduce((sum, row) => sum + row.quantity!, 0) : null,
+    quantity: quantityUnit ? quantity : null,
     quantityUnit,
     start: usageStart,
     end: usageEnd,
@@ -238,7 +238,7 @@ const loadOpenAIUsage = async () => {
     if (!response.ok) throw new UsageError('unavailable', `OpenAI costs request failed (${response.status}). Totals are unavailable; retry shortly.`);
     const data = await response.json().catch(() => null);
     if (!Array.isArray(data?.data) || typeof data.has_more !== 'boolean'
-      || (data.has_more && (typeof data.next_page !== 'string' || !data.next_page))) {
+      || (data.has_more ? typeof data.next_page !== 'string' || !data.next_page.trim() : data.next_page != null)) {
       throw new UsageError('unavailable', 'OpenAI returned incomplete cost data. Totals are unavailable; retry shortly.');
     }
     for (const bucket of data.data) {
@@ -258,8 +258,10 @@ const loadOpenAIUsage = async () => {
     params.set('page', data.next_page);
   }
   const byLineItem = [...totals].map(([lineItem, costUsd]) => ({ lineItem, costUsd })).sort((a, b) => b.costUsd - a.costUsd);
+  const actualCostUsd = byLineItem.reduce((sum, row) => sum + row.costUsd, 0);
+  if (!Number.isFinite(actualCostUsd)) throw new UsageError('unavailable', 'OpenAI returned invalid cost totals. Totals are unavailable.');
   return {
-    actualCostUsd: byLineItem.reduce((sum, row) => sum + row.costUsd, 0),
+    actualCostUsd,
     start: usageStart,
     end: usageEnd,
     scope: projectId ? 'project' as const : 'organization' as const,

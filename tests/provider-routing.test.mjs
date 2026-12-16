@@ -38,7 +38,7 @@ test('every key combination selects only a configured route for the same model',
     for(const [model,routes] of Object.entries(MODEL_ROUTES)){
       const expected=routes.find(provider=>available[provider]);
       if(expected)assert.equal(resolveProvider(model,'auto',available),expected);
-      else assert.throws(()=>resolveProvider(model,'auto',available),/key|keys/);
+      else assert.throws(()=>resolveProvider(model,'auto',available),model === 'codex-text' ? /codex login/ : /key/);
       for(const provider of providers){
         if(routes.includes(provider)&&available[provider])assert.equal(resolveProvider(model,provider,available),provider);
         else assert.throws(()=>resolveProvider(model,provider,available));
@@ -50,12 +50,14 @@ test('every key combination selects only a configured route for the same model',
     assert.throws(() => resolveProvider('seedance-2.0', provider, {openai:true,fal:true,openrouter:true,evolink:true}), /Unsupported/);
   }
   assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
-  assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal']);
+  assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal','antigravity']);
+  assert.equal(MODEL_ROUTES['gemini-4-hydrogen'].at(-1), 'antigravity');
+  assert.equal(MODEL_ROUTES['gemini-4-neon'].at(-1), 'antigravity');
   assert.deepEqual(MODEL_ROUTES['gpt-6.3-astra'], ['fal','evolink','openai','openrouter']);
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
-    assert.equal(routes[0],model === 'magi-2' ? 'evolink' : 'fal');
+    assert.equal(routes[0],model === 'codex-text' ? 'codex' : model === 'magi-2' ? 'evolink' : 'fal');
     assert.throws(()=>resolveProvider(model,'off',Object.fromEntries(routes.map(route=>[route,true]))),/turned off/);
     if(routes.length>1)assert.throws(()=>resolveProvider(model,undefined,{[routes[1]]:true}),/Auto/, 'default is pinned; only explicit Auto may choose another provider');
   }
@@ -95,6 +97,8 @@ test('native route preferences survive restart and cannot select a foreign model
     assert.equal(save('happy-wan','fal'),true);
     assert.equal(save('happy-wan','auto'),true);
     assert.equal(save('happy-wan','off'),true);
+    assert.throws(()=>save('happy-wan','antigravity'));
+    assert.throws(()=>save('gpt-image-2.6-sunburst','antigravity'));
     assert.throws(()=>save('happy-wan','evolink'));
     assert.throws(()=>store.rpc('save_workspace_provider_policy',{p_expected_user_id:store.user.id,p_model:'minimax-h3',p_provider:'off'},false));
     assert.throws(()=>save('minimax-h3','openrouter'));
@@ -104,6 +108,12 @@ test('native route preferences survive restart and cannot select a foreign model
     store.setting('providerRoutes',{...store.rpc('get_provider_preferences',{},false),'anthropic/claude-opus-5.5':'anthropic','gemini-3.8-flash':'gemini','gpt-image-2.5-sunburst':'codex','seedance-2.0':'fal'});
     store.close();store=new LocalWorkspace(directory);
     assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'seedance-2.5':'off','happy-wan':'off','claude-opus-5.5':'anthropic','gemini-4-hydrogen':'gemini'});
+    assert.equal(save('gemini-nano-banana-3','antigravity'),true);
+    assert.equal(save('gemini-4-hydrogen','antigravity'),true);
+    assert.equal(save('gemini-4-neon','antigravity'),true);
+    store.close();store=new LocalWorkspace(directory);
+    assert.equal(store.rpc('get_provider_preferences',{},false)['gemini-nano-banana-3'],'antigravity');
+    assert.equal(store.rpc('get_provider_preferences',{},false)['gemini-4-neon'],'antigravity');
   }finally{store.close();fs.rmSync(directory,{recursive:true,force:true});}
 });
 test('desktop text preferences normalize existing pins and preserve feature overrides on legacy saves',()=>{
@@ -198,6 +208,10 @@ test('GPT preview estimates use only history from the selected provider and curr
   assert.equal(preview('fal',[direct]).label,'Usage-based');
   assert.equal(preview('openai',[old,direct,fal]).min,.24);
   assert.equal(preview('fal',[old,direct,fal]).min,.9);
+  const agyPreview = getImageCostPreview({ imageModel: 'gemini-nano-banana-3', imageProvider: 'antigravity', count: 1, resolution: '2K', aspectRatio: '16:9', referenceImages: [] });
+  assert.equal(agyPreview.label, 'Gemini plan');
+  assert.equal(agyPreview.min, 0);
+  assert.equal(agyPreview.max, 0);
 });
 
 test('a prompt-only Seedance task uses the app mode name on every provider',()=>{

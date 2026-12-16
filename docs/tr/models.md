@@ -22,7 +22,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 
 | Tür | Model | Auto sırası (ilk sağlayıcı aynı zamanda varsayılandır) |
 | --- | --- | --- |
-| Görsel | Nano Banana 3 | fal.ai |
+| Görsel | Nano Banana 3 | fal.ai → Gemini plan (Antigravity, masaüstü) |
 | Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -33,9 +33,10 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | MAGI-2 | EvoLink |
 | Video | Happy Wan | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
-| Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, masaüstü) |
+| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, masaüstü) |
 | Metin | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
+| Metin | ChatGPT aboneliği (masaüstü) | Yalnızca Codex CLI. `codex login` ile oturum açıp AI ayarlarında ilgili görevler için Codex’i seçin. |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 Yeni görseller ve düzenlemeler için tek GPT Image modeli 2.6 Sunburst’tür.
@@ -47,7 +48,7 @@ yeni istek için 2.6 seçilir. İlk kayıtta görseli üreten modelin adı korun
 
 Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliğinden açmaz. Kaynağın kalanını korumak için düzenlenecek alanı açıkça seç. Uygulama yalnızca o alanı orijinal görsele yerleştirir; en-boy oranı uyuşmayan sonucu reddeder. Alan seçmemiş olsan bile sağlayıcının referans kabul eden API'si “edit” adını taşıyabilir.
 
-**Nano Banana 3** (yalnızca fal.ai, `FAL_KEY`) yedi özel uç noktada çalışır:
+**Nano Banana 3**, varsayılan olarak **fal.ai** (`FAL_KEY`) üzerinden yedi özel uç noktada çalışır. **Masaüstü uygulamasında**, **Generate** ve **Edit** modları (`1K`–`4K`, tek görsel/çağrı) için yerel oturum açık **Antigravity CLI (`agy`)** rotası da seçilebilir; `8K`, gerçek alfa şeffaflığı, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception` ve `video-to-image` gibi gelişmiş fal modları için `fal.ai` gerekir. Barındırılan web sürümü bundan etkilenmez.
 
 | Mod | fal.ai uç noktası | Başlıca girdi ve çıktılar |
 | --- | --- | --- |
@@ -207,6 +208,7 @@ YouTube için kendi Google Cloud projeni oluştur/seç, **YouTube Data API v3** 
 | Doğrudan OpenAI ile Sunburst, görsel ve video Enhance, Brainstorm | `OPENAI_API_KEY` ekle; Sunburst ve GPT-6.3 Astra için OpenAI rotasını seç. GPT-6.2 Sol kullanmak istersen onun da rotasını ayarla ve ilgili araçta Sol’u seç. |
 | YouTube analizi ve yeni kapak fikirleri | Arama için YouTube Data API'yi, görüntüler için doğrudan Gemini'yi yapılandır; ardından metin ve görsel rotalarını seç. |
 | OpenRouter gibi desteklenen alternatif bir sağlayıcıyla devam | Anahtarını koruyup sağlayıcıyı sabitle veya yapılandırılmış ilk rotayı kullanmak için açıkça Auto seç. |
+| API anahtarı olmadan doğrudan Gemini aboneliği (yalnızca masaüstü) | Antigravity CLI (`agy`) kurup Google hesabınla oturum aç; ardından **AI settings → Provider routing** altında **Nano Banana 3**, **Gemini 4 Hydrogen** veya **Gemini 4 Neon** için **Gemini plan (Antigravity)** seç. Barındırılan web çalışma alanları bundan etkilenmez. |
 
 ## Maliyet ve anahtar güvenliği
 

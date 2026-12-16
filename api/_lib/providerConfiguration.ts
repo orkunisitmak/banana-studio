@@ -1,15 +1,22 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createUserScopedClient } from './auth.js';
-import { MODEL_ROUTES, PROVIDER_KEYS, parseHostedProviderSettings, parseProviderPreferences, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderPreferences } from '../../src/lib/providers.js';
+import { MODEL_ROUTES, PROVIDER_KEYS, isSubscriptionProvider, parseHostedProviderSettings, parseProviderPreferences, resolveProvider, type AIProvider, type KeyedProvider, type ProviderAvailability, type ProviderPreferences } from '../../src/lib/providers.js';
+import { codexAvailable } from './codexCli.js';
+import { antigravityAvailable } from './antigravityImage.js';
 export const missingProviderMessage = (provider: string, variable: string): string => process.env.BANANA_RUNTIME === 'local'
   ? `Open Provider keys and add your ${provider} API key before using this feature.`
   : `${provider} is not configured. The workspace owner must add ${variable} to the server environment.`;
 
-export const providerAvailability = (): ProviderAvailability => Object.fromEntries(
-  Object.entries(PROVIDER_KEYS).map(([provider, key]) => [provider, Boolean(process.env[key]?.trim()) && process.env[`${provider.toUpperCase()}_ENABLED`] !== 'false']),
-);
+export const providerAvailability = (): ProviderAvailability => ({
+  ...Object.fromEntries(
+    Object.entries(PROVIDER_KEYS).map(([provider, key]) => [provider, Boolean(process.env[key]?.trim()) && process.env[`${provider.toUpperCase()}_ENABLED`] !== 'false']),
+  ),
+  codex: codexAvailable(),
+  antigravity: process.env.BANANA_RUNTIME === 'local' && antigravityAvailable(),
+});
 export const chooseProvider = (model: string, preference?: unknown) => resolveProvider(model, preference, providerAvailability());
-export const providerKey = (provider: AIProvider): string | undefined => process.env[PROVIDER_KEYS[provider]];
+export const providerKey = (provider: AIProvider): string | undefined =>
+  isSubscriptionProvider(provider) ? undefined : process.env[PROVIDER_KEYS[provider as KeyedProvider]];
 
 function rejectAdmission(res: VercelResponse, status: number, error: string): null {
   res.status(status).json({ code: 'PROVIDER_ADMISSION_REJECTED', providerRequestSent: false, error });

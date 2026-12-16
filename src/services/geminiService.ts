@@ -219,7 +219,7 @@ const generateTextContent = async (
   // draft language cannot override the shared production-language policy.
   const productionParts = [...parts, { text: PRODUCTION_PROMPT_LANGUAGE }];
   options.onStage?.('connecting');
-  if (isOpenAITextModel(model) || model === OPENROUTER_TEXT_MODEL) {
+  if (model === 'codex-text' || isOpenAITextModel(model) || model === OPENROUTER_TEXT_MODEL) {
     const response = await getOpenAITextClient().models.generateContent({ model, reasoningEffort, contents: { parts: productionParts }, usageContext: { action, prompt }, ...(brainstormFormat ? { brainstormFormat } : {}), ...(brainstormCount != null ? { brainstormCount } : {}) }, options);
     return { ...response, model };
   }

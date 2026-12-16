@@ -582,12 +582,37 @@ export function buildNanoBanana3Request(
   return { endpoint, input };
 }
 
+export function getAntigravityNanoBanana3Error(options: NanoBanana3Options): string | null {
+  if (options.mode !== 'generate' && options.mode !== 'edit') {
+    return 'Gemini plan (Antigravity) supports Generate and Edit modes for Nano Banana 3. Switch Nano Banana 3 to fal.ai in AI settings for other modes.';
+  }
+  if (options.numImages > 1) {
+    return 'Gemini plan (Antigravity) generates 1 image per call. Set Images per call to 1 (or use prompt count), or switch Nano Banana 3 to fal.ai.';
+  }
+  if (options.resolution === '8K') {
+    return 'Gemini plan (Antigravity) supports 1K, 2K and 4K resolution. Choose 4K or lower, or switch Nano Banana 3 to fal.ai for 8K.';
+  }
+  if (options.background === 'transparent') {
+    return 'True alpha transparency requires fal.ai. Set Background to Auto/Opaque or switch Nano Banana 3 to fal.ai.';
+  }
+  if (options.seed != null || options.enableImageSearch || options.enableWebSearch || options.syncMode
+    || !options.limitGenerations || options.safetyTolerance !== DEFAULT_NANO_BANANA_3_OPTIONS.safetyTolerance
+    || options.outputFormat !== 'png') {
+    return 'Custom seed, search, safety, output format and execution settings require fal.ai. Restore defaults or change provider.';
+  }
+  if (options.mode === 'edit' && (options.videoUrl.trim() || options.pdfUrl.trim())) {
+    return 'Video and PDF inputs for Nano Banana 3 require fal.ai.';
+  }
+  return null;
+}
+
 /** Validate a UI draft cleanly (references may still be local data URIs). */
 export function getNanoBanana3DraftError(
   rawOptions: Partial<NanoBanana3Options> | undefined,
   prompt: string,
   references: ReferenceImage[],
   awaitingBrainstormPrompt = false,
+  provider?: string,
 ): string | null {
   const options = normalizeNanoBanana3Options(rawOptions);
   const { mode } = options;
@@ -624,10 +649,14 @@ export function getNanoBanana3DraftError(
       awaitingBrainstormPrompt && !prompt.trim() ? 'placeholder' : prompt,
       mode === 'generate' && dummyImages.length === 0 ? [] : dummyImages,
     );
-    return validateNanoBanana3Input(endpoint, input, awaitingBrainstormPrompt);
+    const inputError = validateNanoBanana3Input(endpoint, input, awaitingBrainstormPrompt);
+    if (inputError) return inputError;
+    return provider === 'antigravity' ? getAntigravityNanoBanana3Error(options) : null;
   } catch (error) {
     // Allow placeholder check when awaiting brainstorm prompt
-    if (awaitingBrainstormPrompt && effectiveMode === 'edit' && !prompt.trim()) return null;
+    if (awaitingBrainstormPrompt && effectiveMode === 'edit' && !prompt.trim()) {
+      return provider === 'antigravity' ? getAntigravityNanoBanana3Error(options) : null;
+    }
     return error instanceof Error ? error.message : 'Invalid Nano Banana 3 settings.';
   }
 }

@@ -30,11 +30,15 @@ export const TextModelSettings: React.FC = () => {
   const usesSharedEffort = (model: TextModelId) => selectedModel === model
     || selections.some(selection => selection.model === model && !selection.fixedHigh);
   const usesOpus = usesSharedEffort(OPENROUTER_TEXT_MODEL);
-  const gptModels = TEXT_MODEL_OPTIONS.filter(option => isOpenAITextModel(option.value) && usesSharedEffort(option.value));
+  const gptModels = TEXT_MODEL_OPTIONS.filter(option => (isOpenAITextModel(option.value) || option.value === 'codex-text') && usesSharedEffort(option.value));
   const usesGPT = gptModels.length > 0;
   const reasoningLabel = usesOpus ? (usesGPT ? 'GPT and Opus reasoning' : 'Opus 5.5 thinking')
     : gptModels.length === 1 ? `${gptModels[0].label} reasoning` : 'GPT reasoning';
   const [reasoningEffort, setReasoningEffort] = useState(getOpenAIReasoningEffort);
+  const usesCodex = usesSharedEffort('codex-text');
+  useEffect(() => {
+    if (usesCodex && reasoningEffort === 'max') setReasoningEffort('xhigh');
+  }, [usesCodex, reasoningEffort]);
   const [thinkingLevel, setThinkingLevel] = useState(getGeminiThinkingLevel);
   const [saved, setSaved] = useState<SavedTextPreferences | null>(null);
   const [busy, setBusy] = useState<'loading' | TextPreferenceScope | null>('loading');
@@ -132,7 +136,7 @@ export const TextModelSettings: React.FC = () => {
           <select aria-label={reasoningLabel} value={reasoningEffort}
             onChange={event => { setReasoningEffort(event.target.value as OpenAIReasoningEffort); changed(); }}
             className="mt-2 block w-full rounded-xl border border-gray-700 bg-gray-900 p-3 text-base sm:text-sm text-white outline-none focus:border-violet-400">
-            {(usesOpus ? OPENROUTER_REASONING_EFFORTS : OPENAI_REASONING_EFFORTS).map(value => <option key={value} value={value}>{({ low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' })[value]}{!(usesOpus && usesGPT) && value === (usesOpus ? DEFAULT_OPENROUTER_REASONING : DEFAULT_OPENAI_REASONING) ? ' · Default' : ''}</option>)}
+            {(usesOpus ? OPENROUTER_REASONING_EFFORTS : OPENAI_REASONING_EFFORTS).filter(value => !usesCodex || value !== 'max').map(value => <option key={value} value={value}>{({ low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' })[value]}{!(usesOpus && usesGPT) && value === (usesOpus ? DEFAULT_OPENROUTER_REASONING : DEFAULT_OPENAI_REASONING) ? ' · Default' : ''}</option>)}
           </select>
           <span className="mt-2 block text-xs leading-relaxed text-gray-500">Lower levels respond faster. Prompt Enhancer (image and video) and Brainstorm always use High with GPT-6.3 Astra, regardless of this setting.</span>
         </label>

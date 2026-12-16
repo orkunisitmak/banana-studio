@@ -133,9 +133,11 @@ export const VIDEO_DURATION_OPTIONS: { label: string; value: VideoDuration }[] =
   }
 );
 
-export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | OpenAITextModel | 'claude-opus-5.5';
+export type TextModelId = 'codex-text' | 'gemini-4-hydrogen' | 'gemini-4-neon' | OpenAITextModel | 'claude-opus-5.5';
 
 export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; description: string }[] = [
+  ...(typeof window !== 'undefined' && (window as Window & { __BANANA_STUDIO_CONFIG__?: { mode: string } }).__BANANA_STUDIO_CONFIG__?.mode === 'local'
+    ? [{ label: 'ChatGPT plan (Codex)', value: 'codex-text' as const, description: 'Use your local Codex CLI login for text tasks without an API key.' }] : []),
   {
     label: 'Claude Opus 5.5',
     value: 'claude-opus-5.5',

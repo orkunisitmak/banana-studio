@@ -89,7 +89,7 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
     const error = getSeedreamDraftError(seedreamOptions, body.prompt, refs);
     if (error) invalid(error);
   } else if (nb3) {
-    const error = getNanoBanana3DraftError(nanoBanana3Options, body.prompt, refs);
+    const error = getNanoBanana3DraftError(nanoBanana3Options, body.prompt, refs, false, provider);
     if (error) invalid(error);
     if (nanoBanana3Options!.mode === 'edit' && refs.some(ref => ref.editRegion != null)) {
       try {

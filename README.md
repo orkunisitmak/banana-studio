@@ -116,7 +116,9 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 **In the current source, one `FAL_KEY` covers the default image, creative text and video routes except MAGI-2**, which uses `EVOLINK_API_KEY`. You do not need every provider account. Desktop downloads reflect the catalog of their tagged release, not later source changes.
 
-In **AI settings → Provider routing**, pin an alternative you have a key for, select **Auto** to choose the first configured route before submission, or use **Off** to stop new work on that model. Direct OpenAI, Anthropic and Google Gemini keys and OpenRouter remain options for specific models. Accepted jobs keep their original provider; an uncertain paid request is not resubmitted elsewhere.
+On desktop, sign in with `codex login` and choose **ChatGPT plan (Codex)** in the text model settings for each task you want to run locally. Enhance and Brainstorm have their own model overrides. Codex uses the CLI's default model and never falls back to a paid API. For Gemini, select **Gemini plan (Antigravity)** in provider routing after signing in with `agy`. The app declines interactive tool permission requests, so tasks requiring additional access will stop.
+
+In **AI settings → Provider routing**, pin an alternative you have a key for, select **Auto** to choose the first configured route before submission, or use **Off** to stop new work on that model. Direct OpenAI, Anthropic and Google Gemini keys and OpenRouter remain options for specific models, and on desktop a signed-in local Antigravity CLI (`agy`) can run Nano Banana 3 (Generate/Edit up to 4K) and Gemini 4 text models under your Gemini subscription. Accepted jobs keep their original provider; an uncertain paid request is not resubmitted elsewhere.
 
 YouTube lookup requires `YOUTUBE_API_KEY`. Reading the footage requires a direct `GEMINI_API_KEY`, independently of the provider used to write the creative brief. [See supported models, route priorities, key links and examples →](docs/en/models.md)
 

@@ -22,7 +22,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 
 | Kind | Model | Routes in Auto order (first is also the default) |
 | --- | --- | --- |
-| Image | Nano Banana 3 | fal.ai |
+| Image | Nano Banana 3 | fal.ai → Gemini plan (Antigravity, desktop) |
 | Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -33,9 +33,10 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | MAGI-2 | EvoLink |
 | Video | Happy Wan | fal.ai |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
-| Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, desktop) |
+| Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, desktop) |
 | Text | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
+| Text | ChatGPT plan (desktop) | Codex CLI only. Run `codex login`, then choose Codex per task in AI settings. |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
 GPT Image 2.6 Sunburst is the only GPT Image model for new images and edits.
@@ -47,7 +48,7 @@ For 2.6, choose fal.ai or direct OpenAI; a ChatGPT plan is not an image route.
 
 Attaching a reference guides a new image; it does not automatically enable **Edit area**. Select an area explicitly to protect the rest of the source. The app composites only that area onto the original and rejects a mismatched aspect ratio. A provider's reference API may call the operation “edit” even when no area was selected.
 
-**Nano Banana 3** (fal.ai only, `FAL_KEY`) runs across seven specialized endpoints:
+**Nano Banana 3** defaults to **fal.ai** (`FAL_KEY`) across seven specialized endpoints. On **desktop**, you can also route it to your signed-in local **Antigravity CLI (`agy`)** for **Generate** and **Edit** (`1K`–`4K`, 1 image per call; advanced `fal.ai` modes such as `8K`, true alpha transparency, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception`, and `video-to-image` stay on `fal.ai`). Hosted web workspaces remain unaffected.
 
 | Mode | fal.ai endpoint | Primary inputs & outputs |
 | --- | --- | --- |
@@ -205,6 +206,7 @@ For YouTube, create/select your own Google Cloud project, enable **YouTube Data 
 | Direct GPT images + GPT text | Add `OPENAI_API_KEY`; route Sunburst and GPT-6.3 Astra to OpenAI. For the global text model, select Astra or route GPT-6.2 Sol to OpenAI and select Sol. |
 | YouTube analysis + new thumbnail concepts | Configure YouTube Data API for search and direct Gemini for footage, then select your creative text and image routes. |
 | Continue using a supported alternative such as OpenRouter | Keep your key and pin that provider, or explicitly choose Auto to use the first available route. |
+| Direct Gemini plan without an API key (desktop only) | Install the Antigravity CLI (`agy`), sign in with your Google account, and select **Gemini plan (Antigravity)** for **Nano Banana 3**, **Gemini 4 Hydrogen**, or **Gemini 4 Neon** in **AI settings → Provider routing**. Hosted web workspaces and API billing remain separate. |
 
 ## Costs and key safety
 

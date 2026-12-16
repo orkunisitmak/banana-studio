@@ -9,7 +9,7 @@ const TABLES = new Set(['generations','folders','templates','reference_images','
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
 const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed') AND json_extract(payload,'$.userId')=?";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
-const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol','gpt-6.3-astra']);
+const textModels = new Set(['codex-text','claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol','gpt-6.3-astra']);
 const textFeatures = new Set(['enhance','video_enhance','variation','brainstorm']);
 // Mirrors public.get_spending_status: conservative per-unit reserves for
 // usage_logs rows without a usable cost (highest listed per-image price, or
@@ -349,6 +349,7 @@ export class LocalWorkspace {
       if(name.startsWith('save')){
         if(args.p_expected_user_id !== this.user.id || args.p_scope !== 'me') throw new Error('Unsupported workspace scope.');
         const featureModels = args.p_feature_models === undefined ? prefs.featureModels : args.p_feature_models;
+        if (args.p_openai_reasoning === 'max' && [args.p_model, ...Object.values(featureModels ?? {})].includes('codex-text')) throw new Error('Codex supports up to Extra high reasoning.');
         if (!textModels.has(args.p_model) || !['LOW','MEDIUM','HIGH'].includes(args.p_gemini_thinking)
           || !['low','medium','high','xhigh','max'].includes(args.p_openai_reasoning) || !featureModels || typeof featureModels !== 'object'
           || Array.isArray(featureModels) || Object.entries(featureModels).some(([feature,id]) => !textFeatures.has(feature) || !textModels.has(id))) throw new Error('Invalid text preferences.');

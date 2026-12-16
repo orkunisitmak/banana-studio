@@ -199,11 +199,12 @@ const estimateUsageCost = (
     return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
   }
 
-  if (metadata?.textProvider === 'fal' || metadata?.textProvider === 'evolink' || metadata?.textProvider === 'anthropic') {
+  if (metadata?.textProvider === 'fal' || metadata?.textProvider === 'evolink' || metadata?.textProvider === 'anthropic' || metadata?.textProvider === 'antigravity') {
     const cost = metadata.providerCost;
     return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
   }
   if (metadata?.openrouterUsage) return calculateOpenRouterTextCost(metadata.openrouterUsage, model);
+  if (model === 'codex-text') return 0;
   if (isOpenAITextModel(model)) return calculateOpenAITextCost(metadata?.openaiUsage, model);
   if (model === OPENROUTER_TEXT_MODEL) return calculateOpenRouterTextCost(metadata?.openrouterUsage);
 

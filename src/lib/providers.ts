@@ -1,26 +1,30 @@
 /** First route is the default. Explicit Auto chooses a configured route before
  * submission; accepted work stays pinned to its original provider. */
-export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink';
+export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink' | 'antigravity' | 'codex';
+export type KeyedProvider = Exclude<AIProvider, 'antigravity' | 'codex'>;
+export const SUBSCRIPTION_PROVIDERS: readonly AIProvider[] = ['antigravity', 'codex'];
+export const isSubscriptionProvider = (provider: AIProvider): boolean => SUBSCRIPTION_PROVIDERS.includes(provider);
 /** Historical receipts can name a provider that no longer accepts submissions. */
-export type StoredAIProvider = AIProvider | 'codex';
+export type StoredAIProvider = AIProvider;
 export type ProviderChoice = AIProvider | 'auto' | 'off';
 export const PROVIDER_LABELS: Record<StoredAIProvider, string> = {
-  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', codex: 'ChatGPT plan (Codex)',
+  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', codex: 'ChatGPT plan (Codex)', antigravity: 'Gemini plan (Antigravity)',
 };
-export const PROVIDER_KEYS: Record<AIProvider, string> = {
+export const PROVIDER_KEYS: Record<KeyedProvider, string> = {
   openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY', fal: 'FAL_KEY', evolink: 'EVOLINK_API_KEY',
 };
 export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'gpt-image-2.6-sunburst': ['fal', 'openai'],
+  'codex-text': ['codex'],
   'seedream-5.5': ['fal'],
   'gemini-3-pro-image-preview': ['fal', 'gemini', 'openrouter'],
   'gemini-nano-banana-2.1': ['fal', 'gemini', 'openrouter'],
-  'gemini-nano-banana-3': ['fal'],
+  'gemini-nano-banana-3': ['fal', 'antigravity'],
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
   'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
+  'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter', 'antigravity'],
+  'gemini-4-neon': ['fal', 'evolink', 'gemini', 'openrouter', 'antigravity'],
   'gpt-6.3-astra': ['fal', 'evolink', 'openai', 'openrouter'],
-  'gemini-4-hydrogen': ['fal', 'evolink', 'gemini', 'openrouter'],
-  'gemini-4-neon': ['fal', 'evolink', 'gemini', 'openrouter'],
   'seedance-2.5': ['fal', 'evolink', 'openrouter'],
   'minimax-h3': ['fal', 'evolink'],
   'gemini-omni-1.2-flash': ['fal'],
@@ -80,14 +84,27 @@ export function resolveProvider(model: string, choice: unknown, available: Provi
   const routes = MODEL_ROUTES[model];
   if (!Array.isArray(routes)) throw new Error('Unsupported model.');
   if (choice === 'off') throw new Error('This model is turned off in AI settings.');
+  if (model === 'codex-text' && (choice == null || choice === 'auto' || choice === 'codex') && !available.codex) {
+    throw new Error('Install Codex CLI and run codex login with ChatGPT on this computer.');
+  }
   choice ??= routes[0];
   if (choice !== 'auto') {
     if (!routes.includes(choice as AIProvider)) throw new Error('This provider does not serve the selected model.');
-    if (!available[choice as AIProvider]) throw new Error(`Add your ${PROVIDER_LABELS[choice as AIProvider]} key in Provider keys, or choose Auto in AI settings.`);
+    if (!available[choice as AIProvider]) {
+      if (isSubscriptionProvider(choice as AIProvider)) {
+        throw new Error(`Sign in to Antigravity CLI (agy) on this computer before using ${PROVIDER_LABELS[choice as AIProvider]}, or choose Auto in AI settings. No API key is needed.`);
+      }
+      throw new Error(`Add your ${PROVIDER_LABELS[choice as AIProvider]} key in Provider keys, or choose Auto in AI settings.`);
+    }
     return choice as AIProvider;
   }
   const selected = routes.find(provider => available[provider]);
-  if (!selected) throw new Error(`This model needs ${routes.map(provider => PROVIDER_LABELS[provider]).join(' or ')}. Add one key in Provider keys; the other keys are optional.`);
+  if (!selected) {
+    if (routes.some(isSubscriptionProvider)) {
+      throw new Error(`This model needs ${routes.map(provider => PROVIDER_LABELS[provider]).join(' or ')}. Add one key in Provider keys or sign in locally; the other keys are optional.`);
+    }
+    throw new Error(`This model needs ${routes.map(provider => PROVIDER_LABELS[provider]).join(' or ')}. Add one key in Provider keys; the other keys are optional.`);
+  }
   return selected;
 }
 

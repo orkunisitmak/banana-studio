@@ -1,10 +1,10 @@
-import { referencePrompt } from './seedanceProviders.ts';
+import { referencePrompt } from './seedanceProviders.js';
 /** Providers fetch reference media themselves: only HTTPS without embedded credentials is forwarded. */
 const isReferenceUrl = (value: unknown): value is string => {
   if (typeof value !== 'string') return false;
   try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
 };
-import { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel } from './falSeedanceModel.ts';
+import { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel } from './falSeedanceModel.js';
 import type { SeedanceMode } from './seedance.js';
 
 // US schemas: https://fal.ai/models/bytedance/seedance-2.5/us/reference-to-video/api

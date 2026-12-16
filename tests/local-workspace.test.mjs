@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
+import { createMediaUploader } from '../desktop/server/uploads.mjs';
 import { startLocalServer } from '../desktop/server/http.mjs';
 
 const fixture=()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),'banana-test-'));return {root,store:new LocalWorkspace(path.join(root,'data')),cleanup(){fs.rmSync(root,{recursive:true,force:true});}};};
@@ -34,6 +35,78 @@ test('media paths reject traversal and symlinks; access URLs follow the new loca
     assert.equal(f.store.mediaKey('https://example.com/storage/v1/object/authenticated/media/secret'),null);
   } finally{f.store.close();f.cleanup();}
 });
+test('a failed temporary write preserves the original media and removes partial bytes', async t => {
+  const f=fixture();
+  try {
+    await f.store.upload('refs/item.png',Buffer.from('first'));
+    const file=f.store.mediaPath('refs/item.png'),write=fs.writeFileSync;
+    t.mock.method(fs,'writeFileSync',(target,bytes,options)=>{
+      write(target,bytes.subarray(0,1),options);
+      throw Object.assign(new Error('Synthetic disk full.'),{code:'ENOSPC'});
+    },{times:1});
+    await assert.rejects(f.store.upload('refs/item.png',Buffer.from('second'),{upsert:true}),{code:'ENOSPC'});
+    assert.equal(fs.readFileSync(file,'utf8'),'first');
+    assert.deepEqual(fs.readdirSync(path.dirname(file)),['item.png']);
+  } finally { f.store.close();f.cleanup(); }
+});
+
+test('archive recovery can retry an unreadable file without mistaking it for a missing output', async t => {
+  const f=fixture();
+  try {
+    const storage=f.store.storage(),key=`openai/${f.store.user.id}/saved.png`;
+    await f.store.upload(key,Buffer.from('saved bytes'));
+    t.mock.method(fs,'readFileSync',()=>{
+      throw Object.assign(new Error('Synthetic busy disk.'),{code:'EBUSY'});
+    },{times:1});
+    assert.equal((await storage.download(key)).error?.statusCode,503);
+    assert.equal(await (await storage.download(key)).data.text(),'saved bytes');
+    assert.equal((await storage.download('missing.png')).error?.statusCode,404);
+  } finally { f.store.close();f.cleanup(); }
+});
+
+test('signing requires a regular file and a bad remove batch leaves valid files intact', async () => {
+  const f=fixture();
+  try {
+    const key='refs/item.png',storage=f.store.storage();
+    await f.store.upload(key,Buffer.from('keep'));
+    assert.deepEqual(f.store.execute({storage:'stat',paths:['refs',key,'missing']}).data,
+      [{exists:false},{exists:true},{exists:false}]);
+    assert.equal((await storage.createSignedUrl('refs')).error?.statusCode,404);
+    const signed=await storage.createSignedUrls(['refs',key]);
+    assert.equal(signed.data[0].signedUrl,'');
+    assert.equal(signed.data[1].signedUrl,f.store.mediaUrl(key));
+    assert.ok(f.store.execute({storage:'remove',paths:[key,'../invalid']}).error);
+    await assert.rejects(storage.remove([key,'refs']));
+    assert.equal(fs.readFileSync(f.store.mediaPath(key),'utf8'),'keep');
+    await storage.remove([key,key]);
+    assert.equal((await storage.createSignedUrl(key)).error?.statusCode,404);
+  } finally { f.store.close();f.cleanup(); }
+});
+
+test('provider uploads reuse unchanged bytes but not replacements with the same size and mtime or a different account', async () => {
+  const f=fixture();
+  try {
+    const key='refs/image.png',url=f.store.mediaUrl(key),file=f.store.mediaPath(key);
+    let account='synthetic-a',calls=0;
+    const prepare=createMediaUploader(f.store,{getKey:()=>account,falUpload:async image=>{
+      const text=await image.text();
+      return `https://example.invalid/${text}-${++calls}`;
+    }});
+    const replace=async text=>{
+      await f.store.upload(key,Buffer.from(text),{upsert:true});
+      fs.utimesSync(file,1000,1000);
+    };
+    const upload=async()=> (await prepare('fal',{imageUrls:[url,url]})).imageUrls;
+    await replace('one');
+    assert.deepEqual(await upload(),Array(2).fill('https://example.invalid/one-1'));
+    assert.deepEqual(await upload(),Array(2).fill('https://example.invalid/one-1'));
+    await replace('two');
+    assert.deepEqual(await upload(),Array(2).fill('https://example.invalid/two-2'));
+    account='synthetic-b';
+    assert.deepEqual(await upload(),Array(2).fill('https://example.invalid/two-3'));
+  } finally { f.store.close();f.cleanup(); }
+});
+
 test('replacing media that is open elsewhere waits for it and leaves no temporary copy',async()=>{
   const f=fixture();try {
     assert.equal((await f.store.upload('refs/open.png',Buffer.from('first'))).error,null);
@@ -63,6 +136,24 @@ test('an upload waiting to rename never overwrites media another upload created 
     assert.deepEqual(fs.readdirSync(path.dirname(file)),['race.png']);
   } finally{fs.renameSync=rename;f.store.close();f.cleanup();}
 });
+for(const action of ['remove','close'])test(`a pending media replacement cannot outlive ${action}`,async t=>{
+  const f=fixture();
+  try {
+    const key='refs/waiting.png',file=f.store.mediaPath(key);
+    await f.store.upload(key,Buffer.from('original'));
+    t.mock.method(fs,'renameSync',()=>{
+      throw Object.assign(new Error('Synthetic busy file.'),{code:'EBUSY'});
+    },{times:1});
+    const replacement=f.store.upload(key,Buffer.from('replacement'),{upsert:true});
+    if(action==='remove')await f.store.storage().remove([key]);
+    else f.store.close();
+    assert.deepEqual(fs.readdirSync(path.dirname(file)),action==='remove'?[]:['waiting.png']);
+    assert.ok((await replacement).error);
+    if(action==='remove')assert.equal(fs.existsSync(file),false);
+    else assert.equal(fs.readFileSync(file,'utf8'),'original');
+  } finally { if(f.store.db.isOpen)f.store.close();f.cleanup(); }
+});
+
 test('Library people, references and templates survive restart with current local preview URLs',async()=>{
  const f=fixture();try{
   f.store.origin='http://127.0.0.1:12001';
@@ -129,6 +220,81 @@ test('JSON metadata compare-and-swap matches by value like PostgREST jsonb and r
     assert.equal((await db.from('generations').select('id').eq('status','"failed"')).data.length,0);
   } finally{f.store.close();f.cleanup();}
 });
+test('video metadata claims survive a loopback port change without accepting a stale reference', async () => {
+  const f=fixture();
+  try {
+    f.store.origin='http://127.0.0.1:12001';
+    const metadata={referenceVideos:[{url:f.store.mediaUrl('refs/one.mp4')}]};
+    await f.store.client().from('generations').insert({id:'video',status:'pending',metadata});
+    f.store.close();
+    f.store=new LocalWorkspace(path.join(f.root,'data'));
+    f.store.origin='http://127.0.0.1:12002';
+    const db=f.store.client();
+    const snapshot=(await db.from('generations').select('metadata').eq('id','video').single()).data.metadata;
+    assert.equal(snapshot.referenceVideos[0].url,f.store.mediaUrl('refs/one.mp4'));
+    const claim=next=>db.from('generations').update({metadata:next}).eq('id','video')
+      .eq('metadata',JSON.stringify(snapshot)).select('id').maybeSingle();
+    const newer={referenceVideos:[{url:f.store.mediaUrl('refs/two.mp4')}]};
+    assert.deepEqual(await claim(newer),{data:{id:'video'},error:null});
+    assert.deepEqual(await claim(metadata),{data:null,error:null});
+    assert.deepEqual(f.store.get('generations','video').metadata,newer);
+  } finally { f.store.close();f.cleanup(); }
+});
+
+test('gallery pages use the selected owner, stable ties and the right cursor for people', async () => {
+  const f=fixture();
+  try {
+    const db=f.store.client(),owner=f.store.user.id;
+    await db.from('generations').insert([
+      {id:'z',created_at:4},{id:'a',created_at:2,user_id:'other'},
+      {id:'c',created_at:2},{id:'b',created_at:2,reference_images:[{personName:'Sam',personId:1}]},
+    ]);
+    const page=(from,to)=>db.from('generations').select('id').order('created_at',{ascending:false})
+      .order('id').range(from,to).eq('user_id',owner);
+    assert.deepEqual((await page(0,1)).data,[{id:'z'},{id:'b'}]);
+    assert.deepEqual((await page(2,3)).data,[{id:'c'}]);
+    assert.deepEqual((await page(3,4)).data,[]);
+    const people=after=>db.rpc('get_gallery_search_people',{p_owner_id:owner,p_limit:2,p_after_id:after});
+    assert.deepEqual((await people(null)).data,[{id:'b',people:['Sam']},{id:'c',people:[]}]);
+    assert.deepEqual((await people('c')).data,[{id:'z',people:[]}]);
+    assert.deepEqual((await people('z')).data,[]);
+  } finally { f.store.close();f.cleanup(); }
+});
+
+test('idle workers see a new job on the same or another connection and ignore terminal jobs', () => {
+  const f=fixture(),other=new LocalWorkspace(path.join(f.root,'data'));
+  try {
+    assert.deepEqual(f.store.pendingJobs(),[]);
+    const enqueue=(store,id)=>store.workerRpc('enqueue_image_job',{p_id:id,p_payload:{id},p_metadata:{}});
+    assert.equal(enqueue(other,'remote').state,'queued');
+    assert.deepEqual(f.store.pendingJobs().map(job=>job.id),['remote']);
+    f.store.workerRpc('claim_image_job',{p_id:'remote',p_claim:'claim'});
+    f.store.workerRpc('finish_image_job',{p_id:'remote',p_claim:'claim',p_success:false});
+    assert.deepEqual(f.store.pendingJobs(),[]);
+    assert.equal(enqueue(f.store,'here').state,'queued');
+    assert.deepEqual(f.store.pendingJobs().map(job=>job.id),['here']);
+  } finally { other.close();f.store.close();f.cleanup(); }
+});
+
+test('a queued job cannot dispatch or write its recovered archive into a different owner’s row',()=>{
+  const f=fixture();
+  try {
+    const store=f.store;
+    for(const id of ['before','after']) {
+      const args={p_id:id,p_claim:'claim'};
+      store.workerRpc('enqueue_image_job',{p_id:id,p_payload:{id},p_metadata:{}});
+      assert.equal(store.workerRpc('claim_image_job',{...args,p_user_id:'other'}).action,'stop');
+      assert.equal(store.workerRpc('claim_image_job',args).action,'prepare');
+      if(id==='after')assert.equal(store.workerRpc('dispatch_image_job',args),true);
+      const replacement={id,user_id:'other',status:'pending',metadata:{prompt:'private'}};
+      store.put('generations',id,replacement);
+      if(id==='before')assert.equal(store.workerRpc('dispatch_image_job',args),false);
+      else store.workerRpc('finish_image_job',{...args,p_success:true,p_storage_path:'original/output.png'});
+      assert.deepEqual(store.get('generations',id),replacement);
+    }
+  } finally { f.store.close();f.cleanup(); }
+});
+
 test('like SQL, a removed generation is never dispatched and a finished job never changes again',()=>{
   const f=fixture();try {
     const enqueue=id=>f.store.workerRpc('enqueue_image_job',{p_id:id,p_payload:{prompt:'Synthetic test',displayPrompt:'Synthetic test',referenceImages:[]},p_metadata:{}});

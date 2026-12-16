@@ -31,8 +31,8 @@ import { buildHappyWanPromptGuide } from '../lib/video/happyWanPromptGuide';
 import { getEvoH3DraftMode, normalizeEvoH3Prompt, toEvoH3Mode } from '../lib/video/evoH3MaxConfig';
 import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts } from '../lib/video/evoH3Max';
 import { selectProvider } from './providerRouting';
-import type { TextFeature } from '../lib/prompts/textModels';
-import { OPENAI_TEXT_MODEL, OPENROUTER_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, resolveTextModelPreferences } from "../lib/prompts/textModels";
+import { isOpenAITextModel } from '../lib/prompts/openaiText.js';
+import { OPENROUTER_TEXT_MODEL, getTextModel, getOpenAIReasoningEffort, getGeminiThinkingLevel, resolveTextModelPreferences, type TextFeature } from '../lib/prompts/textModels';
 export { getTextModel, setTextModel } from "../lib/prompts/textModels";
 
 type GeminiClient = ReturnType<typeof getGeminiClient>;
@@ -45,9 +45,9 @@ const DEFAULT_IMAGE_THINKING_LEVEL = ThinkingLevel.HIGH;
 // model and thinking settings are captured before preparing references.
 const captureTextSettings = async (feature: TextFeature, options: TextTaskOptions = {}): Promise<TextTaskOptions> => {
   if (options.model && options.reasoningEffort && options.thinkingLevel) return { ...options };
-  const preferences = await resolveTextModelPreferences(feature);
+  const preferences = await resolveTextModelPreferences(feature, options.model);
   options.signal?.throwIfAborted();
-  return { ...options, model: options.model || preferences.model,
+  return { ...options, model: preferences.model,
     reasoningEffort: options.reasoningEffort || preferences.reasoningEffort,
     thinkingLevel: options.thinkingLevel || preferences.thinkingLevel };
 };
@@ -219,7 +219,7 @@ const generateTextContent = async (
   // draft language cannot override the shared production-language policy.
   const productionParts = [...parts, { text: PRODUCTION_PROMPT_LANGUAGE }];
   options.onStage?.('connecting');
-  if (model === OPENAI_TEXT_MODEL || model === OPENROUTER_TEXT_MODEL) {
+  if (isOpenAITextModel(model) || model === OPENROUTER_TEXT_MODEL) {
     const response = await getOpenAITextClient().models.generateContent({ model, reasoningEffort, contents: { parts: productionParts }, usageContext: { action, prompt }, ...(brainstormFormat ? { brainstormFormat } : {}), ...(brainstormCount != null ? { brainstormCount } : {}) }, options);
     return { ...response, model };
   }

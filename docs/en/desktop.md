@@ -25,9 +25,11 @@ The current release is **v0.1.2** and requires **macOS 13.5 or later**. It inclu
 1. Select **Provider keys** in the top bar, or **Banana Studio → Provider API Keys…** in the Mac menu.
 2. Create a key with your chosen provider using the [provider links](models.md). The provider may require billing or model access before it accepts requests.
 3. Paste it into the matching field and select **Save**. Do not paste API keys into the generation prompt.
-4. In **AI settings → Provider routing**, match the model to your saved provider. Choose a text model too if you use Enhance or Brainstorm.
+4. In **AI settings → Provider routing**, match each model you use to a saved provider, including any text models for Enhance or Brainstorm.
 
-On builds with the [current catalog](models.md), one fal.ai key covers image generation and creative text on their default routes. MAGI-2 requires EvoLink. To use OpenAI alone, select the OpenAI route for a Sunburst image model and GPT-6.2 Sol. You can also skip Enhance/Brainstorm and write prompts directly. Check your release notes if your installed version has different model choices.
+On builds with the [current catalog](models.md), one fal.ai key covers image generation and creative text on their default routes. MAGI-2 requires EvoLink. **Image Enhance**, **Video Enhance** and **Brainstorm** default to **GPT-6.3 Astra / High**. You can choose a different model for each or skip these tools and write prompts directly.
+
+To use OpenAI alone for images and text, select OpenAI for Sunburst and Astra, then choose Astra as the global text model. GPT-6.2 Sol is also available through OpenAI with its own routing setting. Check your release notes if your installed version has different model choices.
 
 **Checkpoint:** a saved field says **Saved in Keychain** when you reopen it. Blank fields keep an existing key; the **Remove** checkbox clears only that provider's saved key. Keys are stored in macOS Keychain and are not sent to a Banana Studio cloud account.
 

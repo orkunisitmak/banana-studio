@@ -6,6 +6,11 @@ internal static class WindowPlacement
 {
     // Older files have no Maximized field and restore as a normal window.
     private sealed record Saved(int Version, int X, int Y, int Width, int Height, bool Maximized = false);
+    internal static Rectangle NormalBounds(bool isMaximized, Rectangle bounds, Rectangle restore, Rectangle lastNormal)
+    {
+        var candidate = isMaximized ? restore : bounds;
+        return candidate.Width > 0 && candidate.Height > 0 ? candidate : lastNormal;
+    }
     internal static Rectangle Constrain(Rectangle bounds, IReadOnlyList<Rectangle> workAreas, Size minimum)
     {
         if (workAreas.Count == 0) return bounds;
@@ -62,10 +67,19 @@ internal static class WindowPlacement
             var work = new Rectangle(0, 0, 1280, 720);
             var min = new Size(760, 560);
             Require(Constrain(original, new[] { work }, min) == original);
+            var second = new Rectangle(1280, 0, 1920, 1080);
+            var restored = new Rectangle(1350, 40, 900, 650);
+            Require(NormalBounds(false, original, restored, Rectangle.Empty) == original);
+            var beforeFullscreen = NormalBounds(true, second, restored, original);
+            Require(Constrain(beforeFullscreen, new[] { work, second }, min) == restored);
+            Require(Constrain(beforeFullscreen, new[] { work }, min) == new Rectangle(380, 40, 900, 650));
+            Require(NormalBounds(true, work, Rectangle.Empty, original) == original);
+            Require(NormalBounds(false, Rectangle.Empty, work, original) == original);
             Require(Constrain(new Rectangle(5000, 5000, 1400, 900), new[] { work }, min) == work);
             Require(Constrain(new Rectangle(-2000, -2000, 50, 50), new[] { work }, min) == new Rectangle(0, 0, 760, 560));
             Require(Constrain(original, new[] { new Rectangle(0, 0, 600, 400) }, min) == new Rectangle(0, 0, 600, 400));
             File.WriteAllText(Path.Combine(directory, "window-placement.json"), "not json"); Require(Load(directory) == null);
+            WebViewSession.Test(directory);
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }

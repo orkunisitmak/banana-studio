@@ -6,10 +6,11 @@ import { build } from 'esbuild';
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = app.indexOf('  const handleUseAsReference = async');
+const controls = readFileSync(new URL('../src/components/Controls.tsx', import.meta.url), 'utf8');
 const compiled = await build({ stdin: { contents: `
   import * as referenceHelpers from './src/lib/images/imageReferences';
-  import { H3_MAX_CAPABILITIES } from './src/lib/video/h3Max';
-  import { getH3MaxMode } from './src/lib/video/h3MaxConfig';
+  import { getH3MaxUIState } from './src/components/H3MaxSettings';
+  ${controls.slice(controls.indexOf('const getH3ReferenceLimits ='), controls.indexOf('const isH3MetadataOnlyUpdate ='))}
   import { getHappyWanLimits, HAPPY_WAN_MODEL } from './src/lib/video/happyWan';
   import { getMagi2Limits } from './src/lib/video/magi2Config';
   import { OMNI_LIMITS, OMNI_MODEL } from './src/lib/video/omniFlash';
@@ -18,6 +19,7 @@ const compiled = await build({ stdin: { contents: `
   export const add = async (config, media = { id: 'gallery-result', mediaType: 'image', url: 'https://example.invalid/result.png' }) => {
     const { getReferenceImageLimit } = referenceHelpers;
     const galleryVideoDuration = async () => 5;
+    const recreateLoadIdRef = { current: 0 };
     const warnings = [], errors = [];
     const setConfig = update => { config = update(config); };
     const flushSync = run => run();
@@ -47,6 +49,21 @@ test('gallery additions preserve the two-image frame-only limit', async () => {
   assert.equal(result.config, current);
   assert.equal(result.warnings.length, 1);
   assert.match(result.warnings[0][1], /2 reference images/);
+});
+test('fal H3 gallery references share twelve slots but exclude keyframes and target audio', async () => {
+  const draft = { ...config(8), videoModel: 'minimax-h3', videoProvider: 'fal', h3MaxMode: 'reference_to_video',
+    referenceVideos: [{ id: 'v1' }, { id: 'v2' }], referenceAudios: [{ id: 'a1' }, { id: 'a2' }] };
+  const video = { id: 'clip', mediaType: 'video', url: 'https://example.invalid/clip.mp4' };
+  const fullImages = await add(draft), fullVideos = await add(draft, video);
+  assert.equal(fullImages.config, draft);
+  assert.equal(fullVideos.config, draft);
+  assert.match(fullImages.warnings[0][1], /8 reference images/);
+  assert.match(fullVideos.warnings[0][1], /2 reference videos/);
+
+  const framed = await add({ ...draft, h3MaxOptions: { startImageId: 'photo-0' } });
+  assert.equal(framed.config.referenceImages.length, 9);
+  const scored = await add({ ...draft, ...config(9), videoModel: 'minimax-h3', referenceAudios: [{ id: 'score' }], h3MaxOptions: { useTargetAudio: true } }, video);
+  assert.equal(scored.config.referenceVideos.length, 3);
 });
 test('gallery Use as reference respects Happy Wan limits (50 images, 10 videos)', async () => {
   const imgDraft = {

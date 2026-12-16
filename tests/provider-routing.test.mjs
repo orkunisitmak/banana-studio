@@ -4,17 +4,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MODEL_ROUTES, PROVIDER_LABELS, resolveProvider } from '../src/lib/providers.ts';
-import { openRouterSeedanceInput, seedanceProviderError } from '../src/lib/video/seedanceProviders.ts';
-import { buildFalSeedanceInput } from '../src/lib/video/falSeedance25.ts';
 import { resizePixels } from '../src/lib/images/resizePixels.ts';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { LocalWorkspace } from '../desktop/server/store.mjs';
+import { createMediaUploader } from '../desktop/server/uploads.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const seedanceCompiled = await build({
+  stdin: {
+    contents: `
+      export { openRouterSeedanceInput, seedanceProviderError } from './src/lib/video/seedanceProviders.ts';
+      export { buildFalSeedanceInput } from './src/lib/video/falSeedance25.ts';
+    `,
+    resolveDir: root,
+    loader: 'ts',
+  },
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { openRouterSeedanceInput, seedanceProviderError, buildFalSeedanceInput } = await import(`data:text/javascript;base64,${Buffer.from(seedanceCompiled.outputFiles[0].text).toString('base64')}`);
 const compiled = await build({entryPoints:[fileURLToPath(new URL('../src/lib/images/imageEditPixels.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'node'});
 const {compositeEditPixels} = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const costCompiled = await build({entryPoints:[fileURLToPath(new URL('../src/lib/images/imageCostPreview.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'node'});
 const {getImageCostPreview} = await import('data:text/javascript;base64,'+Buffer.from(costCompiled.outputFiles[0].text).toString('base64'));
-import { LocalWorkspace } from '../desktop/server/store.mjs';
-import { createMediaUploader } from '../desktop/server/uploads.mjs';
 
 test('every key combination selects only a configured route for the same model',()=>{
   const providers=Object.keys(PROVIDER_LABELS);
@@ -36,6 +51,7 @@ test('every key combination selects only a configured route for the same model',
   }
   assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
   assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal']);
+  assert.deepEqual(MODEL_ROUTES['gpt-6.3-astra'], ['fal','evolink','openai','openrouter']);
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
@@ -104,6 +120,33 @@ test('desktop text preferences normalize existing pins and preserve feature over
     assert.throws(()=>save({p_feature_models:{variation:'minimax-h3'}}));
     assert.throws(()=>save({p_expected_user_id:'wrong-account'}));
     assert.deepEqual(save({p_feature_models:{}}).featureModels,{});
+  } finally {store.close();fs.rmSync(directory,{recursive:true,force:true});}
+});
+test('desktop keeps Astra overrides and routes separate from shared text settings across saves and restart',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'banana-astra-'));
+  let store=new LocalWorkspace(directory);
+  try {
+    const readText=()=>store.rpc('get_text_model_preferences',{},false);
+    const initial=readText();
+    assert.equal(initial.model,'claude-opus-5.5');
+    assert.equal(initial.thinkingLevel,'MEDIUM');
+    assert.equal(initial.reasoningEffort,'medium');
+    assert.deepEqual(initial.featureModels,{});
+
+    const p_expected_user_id=store.user.id;
+    const pin=(p_model,p_provider)=>store.rpc('save_provider_preference',{p_expected_user_id,p_model,p_provider},false);
+    pin('gpt-6.2-sol','openai');
+    pin('gpt-6.3-astra','openrouter');
+    assert.throws(()=>pin('gpt-6.3-astra','anthropic'),/Unsupported provider choice/);
+
+    const shared={p_expected_user_id,p_scope:'me',p_model:'gpt-6.2-sol',p_gemini_thinking:'LOW',p_openai_reasoning:'xhigh'};
+    const featureModels={enhance:'gpt-6.3-astra',brainstorm:'gemini-4-neon'};
+    const expected={...initial,model:'gpt-6.2-sol',thinkingLevel:'LOW',reasoningEffort:'xhigh',featureModels};
+    assert.deepEqual(store.rpc('save_text_model_preferences',{...shared,p_feature_models:featureModels},false),expected);
+    assert.deepEqual(store.rpc('save_text_model_preferences',shared,false),expected);
+    store.close();store=new LocalWorkspace(directory);
+    assert.deepEqual(readText(),expected);
+    assert.deepEqual(store.rpc('get_provider_preferences',{},false),{'gpt-6.2-sol':'openai','gpt-6.3-astra':'openrouter'});
   } finally {store.close();fs.rmSync(directory,{recursive:true,force:true});}
 });
 test('OpenRouter local frame uploads use bytes without requiring an EvoLink or fal.ai key',async()=>{

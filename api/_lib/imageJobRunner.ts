@@ -32,26 +32,64 @@ const rpc = async (db:any,name:string,args:Record<string,unknown>) => {
 };
 const finishAudit = (db:any,id:string) => {
   let finished=false;
-  return { id, async finish(outcome:'completed'|'failed'|'rejected',requestId?:string|null,status?:number) {
-    if (finished) return;
-    const safe = requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:null;
-    await rpc(db,'finish_openai_request',{p_id:id,p_outcome:outcome,p_provider_request_id:safe,p_provider_status:status||null});
-    finished=true;
-  } };
+  return {
+    id,
+    async defer(jobId:string,claim:string,seconds:number,requestId:string|null,reason:'rate'|'quota') {
+      const safe = requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:null;
+      const deferred=await rpc(db,'defer_refused_image_job',{p_id:jobId,p_claim:claim,p_retry_after:seconds,p_request_id:safe,p_wait_reason:reason});
+      // Both the local and hosted deferral transactions already close the audit.
+      if (deferred===true) finished=true;
+      return deferred===true;
+    },
+    async finish(outcome:'completed'|'failed'|'rejected',requestId?:string|null,status?:number) {
+      if (finished) return;
+      const safe = requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:null;
+      await rpc(db,'finish_openai_request',{p_id:id,p_outcome:outcome,p_provider_request_id:safe,p_provider_status:status||null});
+      finished=true;
+    },
+  };
+};
+
+// A lost UPDATE response does not mean the accepted task was lost. Check
+// the owner's exact binding before closing the job as untrackable.
+const bindFalTask = async (db:any,job:ImageJobMessage,task:string) => {
+  for (let attempt=0;attempt<2;attempt++) {
+    if (await saveGenerationTask(db,job.id,job.userId,task).catch(()=>false)) return true;
+  }
+  const {data,error} = await db.from('generations').select('task_id').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+  if (error) throw new ImageJobWait(10);
+  return data?.task_id === task;
+};
+
+// A paid output can outlive a failed upload acknowledgement, audit or finish
+// RPC. Keep the dispatch observable and only expose a confirmed storage path.
+const checkpointImage = async (db:any,job:ImageJobMessage,audit:string,metadata:Record<string,unknown>,path?:string) => {
+  const {data:row,error} = await db.from('generations').select('metadata').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+  if (error || row?.metadata?.openaiAuditId !== audit) return;
+  const saved = {...row.metadata,...metadata};
+  if (path) {
+    delete saved.error;
+    delete saved.imageStage;
+  }
+  await db.from('generations').update({metadata:saved,...(path?{status:'completed',url:'',storage_path:path}:{})})
+    .eq('id',job.id).eq('user_id',job.userId).eq('status','processing').eq('metadata->>openaiAuditId',audit);
 };
 
 /** After dispatch, only query existing task state or inspect storage. Never send another generation request. */
 const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
-  const {data:row,error} = await db.from('generations').select('status,metadata,storage_path,image_model,task_id').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+  const {data:row,error} = await db.from('generations').select('status,metadata,image_model,task_id').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
   if (error) throw new Error('Saved image state is unavailable.');
-  const finish = (success:boolean,metadata?:any,path?:string,error?:string) => rpc(db,'finish_image_job',{
-    p_id:job.id,p_claim:claim.claim,p_success:success,p_metadata:metadata||null,p_storage_path:path||null,p_error:error||null,
-  });
-  if (row?.status==='completed') {
-    if (claim.audit) await finishAudit(db,claim.audit).finish('completed',row.task_id || row.metadata?.openaiRequestId,200);
-    await finish(true,row.metadata,row.storage_path);
-    return;
-  }
+  // The job cannot be reclaimed once closed. Record its audit first, then
+  // merge only new facts so concurrent gallery changes survive reconciliation.
+  const finish = async (success:boolean,receipt:{
+    requestId?:string; status?:number; message?:string; metadata?:Record<string,unknown>; path?:string;
+  }) => {
+    if (claim.audit) await finishAudit(db,claim.audit).finish(success?'completed':'failed',receipt.requestId,receipt.status);
+    await rpc(db,'finish_image_job',{
+      p_id:job.id,p_claim:claim.claim,p_success:success,p_metadata:receipt.metadata||null,p_storage_path:receipt.path||null,p_error:receipt.message||null,
+    });
+  };
+  if (row?.status==='completed') return finish(true,{requestId:row.task_id || row.metadata?.openaiRequestId,status:200});
   if ((row?.image_model === SEEDREAM_MODEL && row.task_id && isSeedreamEndpoint(row.metadata?.falEndpoint))
     || (row?.image_model === NANO_BANANA_3_MODEL && row.task_id && isNanoBanana3Endpoint(row.metadata?.falEndpoint))) {
     // A gallery row is editable. Never use the service key to read a task
@@ -59,32 +97,30 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
     const {data:registered,error:lookup} = await db.from('provider_tasks').select('user_id').eq('provider','fal').eq('task_id',row.task_id).maybeSingle();
     if (lookup) throw new ImageJobWait(10);
     if (!registered || registered.user_id !== job.userId) {
-      await finish(false,undefined,undefined,'The saved fal task could not be authorized. No new request was sent.');
-      if (claim.audit) await finishAudit(db,claim.audit).finish('failed');
-      return;
+      return finish(false,{message:'The saved fal task could not be authorized. No new request was sent.'});
     }
     const {http,body} = await readFalImageStatus(row.metadata.falEndpoint,row.task_id,process.env.FAL_KEY,job.userId,db);
     if (http !== 200 || body.status === 'RUNNING') throw new ImageJobWait(http !== 200 ? 30 : 5);
-    const success = body.status === 'SUCCEEDED';
-    if (claim.audit) await finishAudit(db,claim.audit).finish(success ? 'completed' : 'failed',row.task_id,http);
     // The completed manifest, including storage_path, is already in the row.
-    await finish(success,undefined,undefined,body.error);
-    return;
+    return finish(body.status === 'SUCCEEDED',{requestId:row.task_id,status:http,message:body.error});
   }
   const elapsed=Date.now()-new Date(claim.dispatchedAt).getTime();
   if (elapsed<330_000) throw new ImageJobWait(Math.max(1,Math.ceil((330_000-elapsed)/1000)));
   const storage=db.storage.from('media');
-  for (const extension of ['png','jpg','webp','svg','gif']) {
+  const format=row?.metadata?.openaiImageOptions?.outputFormat;
+  const preferred=format==='jpeg'?'jpg':['webp','gif','svg'].includes(format)?format:'png';
+  for (const extension of new Set([preferred,'png','jpg','webp','gif','svg'])) {
     const path=`openai/${job.userId}/${job.id}.${extension}`;
     const file=await readStoredImage(storage,path,row?.metadata?.imageOutputSha256,true);
-    if (file) {
-      await finish(true,{...row?.metadata,imageOutputSize:file.size,imageOutputBytes:file.bytes,imageStoragePath:path,storageRecoveredAt:Date.now()},path);
-      if (claim.audit) await finishAudit(db,claim.audit).finish('completed',row?.metadata?.openaiRequestId,200);
-      return;
-    }
+    if (file) return finish(true,{
+      requestId:row?.metadata?.openaiRequestId,status:200,path,
+      metadata:{error:null,imageOutputSize:file.size,imageOutputBytes:file.bytes,imageStoragePath:path,storageRecoveredAt:Date.now()},
+    });
   }
-  await finish(false,row?.metadata,undefined,row?.metadata?.error||'The image worker was interrupted. The saved job was retained and generation was not repeated. Check usage before creating another image.');
-  if (claim.audit) await finishAudit(db,claim.audit).finish('failed',row?.metadata?.openaiRequestId);
+  await finish(false,{
+    requestId:row?.metadata?.openaiRequestId,
+    message:row?.metadata?.error||'The image worker was interrupted. The saved job was retained and generation was not repeated. Check usage before creating another image.',
+  });
 };
 
 export const runImageJob = async (db:any,job:ImageJobMessage) => {
@@ -149,9 +185,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
         await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{falRequestId:task},p_error:'The accepted Seedream task could not be registered (' + task + '). No new request was sent.'});
         throw error;
       }
-      // Repeating only the idempotent binding handles an ambiguous DB reply.
-      const bind = () => saveGenerationTask(db,job.id,job.userId,task).catch(()=>false);
-      if (!await bind() && !await bind()) {
+      if (!await bindFalTask(db,job,task)) {
         await guard.finish('failed',task,response.status);
         await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{falRequestId:task},p_error:'Could not save the registered Seedream task (' + task + '). Contact an administrator before retrying.'});
         return;
@@ -247,8 +281,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
         await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'The accepted Nano Banana 3 task could not be registered (' + task + '). No new request was sent.' });
         throw error;
       }
-      const bind = () => saveGenerationTask(db, job.id, job.userId, task).catch(() => false);
-      if (!await bind() && !await bind()) {
+      if (!await bindFalTask(db,job,task)) {
         await guard.finish('failed', task, falResponse.status);
         await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'Could not save the registered Nano Banana 3 task (' + task + '). Contact an administrator before retrying.' });
         return;
@@ -263,13 +296,16 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
         return dispatched;
       },
       deferRateLimit:async (seconds,requestId,reason) => {
-        const safeRequestId=requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:null;
-        const deferred=await rpc(db,'defer_refused_image_job',{p_id:job.id,p_claim:token,p_retry_after:seconds,p_request_id:safeRequestId,p_wait_reason:reason});
-        if (deferred===true) rateLimitDelay=seconds;
-        return deferred===true;
+        const deferred=await guard.defer(job.id,token,seconds,requestId,reason);
+        if (deferred) rateLimitDelay=seconds;
+        return deferred;
       },
     });
     if (rateLimitDelay || result?.code==='IMAGE_PROVIDER_RATE_STATE_UNKNOWN') throw new ImageJobWait(rateLimitDelay || Number(result.retryAfter) || 60);
+    if (result?.code==='IMAGE_STORAGE_STATE_UNKNOWN') {
+      await checkpointImage(db,job,claim.audit,result.metadata);
+      throw new ImageJobWait(10);
+    }
     // The lease ended before dispatch, so no provider request was sent. Leave
     // the job unfinished: claim_image_job reclaims it on redelivery and bounds
     // consecutive preparations that never reach dispatch.
@@ -282,6 +318,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
     // A redelivery can safely retry preparation if no dispatch was committed.
     // A committed dispatch is observed on redelivery and can never call again.
     if (!dispatched) await guard.finish('rejected').catch(()=>{});
+    else if (status===200 && result?.storagePath) await checkpointImage(db,job,claim.audit,result.metadata,result.storagePath);
     throw error;
   }
 };

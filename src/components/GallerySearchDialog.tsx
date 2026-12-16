@@ -42,7 +42,7 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
   const [peopleLoading, setPeopleLoading] = useState(true);
   const [peopleError, setPeopleError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const [active, setActive] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -59,8 +59,16 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
   }), [facets]);
   const options = useMemo(() => picker ? choices[picker].filter(option => searchMatchScore(normalizeSearch(option.label), pickerQuery) >= 0) : [], [picker, choices, pickerQuery]);
   const count = picker ? options.length : results.length;
-  const activeIndex = Math.min(active, Math.max(0, count - 1));
+  // New pages and person labels can insert rows ahead of the highlighted choice.
+  const activeIndex = activeKey === null ? 0 : Math.max(0, picker
+    ? options.findIndex(option => option.value === activeKey)
+    : results.findIndex(entry => entry.key === activeKey));
   const visibleCount = Math.max(limit, activeIndex + 1);
+  const activate = useCallback((index: number) => {
+    setActiveKey(picker ? options[index]?.value ?? null : results[index]?.key ?? null);
+    if (index >= limit) setLimit(index + PAGE_SIZE);
+  }, [picker, options, results, limit]);
+  const searching = !!isLoading || (peopleLoading && (picker === 'person' || (!picker && !!(query.trim() || filters.person))));
   const hasFilters = Object.keys(EMPTY_SEARCH_FILTERS).some(key => filters[key as keyof SearchFilters] !== EMPTY_SEARCH_FILTERS[key as keyof SearchFilters]);
 
   useEffect(() => {
@@ -97,16 +105,21 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
     return () => viewport?.removeEventListener('resize', resize);
   }, []);
 
-  useEffect(() => {
-    setActive(0); setLimit(PAGE_SIZE);
+  const resetPosition = useCallback(() => {
+    setActiveKey(null); setLimit(PAGE_SIZE);
     if (resultsList.current) resultsList.current.scrollTop = 0;
-  }, [query, filters, picker, pickerQuery]);
+  }, []);
   useEffect(() => {
     resultsList.current?.querySelector(`[data-search-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
 
-  const openPicker = (next: Picker) => { setPicker(current => current === next ? null : next); setPickerQuery(''); input.current?.focus(); };
-  const leavePicker = useCallback(() => { setPicker(null); setPickerQuery(''); input.current?.focus(); }, []);
+  const openPicker = useCallback((next: Picker | null) => {
+    resetPosition();
+    setPicker(current => current === next ? null : next);
+    setPickerQuery('');
+    input.current?.focus();
+  }, [resetPosition]);
+  const leavePicker = useCallback(() => openPicker(null), [openPicker]);
   const choose = useCallback((position: number) => {
     if (!picker) {
       if (results[position]) onSelect(results[position]);
@@ -115,10 +128,13 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
     const option = options[position];
     if (!option) return;
     setFilters(previous => {
+      // Unfiled media and folders-only are mutually exclusive, in either order.
+      if (picker === 'type' && option.value === 'folder') {
+        return { ...EMPTY_SEARCH_FILTERS, type: 'folder', folder: previous.folder === '__root__' ? '' : previous.folder };
+      }
       const next = { ...previous, [picker]: picker === 'days' ? Number(option.value) : option.value };
-      // Selecting a media filter leaves the mutually exclusive folders-only view.
-      if (picker !== 'type' && picker !== 'folder' && next.type === 'folder') next.type = 'all';
-      if (picker === 'type' && option.value === 'folder') return { ...EMPTY_SEARCH_FILTERS, type: 'folder', folder: previous.folder };
+      const mediaOnly = picker === 'folder' ? option.value === '__root__' : option.value !== String(EMPTY_SEARCH_FILTERS[picker]);
+      if (next.type === 'folder' && mediaOnly) next.type = 'all';
       return next;
     });
     leavePicker();
@@ -144,12 +160,12 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
       if (['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
         event.preventDefault(); event.stopPropagation();
         if (event.key === 'Enter') choose(activeIndex);
-        else setActive(value => Math.max(0, Math.min(count - 1, Math.min(value, count - 1) + (event.key === 'ArrowDown' ? 1 : -1))));
+        else activate(Math.max(0, Math.min(count - 1, activeIndex + (event.key === 'ArrowDown' ? 1 : -1))));
       }
     };
     document.addEventListener('keydown', keydown, true);
     return () => document.removeEventListener('keydown', keydown, true);
-  }, [picker, leavePicker, onClose, choose, activeIndex, count]);
+  }, [picker, leavePicker, onClose, choose, activate, activeIndex, count]);
 
   const chip = (key: Picker, Icon: typeof Search, fallback: string) => {
     const value = String(filters[key]);
@@ -168,7 +184,10 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
       <div className="gs-input-row">
         {picker ? <button className="gs-icon-button" aria-label="Back to search results" onClick={leavePicker}><ArrowLeft size={20} /></button> : <Search className="gs-search-icon" size={22} />}
         <input ref={input} role="combobox" aria-label={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}` : 'Search all folders and generations'} aria-expanded="true" aria-controls="gallery-search-results" aria-autocomplete="list" aria-activedescendant={count ? `gallery-search-option-${activeIndex}` : undefined}
-          autoComplete="off" spellCheck={false} value={picker ? pickerQuery : query} onChange={event => picker ? setPickerQuery(event.target.value) : setQuery(event.target.value)}
+          autoComplete="off" spellCheck={false} value={picker ? pickerQuery : query} onChange={event => {
+            resetPosition();
+            if (picker) setPickerQuery(event.target.value); else setQuery(event.target.value);
+          }}
           placeholder={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}…` : 'Search folders, prompts, people…'} />
         <button className="gs-icon-button" aria-label="Close search" title="Close search (Esc)" onClick={onClose}><X size={18} /></button>
       </div>
@@ -178,24 +197,25 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
         {chip('days', Clock, 'Date')}{chip('status', SlidersHorizontal, 'Status')}
         {hasFilters && <button className="gs-clear" onClick={() => { setFilters({ ...EMPTY_SEARCH_FILTERS }); leavePicker(); }}>Clear filters</button>}
       </div>
-      {(loadError || peopleError) && <div className="gs-notice" role="status"><AlertTriangle size={15} /><span>{loadError || peopleError} {peopleError && 'Other search results are still available.'}</span>{peopleError && <button onClick={() => { setRetry(value => value + 1); input.current?.focus(); }}>Retry</button>}</div>}
+      {loadError && <div className="gs-notice" role="status"><AlertTriangle size={15} /><span>{loadError}</span></div>}
+      {peopleError && <div className="gs-notice" role="status"><AlertTriangle size={15} /><span>{peopleError} {!loadError && 'Other search results are still available.'}</span><button onClick={() => { setRetry(value => value + 1); input.current?.focus(); }}>Retry</button></div>}
       <div className="gs-section-label">
         <span>{picker ? `${PICKER_LABELS[picker]}${picker === 'folder' ? ' · includes subfolders' : picker === 'person' ? ' · saved reference labels' : ''}` : query || hasFilters ? 'Results across your gallery' : 'Folders & recent generations'}</span>
         {(isLoading || peopleLoading) && <span className="gs-loading"><Loader2 size={12} />{isLoading ? 'Loading gallery…' : 'Loading people…'}</span>}
       </div>
-      <div ref={resultsList} id="gallery-search-results" className="gs-results" role="listbox" aria-label={picker ? `${PICKER_LABELS[picker]} options` : 'Search results'} aria-busy={!!isLoading || (!!picker && picker === 'person' && peopleLoading)}>
-        {picker ? options.slice(0, visibleCount).map((option, i) => <div key={option.value} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option gs-filter-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => setActive(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
+      <div ref={resultsList} id="gallery-search-results" className="gs-results" role="listbox" aria-label={picker ? `${PICKER_LABELS[picker]} options` : 'Search results'} aria-busy={searching}>
+        {picker ? options.slice(0, visibleCount).map((option, i) => <div key={option.value} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option gs-filter-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => activate(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
           <span>{option.label}</span>{String(filters[picker]) === option.value && <Check size={16} />}
-        </div>) : results.slice(0, visibleCount).map((entry, i) => <div key={entry.key} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => setActive(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
+        </div>) : results.slice(0, visibleCount).map((entry, i) => <div key={entry.key} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => activate(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
           <SearchPreview entry={entry} />
           <div className="gs-result-copy"><div className="gs-result-title">{entry.title}</div><div className="gs-result-path">{entry.type === 'folder' ? 'Folder · ' : ''}{entry.path}</div>
             {entry.type !== 'folder' && <div className="gs-meta"><span>{entry.type === 'video' ? 'Video' : 'Image'}</span>{entry.modelLabel && <span>{entry.modelLabel}</span>}{entry.people.length > 0 && <span>{entry.people.join(', ')}</span>}{entry.createdAt > 0 && <span>{new Date(entry.createdAt).toLocaleDateString()}</span>}{entry.status !== 'completed' && <span className={entry.status === 'failed' ? 'gs-failed' : ''}>{entry.status === 'running' ? 'Generating' : 'Failed'}</span>}</div>}
           </div>
           {entry.favorite && <Heart size={14} className="gs-favorite" />}<CornerDownLeft size={15} className="gs-enter" />
         </div>)}
-        {!count && <div className="gs-empty"><Search size={28} /><strong>{personFilterUnavailable && peopleError ? 'Person filter unavailable' : isLoading || personFilterUnavailable || picker === 'person' && peopleLoading ? 'Still loading…' : 'No matches found'}</strong><span>{personFilterUnavailable && peopleError ? 'Retry loading people or clear this filter.' : picker ? 'Try another name.' : 'Try fewer words or clear a filter.'}</span></div>}
+        {!count && <div className="gs-empty"><Search size={28} /><strong>{personFilterUnavailable && peopleError ? 'Person filter unavailable' : searching ? 'Still loading…' : 'No matches found'}</strong>{!searching && <span>{personFilterUnavailable && peopleError ? 'Retry loading people or clear this filter.' : picker ? 'Try another name.' : 'Try fewer words or clear a filter.'}</span>}</div>}
       </div>
-      {count > visibleCount && <button className="gs-more" onClick={() => { setLimit(value => Math.max(value, visibleCount) + PAGE_SIZE); setActive(visibleCount); input.current?.focus(); }}>Show more ({count - visibleCount})</button>}
+      {count > visibleCount && <button className="gs-more" onClick={() => { activate(visibleCount); input.current?.focus(); }}>Show more ({count - visibleCount})</button>}
       <footer className="gs-footer"><span aria-live="polite">{count.toLocaleString()} {picker ? 'options' : 'results'}</span><span className="gs-key-hints"><kbd>↑</kbd><kbd>↓</kbd> navigate <kbd>↵</kbd> open <kbd>esc</kbd> {picker ? 'back' : 'close'}</span></footer>
     </section>
   </div>, document.body);

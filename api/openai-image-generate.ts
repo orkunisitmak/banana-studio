@@ -134,7 +134,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
   if (!guard) return;
   let providerStatus: number | undefined;
   let providerErrorCode: string | undefined;
-  let outcome: 'completed' | 'failed' | 'rejected' = 'rejected';
+  let outcome: 'completed' | 'failed' | 'rejected' | 'unconfirmed' = 'rejected';
   let storedPath: string | undefined;
   // Keep references/settings and the result durable even if the browser closes.
   // An INSERT also makes duplicate submissions with the same ID fail before
@@ -181,10 +181,13 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     let dispatched = true;
     if (context.dispatch) {
       try { dispatched = await context.dispatch(metadata); }
-      catch { throw new SavedImageError('The saved image job could not be marked as started. No provider request was sent. Try again.'); }
+      catch {
+        // An ambiguous dispatch is not permission to send. Redelivery checks
+        // the saved claim before either preparing again or observing it.
+        return res.status(503).json({ code:'IMAGE_CLAIM_LOST', error:'The saved image job could not be marked as started. No provider request was sent. Try again.' });
+      }
     }
     if (!dispatched) {
-      await guard.finish('rejected');
       return res.status(409).json({ code:'IMAGE_CLAIM_LOST', error:'The saved worker claim is no longer active. No provider request was sent.' });
     }
     outcome = 'failed';
@@ -203,7 +206,8 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
         let deferred = false;
         try { deferred = await context.deferRateLimit(retryAfter,metadata.openaiRequestId as string|null,quotaWait?'quota':'rate'); }
         catch { /* Reconcile this same job if the deferral acknowledgement was lost. */ }
-        await guard.finish('rejected',metadata.openaiRequestId as string|null,429);
+        // Finalize in finally, outside the provider error handler. Losing the
+        // audit response must not turn a committed deferral into a failed card.
         return res.status(202).json({ code:deferred?'IMAGE_PROVIDER_RATE_WAIT':'IMAGE_PROVIDER_RATE_STATE_UNKNOWN',retryAfter });
       }
       metadata.openaiError = { status: response.status, ...(providerErrorCode ? { code: providerErrorCode } : {}) };
@@ -218,11 +222,13 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     metadata.generationCost = usd == null ? null : { usd, source: falCost == null ? 'provider_usage' : 'provider_actual' };
     // Log returned usage before storage, since a storage failure doesn't undo
     // the provider charge. Missing usage remains NULL, never a guessed price.
-    const { error: usageError } = await db.from('usage_logs').insert({
-      user_id: user.id, action: 'generate', model: body.model,
-      prompt: storedPrompt.slice(0, 500), image_count: Array.isArray(data?.data) ? data.data.length : 0, estimated_cost: usd,
-    });
-    if (usageError) metadata.usageLogError = 'Usage could not be recorded in the admin log.';
+    try {
+      const { error } = await db.from('usage_logs').insert({
+        user_id: user.id, action: 'generate', model: body.model,
+        prompt: storedPrompt.slice(0, 500), image_count: Array.isArray(data?.data) ? data.data.length : 0, estimated_cost: usd,
+      });
+      if (error) throw error;
+    } catch { metadata.usageLogError = 'Usage could not be recorded in the admin log.'; }
     const b64 = data?.data?.[0]?.b64_json;
     if (typeof b64 !== 'string' || !b64) throw new SavedImageError(`${PROVIDER_LABELS[provider]} returned no image. Check usage before generating again.`);
     const mime = data?.data?.[0]?.media_type;
@@ -249,19 +255,35 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     // This path belongs to the unique generation INSERT above. If an upload
     // succeeded but its response was lost, retrying these same bytes is safe.
     const uploadError = await saveGeneratedImage(upsert => db.storage.from('media').upload(storagePath, imageBytes, { contentType: outputFormat === 'svg' ? 'image/svg+xml' : 'image/' + outputFormat, upsert }));
-    if (uploadError && !await readStoredImage(db.storage.from('media'), storagePath, metadata.imageOutputSha256 as string)) {
-      metadata.storageError = { status: uploadError.statusCode || uploadError.status || null, message: 'Image storage failed.' };
-      console.warn('OpenAI image storage failed', body.id, { ...metadata.storageError as object, bytes: imageBytes.length, elapsedMs: Date.now() - startedAt });
-      throw new SavedImageError(`${PROVIDER_LABELS[provider]} generated the image, but saving it failed. Usage has been recorded; retrying generation may incur another charge.`);
+    if (uploadError) {
+      let recovered;
+      try {
+        recovered = await readStoredImage(db.storage.from('media'), storagePath, metadata.imageOutputSha256 as string, !!context.dispatch);
+      } catch (error) {
+        if (!context.dispatch) throw error;
+        // Neither the upload nor the confirming read answered. Keep the
+        // checksum for the worker to verify without another paid request.
+        outcome = 'unconfirmed';
+        return res.status(202).json({ code: 'IMAGE_STORAGE_STATE_UNKNOWN', metadata });
+      }
+      if (!recovered) {
+        metadata.storageError = { status: uploadError.statusCode || uploadError.status || null, message: 'Image storage failed.' };
+        console.warn('OpenAI image storage failed', body.id, { ...metadata.storageError as object, bytes: imageBytes.length, elapsedMs: Date.now() - startedAt });
+        throw new SavedImageError(`${PROVIDER_LABELS[provider]} generated the image, but saving it failed. Usage has been recorded; retrying generation may incur another charge.`);
+      }
     }
     storedPath = storagePath;
-    const url = await signedMediaUrl(db.storage.from('media'), storagePath);
+    // The worker commits via finish_image_job after its audit, preserving the
+    // queue receipt and concurrent gallery edits. Only direct callers need a URL.
+    const url = context.dispatch ? '' : await signedMediaUrl(db.storage.from('media'), storagePath);
     metadata.generationCompletedAt = Date.now();
     metadata.generationTime = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-    const { error: saveError } = await db.from('generations').update({ status: 'completed', url: '', storage_path: storagePath, metadata }).eq('id', body.id).eq('user_id', user.id);
-    if (saveError) metadata.persistenceWarning = 'Image stored; gallery metadata could not be updated.';
     outcome = 'completed';
-    await guard.finish('completed', typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
+    if (!context.dispatch) {
+      const { error: saveError } = await db.from('generations').update({ status: 'completed', url: '', storage_path: storagePath, metadata }).eq('id', body.id).eq('user_id', user.id);
+      if (saveError) metadata.persistenceWarning = 'Image stored; gallery metadata could not be updated.';
+      await guard.finish('completed', typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
+    }
     // Return a compact URL rather than base64: high-quality PNGs exceed the
     // deployment's response-size limit. No credential is sent to the browser.
     return res.status(200).json({ id: body.id, url, storagePath, referenceImages: safeRefs, metadata });
@@ -273,7 +295,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       outcome = 'completed';
       metadata.generationCompletedAt ??= Date.now();
       metadata.generationTime ??= Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-      await db.from('generations').update({ status: 'completed', url: '', storage_path: storedPath, metadata }).eq('id', body.id).eq('user_id', user.id);
+      if (!context.dispatch) await db.from('generations').update({ status: 'completed', url: '', storage_path: storedPath, metadata }).eq('id', body.id).eq('user_id', user.id);
       return res.status(200).json({ id: body.id, url: '', storagePath: storedPath, referenceImages: safeRefs, metadata });
     }
     const message = error?.name === 'TimeoutError'
@@ -281,11 +303,13 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       : error instanceof SavedImageError ? error.message : provider === 'openai' ? openAIErrorMessage(error?.status, providerErrorCode) : `${PROVIDER_LABELS[provider]} could not finish the image. Check provider usage before submitting again.`;
     console.warn('OpenAI image request failed', { id: body.id, auditId: guard.id, status: providerStatus ?? null,
       code: providerErrorCode ?? null, elapsedMs: Date.now() - startedAt });
-    await db.from('generations').update({ status: 'failed', metadata: { ...metadata, error: message } }).eq('id', body.id).eq('user_id', user.id);
-    // Until the provider call starts, nothing was sent; keep the ledger at rejected.
-    await guard.finish(outcome === 'rejected' ? 'rejected' : 'failed', typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
-    return res.status(error?.status >= 400 && error?.status <= 599 ? error.status : 502).json({ error: message });
+    // Never let an expired worker write over another claim's gallery row.
+    if (!context.dispatch) {
+      await db.from('generations').update({ status: 'failed', metadata: { ...metadata, error: message } }).eq('id', body.id).eq('user_id', user.id);
+      await guard.finish(outcome === 'rejected' ? 'rejected' : 'failed', typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
+    }
+    return res.status(error?.status >= 400 && error?.status <= 599 ? error.status : 502).json(context.dispatch ? { error: message, metadata } : { error: message });
   } finally {
-    await guard.finish(outcome, typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
+    if (outcome !== 'unconfirmed') await guard.finish(outcome, typeof metadata.openaiRequestId === 'string' ? metadata.openaiRequestId : null, providerStatus);
   }
 }

@@ -6,10 +6,13 @@ import { build } from 'esbuild';
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = app.indexOf('  const handleSelectTemplate =');
+const controls = readFileSync(new URL('../src/components/Controls.tsx', import.meta.url), 'utf8');
 const compiled = await build({ stdin: { contents: `
   import { getActiveImageModel, getActiveVideoModel } from './src/types';
   import { mergePersonReferenceInputs } from './src/lib/references/personReferences';
   import { getReferenceImageLimit } from './src/lib/images/imageReferences';
+  import { getH3MaxUIState } from './src/components/H3MaxSettings';
+  ${controls.slice(controls.indexOf('const getH3ReferenceLimits ='), controls.indexOf('const isH3MetadataOnlyUpdate ='))}
   export const apply = (config, template) => {
     let applied, changes = 0; const errors = [];
     const resolveImageModel = getActiveImageModel;
@@ -76,6 +79,13 @@ test('H3 templates use the selected action rather than the inactive image model'
 test('H3 reference templates count attached keyframes separately without counting missing or repeated IDs', () => {
   accepted(template(12, { videoModel: 'minimax-h3', h3MaxMode: 'reference_to_video', h3MaxOptions: { startImageId: 'template-0', middleImageId: 'template-1', endImageId: 'template-2' } }));
   rejected(template(11, { videoModel: 'minimax-h3', h3MaxMode: 'reference_to_video', h3MaxOptions: { startImageId: 'template-0', middleImageId: 'template-0', endImageId: 'missing' } }), 10);
+});
+test('H3 template clips and recordings reserve room before merging current images', () => {
+  const current = { ...draft, referenceImages: [{ id: 'current', data: 'data:image/png;base64,current', mimeType: 'image/png' }] };
+  const settings = { videoModel: 'minimax-h3', videoProvider: 'fal', h3MaxMode: 'reference_to_video',
+    referenceVideos: [{ id: 'v1' }, { id: 'v2' }], referenceAudios: [{ id: 'a1' }, { id: 'a2' }] };
+  rejected(template(8, settings), 8, current);
+  accepted(template(8, { ...settings, h3MaxOptions: { startImageId: 'template-0' } }), current);
 });
 test('image template limits remain unchanged', () => {
   accepted(template(16, { mode: 'image', imageModel: 'gpt-image-2.6-sunburst' }));

@@ -1,9 +1,8 @@
 import { supabase } from './authService';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
-import type { OpenAIReasoningEffort } from '../lib/prompts/openaiText';
+import { isOpenAITextModel, type OpenAIReasoningEffort } from '../lib/prompts/openaiText.js';
 import { selectProvider } from './providerRouting';
-import { GEMINI_TEXT_MODEL, isGeminiTextModel } from '../types';
-import { OPENAI_TEXT_MODEL } from '../lib/prompts/openaiText';
+import { GEMINI_TEXT_MODEL, isGeminiTextModel, type TextModelId } from '../types';
 import { OPENROUTER_TEXT_MODEL } from '../lib/prompts/openrouterText';
 import { hasYouTubeFootage } from '../lib/prompts/youtubeFootage';
 
@@ -11,7 +10,7 @@ export type TextTaskStage = 'preparing' | 'connecting' | 'generating' | 'finishi
 export interface TextTaskOptions {
   signal?: AbortSignal;
   onStage?: (stage: TextTaskStage) => void;
-  model?: string;
+  model?: TextModelId;
   reasoningEffort?: OpenAIReasoningEffort;
   thinkingLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
 }
@@ -172,10 +171,11 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
     reasoningEffort: request.reasoningEffort || ({ LOW: 'low', MEDIUM: 'medium', HIGH: 'high' } as const)[config?.thinkingConfig?.thinkingLevel as 'LOW' | 'MEDIUM' | 'HIGH'],
     usageContext: request.usageContext || { action: 'enhance' as const, prompt: footage ? '[youtube-video-brief]' : '[text-task]' },
   };
+  const openAIModel = isOpenAITextModel(request.model);
   const endpoint = isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
-    : request.model === OPENAI_TEXT_MODEL && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
-    : request.model === OPENAI_TEXT_MODEL || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;
+    : openAIModel && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
+    : openAIModel || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;
   return generateContent(normalized, endpoint, options);
 };
 export const getGeminiClient = () => ({

@@ -41,7 +41,9 @@ In **Brainstorm**, choose **Simple** for general visual concepts or **YouTube** 
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
-In **AI settings**, choose Claude Opus 5.5, GPT-6.2 Sol, Gemini 4 Hydrogen or Gemini 4 Neon and set the thinking/reasoning level. The initial creative setting is Opus 5.5 / Medium. The [provider table](models.md) lists the available routes for each.
+The same **Enhance** button works for images and video. In **AI settings → AI Text Model**, **Enhance image prompt** (including gallery edits), **Enhance video prompt** and **Brainstorm** each default to **GPT-6.3 Astra**. All three use **High** reasoning with Astra, even when you select it explicitly.
+
+Choose another model in the dropdown for the feature you want to change. Your saved choices take precedence, and changing the global model alone does not affect these three features. **Prompt variations** follow the global setting (initially **Claude Opus 5.5 / Medium**) unless you choose a model for them. See the [provider table](models.md) for available routes.
 
 Production descriptions are prepared in English even if your draft is Turkish. Requested visible text, names and quoted dialogue keep their intended language. Review the enhanced prompt when exact wording matters.
 

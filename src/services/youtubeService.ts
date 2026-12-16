@@ -38,55 +38,13 @@ export type InputType = { kind: 'video'; videoId: string } | { kind: 'channel'; 
 
 // --- Helpers ---
 
-const parseVideoId = (input: string): string | null => {
-  const trimmed = input.trim();
-  try {
-    const url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
-    const shortHost = url.hostname === 'youtu.be' || url.hostname === 'www.youtu.be';
-    const youtubeHost = url.hostname === 'youtube.com' || url.hostname.endsWith('.youtube.com');
-    const embedHost = url.hostname === 'youtube-nocookie.com' || url.hostname === 'www.youtube-nocookie.com';
-    if (!['http:', 'https:'].includes(url.protocol) || (!shortHost && !youtubeHost && !embedHost)) return null;
-    const validId = (value: string | null) => value && /^[a-zA-Z0-9_-]{11}$/.test(value) ? value : null;
+const VIDEO_ID = /^[a-zA-Z0-9_-]{11}$/;
+type ParsedInput = { type: 'video' | 'handle' | 'channelId' | 'username'; value: string };
 
-    // youtube.com/watch?v=ID
-    const vParam = url.searchParams.get('v');
-    if (youtubeHost && url.pathname === '/watch' && vParam) return validId(vParam);
+const parseVideo = (id: string | undefined): ParsedInput | null =>
+  id && VIDEO_ID.test(id) ? { type: 'video', value: id } : null;
 
-    // youtu.be/ID
-    if (shortHost) {
-      const id = url.pathname.slice(1).split('/')[0];
-      return validId(id);
-    }
-
-    // youtube.com/shorts/ID  or  youtube.com/live/ID
-    const shortMatch = youtubeHost && url.pathname.match(/^\/(shorts|live)\/([a-zA-Z0-9_-]+)(?:\/|$)/);
-    if (shortMatch) return validId(shortMatch[2]);
-
-    // youtube.com/embed/ID
-    const embedMatch = url.pathname.match(/^\/embed\/([a-zA-Z0-9_-]+)/);
-    if (embedMatch) return validId(embedMatch[1]);
-  } catch { /* not a URL */ }
-  return null;
-};
-
-/**
- * Detect whether the user typed a video URL or a channel reference.
- */
-export const detectInputType = (input: string): InputType => {
-  const videoId = parseVideoId(input);
-  if (videoId) return { kind: 'video', videoId };
-
-  const channel = parseChannelInput(input);
-  if (channel) return { kind: 'channel', raw: input };
-
-  return null;
-};
-
-// --- Helpers ---
-
-const parseChannelInput = (
-  input: string
-): { type: 'handle' | 'channelId' | 'username'; value: string } | null => {
+const parseInput = (input: string): ParsedInput | null => {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -94,36 +52,57 @@ const parseChannelInput = (
   if (/^@[\p{L}\p{M}\p{N}_.·-]+$/u.test(trimmed))
     return { type: 'handle', value: trimmed };
   // Known YouTube hostnames are URLs, even without a scheme or path.
-  const youtubeHostname = /(?:^|\.)(?:youtube\.com|youtu\.be)$/i.test(trimmed);
+  const youtubeHostname = /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(trimmed);
   if (!youtubeHostname && /^[\p{L}\p{M}\p{N}_.·-]+$/u.test(trimmed))
     return { type: 'handle', value: `@${trimmed}` };
 
+  // URL silently removes embedded tabs/newlines and treats backslashes as path separators.
+  if (/[\t\r\n\\]/.test(trimmed)) return null;
+  let url: URL;
   try {
-    const url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
-    if (!['http:', 'https:'].includes(url.protocol)
-      || !(url.hostname === 'youtube.com' || url.hostname.endsWith('.youtube.com'))) return null;
-    const p = url.pathname;
-    // Browsers copy non-ASCII handles percent-encoded; the API expects the handle itself.
-    const decode = (segment: string) => { try { return decodeURIComponent(segment); } catch { return segment; } };
+    url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch { return null; }
+  if (url.username || url.password || url.port) return null;
 
-    const handle = p.match(/^\/@([^/]+)/);
-    if (handle) return { type: 'handle', value: `@${decode(handle[1])}` };
+  const { hostname, pathname: p } = url;
+  if (hostname === 'youtu.be' || hostname === 'www.youtu.be')
+    return parseVideo(p.match(/^\/([^/]+)\/?$/)?.[1]);
+  if (hostname === 'youtube-nocookie.com' || hostname === 'www.youtube-nocookie.com')
+    return parseVideo(p.match(/^\/embed\/([^/]+)\/?$/)?.[1]);
+  if (!/^(?:(?:www|m|music)\.)?youtube\.com$/.test(hostname)) return null;
 
-    const channel = p.match(/^\/channel\/(UC[a-zA-Z0-9_-]+)/);
-    if (channel) return { type: 'channelId', value: channel[1] };
-
-    const user = p.match(/^\/(c|user)\/([^/]+)/);
-    if (user) return { type: 'username', value: decode(user[2]) };
-
-    const custom = p.match(/^\/([a-zA-Z0-9_-]+)\/?$/);
-    if (custom && !['watch', 'feed', 'playlist', 'shorts', 'live'].includes(custom[1]))
-      return { type: 'handle', value: `@${custom[1]}` };
-  } catch {
-    if (/^[a-zA-Z0-9_.-]+$/.test(trimmed))
-      return { type: 'handle', value: `@${trimmed}` };
+  if (/^\/watch\/?$/.test(p)) {
+    const ids = url.searchParams.getAll('v');
+    return ids.length === 1 ? parseVideo(ids[0]) : null;
   }
+  const video = p.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/);
+  if (video) return parseVideo(video[1]);
+
+  // Browsers copy non-ASCII handles percent-encoded; the API expects the handle itself.
+  const decode = (segment: string) => { try { return decodeURIComponent(segment); } catch { return segment; } };
+
+  const handle = p.match(/^\/@([^/]+)/);
+  if (handle) return { type: 'handle', value: `@${decode(handle[1])}` };
+
+  const channel = p.match(/^\/channel\/(UC[a-zA-Z0-9_-]{22})(?:\/|$)/);
+  if (channel) return { type: 'channelId', value: channel[1] };
+
+  const user = p.match(/^\/(c|user)\/([^/]+)/);
+  if (user) return { type: 'username', value: decode(user[2]) };
+
+  // Incomplete routes must not fall through to a channel search for e.g. @embed.
+  const custom = p.match(/^\/([a-zA-Z0-9_-]+)\/?$/);
+  if (custom && !['watch', 'feed', 'playlist', 'shorts', 'live', 'embed', 'channel', 'c', 'user', 'results'].includes(custom[1]))
+    return { type: 'handle', value: `@${custom[1]}` };
 
   return null;
+};
+
+/** Detect whether the user typed a video URL or a channel reference. */
+export const detectInputType = (input: string): InputType => {
+  const parsed = parseInput(input);
+  if (!parsed) return null;
+  return parsed.type === 'video' ? { kind: 'video', videoId: parsed.value } : { kind: 'channel', raw: input };
 };
 
 // YouTube writes videos of a day or longer as P#DT#H#M#S (ISO 8601), and live streams as P0D.
@@ -193,8 +172,8 @@ export const isYouTubeConfigured = async (): Promise<boolean> => {
 };
 
 export const resolveChannel = async (input: string): Promise<YouTubeChannel> => {
-  const parsed = parseChannelInput(input);
-  if (!parsed) throw new Error('Invalid channel URL or handle');
+  const parsed = parseInput(input);
+  if (!parsed || parsed.type === 'video') throw new Error('Invalid channel URL or handle');
 
   let data: any;
 
@@ -235,7 +214,7 @@ export const resolveChannel = async (input: string): Promise<YouTubeChannel> => 
  * Costs 2 API quota units (1 for videos.list).
  */
 export const getVideoInfo = async (videoId: string, options: { signal?: AbortSignal } = {}): Promise<YouTubeVideoInfo> => {
-  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID');
+  if (!VIDEO_ID.test(videoId)) throw new Error('Invalid YouTube video ID');
   const data = await apiFetch('videos', {
     part: 'snippet,contentDetails,statistics',
     id: videoId,

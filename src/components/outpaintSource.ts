@@ -26,6 +26,9 @@ export const renderOutpaintSource = async (url: string, layout: OutpaintLayout):
     context.fillRect(0, 0, layout.width, layout.height);
   }
   const { left, top, width, height } = layout.image;
+  // This PNG also supplies the protected pixels. Don't flatten transparent
+  // parts of the original onto the placeholder behind them.
+  context.clearRect(left, top, width, height);
   context.drawImage(image, left, top, width, height);
   return canvas.toDataURL('image/png');
 };

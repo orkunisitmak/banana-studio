@@ -6,15 +6,15 @@ import { build, transform } from 'esbuild';
 
 // Run the app's real handlers and the real draft helpers; only the I/O around them is faked.
 const source = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-const start = source.indexOf('  const handleRecreate = async');
+const start = source.indexOf('  const cancelDraftReads =');
 const end = source.indexOf('  const handleGenerateVariation = async', start);
 assert.ok(start > 0 && end > start);
 const load = async (code, format) => import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const draft = await build({ entryPoints: [fileURLToPath(new URL('../src/lib/gallery/recreateDraft.ts', import.meta.url))], bundle: true, write: false, format: 'esm', logLevel: 'silent' });
-const { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences } = await load(draft.outputFiles[0].text);
-const { code } = await transform(`export const create = env => { const { config, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, resolveImageModel, createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences, getImageById, getSavedPerson, toast } = env;
+const { createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration, restoreRecreateReferences } = await load(draft.outputFiles[0].text);
+const { code } = await transform(`export const create = env => { const { config, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, resolveImageModel, createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration, restoreRecreateReferences, getImageById, getSavedPerson, toast } = env;
 ${source.slice(start, end)}
-return { handleRecreate, handleHistorySelect }; };`, { loader: 'ts', format: 'esm' });
+return { cancelDraftReads, handleHistorySelect }; };`, { loader: 'ts', format: 'esm' });
 const { create } = await load(code);
 
 const listRow = { id: 'img-1', mediaType: 'image', prompt: 'portrait of @Alex', imageGenerationPrompt: 'portrait of Image 1', imageGenerationReferenceIds: ['ref-1'],
@@ -27,9 +27,9 @@ const withIds = (ids, extra = {}) => ({ ...listRow, imageGenerationReferenceIds:
 const session = (getImageById, getSavedPerson) => {
   const state = { config: { imageModel: 'gemini-3-pro-image-preview', referenceImages: [] }, toasts: [] };
   const handlers = create({ config: state.config, recreateLoadIdRef: { current: 0 }, recreateLoadingRef: { current: null }, setIsRecreateLoading(value) { state.loading = value; }, setPromptLoadVersion() {},
-    setConfig: value => { state.config = typeof value === 'function' ? value(state.config) : value; }, resolveImageModel: model => model, createRecreateConfig, mergeRecreateHydration,
+    setConfig: value => { state.config = typeof value === 'function' ? value(state.config) : value; }, resolveImageModel: model => model, createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration,
     getImageById, getSavedPerson, restoreRecreateReferences, toast: { info: (t) => state.toasts.push('info:' + t), error: (t) => state.toasts.push('error:' + t) } });
-  return { state, select: handlers.handleHistorySelect };
+  return { state, select: handlers.handleHistorySelect, cancel: handlers.cancelDraftReads };
 };
 const run = async (getImageById, row = listRow) => {
   const { state, select } = session(getImageById);
@@ -78,6 +78,94 @@ test('History "Use Settings" stays quiet-success when every saved reference come
   const row = withIds(['ref-1', 'ref-2']);
   const { toasts } = await run(async () => ({ ...row, referenceImages: [refPhoto('ref-2'), refPhoto('ref-1')] }), row);
   assert.deepEqual(toasts, ['info:Settings Loaded']);
+});
+
+test('a partial detail row preserves the card’s identity, bytes and missing provider slots', async () => {
+  const portrait = { ...refPhoto('alice'), personId: 3, personName: 'Alice' };
+  const row = withIds(['alice', 'lost', 'scene'], { referenceImages: [portrait], imageGenerationPrompt: 'Image 1 in image 3' });
+  const { config, toasts } = await run(async () => ({
+    ...row, imageGenerationPrompt: '', imageGenerationReferenceIds: ['scene'],
+    referenceImages: [{ id: 'alice', data: '' }, refPhoto('scene')],
+  }), row);
+  assert.equal(config.prompt, '@PERSON_3 in @REFERENCE[scene]');
+  assert.deepEqual(config.referenceImages.find(ref => ref.id === 'alice'), portrait);
+  assert.equal(config.referenceImages.find(ref => ref.id === 'lost').data, '');
+  assert.deepEqual(toasts, ['error:References unavailable']);
+});
+
+test('partial video detail keeps known frames, continuation and audio while renewing matching links', async () => {
+  const first = { ...refPhoto('frame'), isFirstFrame: true };
+  const source = { id: 'source', isContinuation: true, url: 'https://example.test/source.mp4' };
+  const music = { id: 'music', url: 'https://example.test/song.mp3' };
+  const row = { id: 'clip', mediaType: 'video', prompt: 'Continue', videoModel: 'seedance-2.5',
+    videoReferenceImageIds: ['frame', 'missing'], referenceImages: [first], referenceVideos: [source], referenceAudios: [music] };
+  const { config, toasts } = await run(async () => ({
+    ...row, videoReferenceImageIds: [], referenceImages: [],
+    referenceVideos: [{ id: 'source', url: 'https://example.test/renewed.mp4' }], referenceAudios: [],
+  }), row);
+  assert.deepEqual(config.referenceImages[0], first);
+  assert.equal(config.referenceImages[1].id, 'missing');
+  assert.deepEqual(config.referenceVideos, [{ ...source, url: 'https://example.test/renewed.mp4' }]);
+  assert.deepEqual(config.referenceAudios, [music]);
+  assert.deepEqual(toasts, ['error:References unavailable']);
+});
+
+test('a blank saved clip link triggers renewal even when every attachment list is populated', async () => {
+  const row = { id: 'clip', mediaType: 'video', videoModel: 'happy-wan', prompt: 'A river',
+    referenceImages: [refPhoto('view')], referenceVideos: [{ id: 'clip', url: '' }],
+    referenceAudios: [{ id: 'music', url: 'https://example.test/song.mp3' }] };
+  const renewed = { id: 'clip', url: 'https://example.test/river.mp4' };
+  const { config, toasts } = await run(async () => ({ ...row, referenceVideos: [renewed] }), row);
+  assert.deepEqual(config.referenceVideos, [renewed]);
+  assert.deepEqual(toasts, ['info:Settings Loaded']);
+  const missingAudio = { ...row, referenceVideos: [renewed], referenceAudios: [{ id: 'music', url: '' }] };
+  const unresolved = await run(async () => missingAudio, missingAudio);
+  assert.deepEqual(unresolved.toasts, ['error:References unavailable']);
+});
+
+test('a reassigned placeholder cannot bind a portrait to a different person during hydration', async () => {
+  let release;
+  const { state, select } = session(() => new Promise(resolve => { release = resolve; }));
+  const selection = select(listRow);
+  const slot = state.config.referenceImages[0];
+  state.config = { ...state.config, referenceImages: [
+    { ...slot, personId: 7 }, { ...refPhoto('new-main'), personId: 1 },
+  ] };
+  release({ ...listRow, referenceImages: [{ ...refPhoto(slot.id), personId: 1 }] });
+  await selection;
+  assert.equal(state.config.referenceImages[0].personId, 7);
+  assert.equal(state.config.prompt, 'portrait of @REFERENCE[ref-1]');
+});
+
+test('editing while references load completes retained photos without undoing removals, order, roles or typing', async () => {
+  const row = withIds(['a', 'b', 'c']);
+  let release;
+  const { state, select } = session(() => new Promise(resolve => { release = resolve; }));
+  const selection = select(row);
+  const [a, , c] = state.config.referenceImages;
+  const added = refPhoto('new');
+  state.config = { ...state.config, prompt: 'My unsent prompt', referenceImages: [{ ...c, personId: 7 }, added, a] };
+  const savedA = { ...refPhoto('a'), personId: 1 };
+  release({ ...row, promptPreparation: { kind: 'enhance' }, referenceImages: [savedA, refPhoto('b'), { ...refPhoto('c'), personId: 2 }] });
+  await selection;
+  assert.equal(state.config.prompt, 'My unsent prompt');
+  assert.equal(state.config.promptPreparation, undefined);
+  assert.deepEqual(state.config.referenceImages, [{ ...refPhoto('c'), personId: 7 }, added, savedA]);
+});
+
+test('Clear releases loading immediately and a late detail read cannot replace the next unsent draft', async () => {
+  let release;
+  const { state, select, cancel } = session(() => new Promise(resolve => { release = resolve; }));
+  const selection = select(listRow);
+  assert.equal(state.loading, true);
+  cancel();
+  assert.equal(state.loading, false);
+  state.config = { ...state.config, prompt: 'New draft', referenceImages: [] };
+  release({ ...listRow, referenceImages: [refPhoto('ref-1')] });
+  await selection;
+  assert.equal(state.config.prompt, 'New draft');
+  assert.deepEqual(state.config.referenceImages, []);
+  assert.deepEqual(state.toasts, []);
 });
 
 test('History "Use Settings" retries the same selection after a failed read', async () => {
@@ -161,7 +249,7 @@ test('Magi keeps numbered image slots and recovers the matching person even from
   const ids = ['saved-person:alice:first', 'middle', 'last'];
   const row = { ...listRow, mediaType: 'video', videoModel: 'magi-2', magi2Mode: 'reference_to_video',
     videoReferenceImageIds: ids, imageGenerationReferenceIds: undefined, referenceImages: [refPhoto('last')],
-    referenceVideos: [{ id: 'clip' }], referenceAudios: [{ id: 'audio' }] };
+    referenceVideos: [{ id: 'clip', url: 'https://example.test/clip.mp4' }], referenceAudios: [{ id: 'audio', url: 'https://example.test/audio.wav' }] };
   const fetched = [];
   const { state, select } = session(async id => { fetched.push(id); return { ...row, referenceImages: [refPhoto('last'), refPhoto('middle')] }; },
     async id => ({ id, photos: [{ ...refPhoto('first'), data: 'first-pixels' }] }));

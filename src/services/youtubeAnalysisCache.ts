@@ -5,28 +5,57 @@ import { supabase } from './authService';
 // Bump the version when the model, extraction prompt or coverage rules change.
 const STORAGE_KEY = 'nanogen-youtube-analysis-v1';
 const MAX_ENTRIES = 12;
+const MAX_TEXT_CHARS = 25_000;
+const MAX_STORAGE_CHARS = 400_000;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 interface Entry { key: string; owner: string; expires: number; text: string }
 
 const readEntries = (): Entry[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw || raw.length > 400_000) return [];
+    if (!raw || raw.length > MAX_STORAGE_CHARS) return [];
     const entries = JSON.parse(raw);
     if (!Array.isArray(entries)) return [];
-    return entries.filter((entry: any) => typeof entry?.key === 'string'
-      && typeof entry.owner === 'string' && typeof entry.text === 'string'
-      && entry.text.length < 25_000 && Number.isFinite(entry.expires)
-      && entry.expires > Date.now() && entry.expires <= Date.now() + MAX_AGE_MS).slice(-MAX_ENTRIES);
+    const now = Date.now();
+    const newestFirst: Entry[] = [];
+    for (let i = entries.length - 1; i >= 0 && newestFirst.length < MAX_ENTRIES; i--) {
+      const entry = entries[i];
+      if (typeof entry?.key === 'string' && typeof entry.owner === 'string'
+        && typeof entry.text === 'string' && entry.text.length < MAX_TEXT_CHARS
+        && Number.isFinite(entry.expires) && entry.expires > now && entry.expires <= now + MAX_AGE_MS) {
+        newestFirst.push(entry);
+      }
+    }
+    return newestFirst;
   } catch { return []; }
+};
+
+const writeEntry = (entry: Entry) => {
+  // Escaping the model's JSON a second time can exceed the reader's size limit
+  // before the entry count is reached. Keep the newest records that fit.
+  const records = [JSON.stringify(entry)];
+  let remaining = MAX_STORAGE_CHARS - records[0].length - 2; // array brackets
+  for (const previous of readEntries()) {
+    if (records.length === MAX_ENTRIES) break;
+    if (previous.owner === entry.owner && previous.key === entry.key) continue;
+    const record = JSON.stringify(previous);
+    remaining -= record.length + 1; // comma
+    if (remaining < 0) break;
+    records.push(record);
+  }
+  localStorage.setItem(STORAGE_KEY, `[${records.reverse().join(',')}]`);
 };
 
 const currentOwner = async (signal: AbortSignal, timeout = 15_000): Promise<string | undefined> => {
   const task = createTaskDeadline(timeout, signal, 'Oturum doğrulanamadı. Sayfayı yenileyip yeniden dene.');
   try {
-    const { data: { session } } = await waitForTask(supabase.auth.getSession(), task.signal);
+    const { data, error } = await waitForTask(supabase.auth.getSession(), task.signal);
     task.signal.throwIfAborted();
-    return session?.user?.id;
+    return error ? undefined : data.session?.user?.id;
+  } catch {
+    // A failed cache lookup disables reuse, not the authenticated analysis.
+    signal.throwIfAborted();
+    return undefined;
   } finally { task.dispose(); }
 };
 
@@ -40,20 +69,20 @@ export const openYouTubeAnalysisCache = async (input: string, signal: AbortSigna
     const digest = await waitForTask(crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)), signal);
     key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   } catch { signal.throwIfAborted(); return undefined; }
-  let owner: string | undefined;
-  try { owner = await currentOwner(signal); }
-  catch { signal.throwIfAborted(); return undefined; }
-  if (!owner) return undefined;
+  const owner = await currentOwner(signal);
   signal.throwIfAborted();
+  if (!owner) return undefined;
   return {
-    read: () => readEntries().find(entry => entry.owner === owner && entry.key === key)?.text,
+    read: () => {
+      signal.throwIfAborted();
+      return readEntries().find(entry => entry.owner === owner && entry.key === key)?.text;
+    },
     write: async (text: string) => {
-      if (text.length >= 25_000 || await currentOwner(signal, 500) !== owner) return;
+      signal.throwIfAborted();
+      if (text.length >= MAX_TEXT_CHARS || await currentOwner(signal, 500) !== owner) return;
       signal.throwIfAborted();
       try {
-        const entries = readEntries().filter(entry => !(entry.owner === owner && entry.key === key));
-        entries.push({ key, owner, expires: Date.now() + MAX_AGE_MS, text });
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.slice(-MAX_ENTRIES)));
+        writeEntry({ key, owner, expires: Date.now() + MAX_AGE_MS, text });
       } catch { /* Quota/storage denial cannot discard a completed analysis. */ }
     },
   };

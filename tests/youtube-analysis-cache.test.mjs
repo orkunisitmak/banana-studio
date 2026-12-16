@@ -72,3 +72,39 @@ test('an absent owner disables caching without writing entries', async t => {
   assert.equal(await openYouTubeAnalysisCache('video research', new AbortController().signal), undefined);
   assert.equal(entries.size, 0);
 });
+
+test('large escaped briefs evict the oldest result without invalidating recent research', async t => {
+  setup(t);
+  const signal = new AbortController().signal;
+  const open = index => openYouTubeAnalysisCache(`video ${index}`, signal);
+  const research = index => JSON.stringify({
+    videoAvailable: true, brief: '"A"'.repeat(3900), premise: `Episode ${index}`,
+    evidence: [{ timestamp: '00:10', fact: 'The event begins.', relevance: 'premise' }], limitation: '',
+  });
+  for (let i = 0; i < 12; i++) await (await open(i)).write(research(i));
+  assert.equal((await open(11)).read(), research(11));
+  assert.equal((await open(1)).read(), research(1));
+  assert.equal((await open(0)).read(), undefined);
+});
+
+test('losing the session during a write leaves earlier verified research intact', async t => {
+  setup(t);
+  const signal = new AbortController().signal;
+  const cache = await openYouTubeAnalysisCache('video research', signal);
+  await cache.write('verified');
+  globalThis.__cacheSession = async () => { throw new TypeError('Session unavailable'); };
+  await cache.write('unverified');
+  globalThis.__cacheSession = async () => session('owner-a');
+  assert.equal((await openYouTubeAnalysisCache('video research', signal)).read(), 'verified');
+});
+
+test('cancelling an open cache handle prevents both reuse and replacement', async t => {
+  setup(t);
+  const controller = new AbortController();
+  const cache = await openYouTubeAnalysisCache('video research', controller.signal);
+  await cache.write('verified');
+  controller.abort();
+  assert.throws(() => cache.read(), error => error === controller.signal.reason);
+  await assert.rejects(cache.write('cancelled'), error => error === controller.signal.reason);
+  assert.equal((await openYouTubeAnalysisCache('video research', new AbortController().signal)).read(), 'verified');
+});

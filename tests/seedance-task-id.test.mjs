@@ -136,7 +136,7 @@ test('logical video IDs dispatch to their selected native routes only after refe
 });
 
 test('fal Seedance 2.5 computes official US token estimates, omits removed controls from client payloads, and returns estimated cost', async () => {
-  const { estimateFalSeedance25Usd, estimateFalSeedance25RangeUsd } = await import('../src/lib/video/falSeedance25.ts');
+  const { estimateFalSeedance25Usd, estimateFalSeedance25RangeUsd } = await bundle('src/lib/video/falSeedance25.ts', {});
   const t480 = (864 * 496 * 24) / 1024;
   const t720 = (1280 * 720 * 24) / 1024;
   const t1080 = (1920 * 1080 * 24) / 1024;

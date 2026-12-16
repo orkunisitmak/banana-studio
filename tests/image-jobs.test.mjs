@@ -132,6 +132,135 @@ test('a claim lost during slow preparation is retried, not failed, and the retri
   assert.equal(store.job('reset').prepareAttempts,0);
 }));
 
+test('a lost dispatch reply cannot overwrite the next worker’s completed claim',()=>withJobs(async({store,db,provider,enqueue})=>{
+  const id='stale-dispatch',job={id,userId:store.user.id};
+  enqueue(id);
+  const stale={...db,rpc:(name,args)=>{
+    if(name!=='dispatch_image_job')return db.rpc(name,args);
+    expireLease(store,id);
+    const next=store.workerRpc('claim_image_job',{p_id:id,p_claim:'next'});
+    store.workerRpc('dispatch_image_job',{p_id:id,p_claim:next.claim,p_metadata:{openaiAuditId:next.audit}});
+    store.workerRpc('finish_openai_request',{p_id:next.audit,p_outcome:'completed'});
+    store.workerRpc('finish_image_job',{p_id:id,p_claim:next.claim,p_success:true,p_storage_path:'saved.png',p_metadata:{openaiRequestId:'next-receipt'}});
+    return {error:{message:'dispatch response lost'}};
+  }};
+  await assert.rejects(runImageJob(stale,job),err=>err instanceof ImageJobWait);
+  await runImageJob(db,job);
+  const row=store.get('generations',id);
+  assert.equal(row.status,'completed');
+  assert.equal(row.storage_path,'saved.png');
+  assert.equal(row.metadata.openaiRequestId,'next-receipt');
+  assert.equal(provider.calls,0);
+}));
+
+for(const failure of ['signing','audit','finish','usage','confirmation']) test('native paid output retains its queue receipt and gallery changes despite failed '+failure,()=>withJobs(async({store,db,provider,enqueue,audits})=>{
+  const id='native-'+failure,job={id,userId:store.user.id};
+  enqueue(id);
+  const receipt=store.get('generations',id).metadata.imageQueue;
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  globalThis.fetch=async()=>{
+    provider.calls++;
+    const row=store.get('generations',id);
+    store.put('generations',id,{...row,metadata:{...row.metadata,caption:'Gallery edit'}});
+    return Response.json({data:[{b64_json:png}],usage:{output_tokens:1}},{headers:{'x-request-id':'native-receipt'}});
+  };
+  const unavailable={...db,
+    storage:{from:bucket=>{
+      const media=db.storage.from(bucket);
+      if(failure==='confirmation')return {
+        upload:async(...args)=>{await media.upload(...args);return {error:{statusCode:409,message:'Already exists'}};},
+        download:async()=>({data:null,error:{statusCode:503,message:'storage offline'}}),
+      };
+      return failure==='signing'?{...media,createSignedUrl:async()=>({data:null,error:{message:'signing unavailable'}})}:media;
+    }},
+    from:table=>failure==='usage'&&table==='usage_logs'?{insert:async()=>{throw new Error('usage unavailable');}}:db.from(table),
+    rpc:(name,args)=>(failure==='audit'&&name==='finish_openai_request')||(failure==='finish'&&name==='finish_image_job')
+      ?{error:{message:'offline'}}:db.rpc(name,args),
+  };
+  if(failure==='confirmation'){
+    await assert.rejects(runImageJob(unavailable,job),err=>err instanceof ImageJobWait);
+    assert.equal(store.get('generations',id).status,'processing');
+    assert.match(store.get('generations',id).metadata.imageOutputSha256,/^[a-f0-9]{64}$/);
+    assert.equal(audits(id)[0].state,'accepted');
+    store.job(id,{...store.job(id),dispatchedAt:new Date(0).toISOString()});
+  }else if(failure==='audit'||failure==='finish'){
+    await assert.rejects(runImageJob(unavailable,job),/could not be confirmed/);
+    assert.equal(store.job(id).state,'dispatched');
+    assert.equal(store.get('generations',id).status,'completed');
+  }else await runImageJob(unavailable,job);
+  await runImageJob(db,job);
+  await runImageJob(db,job);
+  const row=store.get('generations',id),key=`openai/${job.userId}/${id}.png`;
+  assert.equal(store.job(id).state,'completed');
+  assert.equal(row.status,'completed');
+  assert.equal(row.url,'');
+  assert.equal(row.storage_path,key);
+  assert.deepEqual(fs.readFileSync(store.mediaPath(key)),Buffer.from(png,'base64'));
+  assert.deepEqual(row.metadata.imageQueue,receipt);
+  assert.equal(row.metadata.caption,'Gallery edit');
+  assert.equal(row.metadata.imageStoragePath,key);
+  assert.equal(row.metadata.openaiRequestId,'native-receipt');
+  assert.equal(row.metadata.imageOutputSize,'1x1');
+  if(failure==='usage')assert.match(row.metadata.usageLogError,/could not be recorded/);
+  assert.deepEqual(audits(id).map(entry=>[entry.state,entry.providerRequestId]),[['completed','native-receipt']]);
+  assert.equal(provider.calls,1);
+}));
+
+test('a committed refusal with lost replies stays queued even if its audit cannot be acknowledged',()=>withJobs(async({store,db,provider,enqueue,audits})=>{
+  const id='lost-deferral',job={id,userId:store.user.id};
+  enqueue(id);
+  const lost={...db,rpc:async(name,args)=>{
+    if(name==='defer_refused_image_job')await db.rpc(name,args);
+    else if(name!=='finish_openai_request')return db.rpc(name,args);
+    return {error:{message:'response lost'}};
+  }};
+  await assert.rejects(runImageJob(lost,job),/finish_openai_request/);
+  assert.equal(store.job(id).state,'queued');
+  const row=store.get('generations',id);
+  assert.equal(row.status,'pending');
+  assert.equal(row.metadata.imageQueueWaitReason,'rate');
+  assert.deepEqual(audits(id).map(entry=>[entry.state,entry.status]),[['rejected',429]]);
+  await assert.rejects(runImageJob(db,job),err=>err instanceof ImageJobWait);
+  assert.equal(provider.calls,1);
+}));
+
+test('an atomic refusal keeps its queued card when standalone audit writes are offline',()=>withJobs(async({store,db,provider,enqueue,audits})=>{
+  const id='deferred';
+  enqueue(id);
+  const unavailable={...db,rpc:(name,args)=>name==='finish_openai_request'?{error:{message:'offline'}}:db.rpc(name,args)};
+  await assert.rejects(runImageJob(unavailable,{id,userId:store.user.id}),err=>err instanceof ImageJobWait&&err.afterSeconds===90);
+  assert.equal(store.get('generations',id).status,'pending');
+  assert.equal(store.job(id).state,'queued');
+  assert.deepEqual(audits(id).map(entry=>[entry.state,entry.status]),[['rejected',429]]);
+  assert.equal(provider.calls,1);
+}));
+
+for(const stored of [true,false]) test('interrupted storage reconciliation remains observable until its audit is saved: '+stored,()=>withJobs(async({store,db,provider,enqueue,audits})=>{
+  const id=stored?'saved-output':'missing-output',job={id,userId:store.user.id};
+  enqueue(id);
+  const claim=store.workerRpc('claim_image_job',{p_id:id,p_claim:'original'});
+  store.workerRpc('dispatch_image_job',{p_id:id,p_claim:claim.claim,p_metadata:{openaiRequestId:'image-receipt',openaiImageOptions:{outputFormat:'gif'}}});
+  store.job(id,{...store.job(id),dispatchedAt:new Date(0).toISOString()});
+  const key=`openai/${job.userId}/${id}.gif`;
+  if(stored)await store.upload(key,Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64'));
+  const downloads=[];
+  const bucket=db.storage.from('media');
+  const offline={...db,rpc:(name,args)=>name==='finish_openai_request'?{error:{message:'offline'}}:db.rpc(name,args),
+    storage:{from:()=>({download:path=>{downloads.push(path);return bucket.download(path);}})}};
+  await assert.rejects(runImageJob(offline,job),/finish_openai_request/);
+  assert.equal(store.job(id).state,'dispatched');
+  assert.equal(store.get('generations',id).status,'processing');
+  if(stored)assert.deepEqual(downloads,[key]);
+  await runImageJob(db,job);
+  await runImageJob(db,job);
+  const expected=stored?'completed':'failed',row=store.get('generations',id);
+  assert.equal(store.job(id).state,expected);
+  assert.equal(row.status,expected);
+  if(stored){assert.equal(row.storage_path,key);assert.equal(row.metadata.imageOutputSize,'1x1');}
+  assert.deepEqual(audits(id).map(entry=>[entry.state,entry.providerRequestId]),[[expected,'image-receipt']]);
+  assert.equal(provider.calls,0);
+}));
+
 test('a 429 whose deferral was not saved is requeued instead of failed; other dispatched jobs are only observed',()=>withJobs(async({store,db,provider,enqueue,audits})=>{
   enqueue('limited');
   const lost={...db,rpc:async(name,args)=>name==='defer_refused_image_job'?{data:null,error:{message:'connection reset'}}:db.rpc(name,args)};
@@ -194,6 +323,40 @@ for (const mode of ['text-to-image','edit','layerize']) test('durable Seedream '
     assert.ok(fs.existsSync(store.mediaPath(row.storage_path)));
     if(mode==='layerize')assert.equal(row.metadata.seedreamResult.layers[1].image.url,row.metadata.seedreamResult.images[1].url);
   } finally {for (const [k,v] of [['FAL_KEY',oldKey],['FAL_ADMIN_KEY',oldAdmin]]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+}));
+
+for(const model of ['seedream-5.5','gemini-nano-banana-3']) test(model+' recovers a paid task when both binding acknowledgements are lost',()=>withJobs(async({store,db,audits})=>{
+  const id='lost-binding',job={id,userId:store.user.id},task='accepted-image';
+  const options=model==='seedream-5.5'?{seedreamOptions:{mode:'text-to-image'}}:{nanoBanana3Options:{mode:'generate'}};
+  store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:options,p_payload:{id,model,provider:'fal',...options,prompt:'A meadow',displayPrompt:'A meadow',aspectRatio:'1:1',resolution:'1K',referenceImages:[],privateReferencePaths:[]}});
+  const execute=store.execute.bind(store);
+  store.execute=(plan,trusted)=>{
+    const result=execute(plan,trusted);
+    if(plan.table==='generations'&&plan.operation==='update'&&plan.value.task_id===task)return {data:null,error:{message:'response lost'}};
+    return result;
+  };
+  const saved={FAL_KEY:process.env.FAL_KEY,FAL_ADMIN_KEY:process.env.FAL_ADMIN_KEY,FAL_ENABLED:process.env.FAL_ENABLED};
+  process.env.FAL_KEY='offline';delete process.env.FAL_ADMIN_KEY;delete process.env.FAL_ENABLED;
+  let submissions=0,polls=0;
+  globalThis.fetch=async(url,init)=>{
+    if(init?.method==='POST'){submissions++;return Response.json({request_id:task});}
+    assert.ok(String(url).includes('/requests/'+task));
+    if(String(url).endsWith('/status'))return Response.json({status:++polls===1?'IN_PROGRESS':'COMPLETED'});
+    return Response.json({images:[{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='}]});
+  };
+  try{
+    await assert.rejects(runImageJob(db,job),err=>err instanceof ImageJobWait);
+    assert.equal(store.job(id).state,'dispatched');
+    assert.equal(store.get('generations',id).task_id,task);
+    await runImageJob(db,job);
+    await runImageJob(db,job);
+    const row=store.get('generations',id);
+    assert.equal(row.status,'completed');
+    assert.equal(row.metadata.falRequestId,task);
+    assert.ok(fs.existsSync(store.mediaPath(row.storage_path)));
+    assert.deepEqual(audits(id).map(entry=>[entry.state,entry.providerRequestId]),[['completed',task]]);
+    assert.equal(submissions,1);
+  }finally{for(const [name,value] of Object.entries(saved)){if(value===undefined)delete process.env[name];else process.env[name]=value;}}
 }));
 
 test('unusable completed Seedream results end the saved job without resubmission; CDN failures remain retryable',()=>withJobs(async({store,db,audits})=>{

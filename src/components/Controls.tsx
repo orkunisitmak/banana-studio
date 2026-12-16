@@ -77,6 +77,7 @@ interface ControlsProps {
   config: GenerationConfig;
   imageCostHistory?: ImageCostSample[];
   onChange: React.Dispatch<React.SetStateAction<GenerationConfig>>;
+  onClearDraft?: () => void;
   onGenerate: () => void;
   onBrainstormGenerate?: (request: BrainstormGenerationRequest) => void | string | Promise<void | string>;
   isBrainstormPreparing?: boolean;
@@ -110,6 +111,25 @@ const seedreamActions = [
 const nanoBanana3Actions = NANO_BANANA_3_MODES.map(value => ({ label: NANO_BANANA_3_MODE_LABELS[value], value }));
 const STANDARD_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
 const STANDARD_RESOLUTIONS = ['1K', '2K', '4K'] as const;
+
+// fal's 12-file pool excludes keyframes and a target soundtrack. Pending reads
+// and Undo must use the same capacity, including when one finishes after the other.
+export const getH3ReferenceLimits = (draft: GenerationConfig, state = getH3MaxUIState(draft)) => {
+  if (!state.available) return { images: 0, videos: 0, audios: 0 };
+  const { imageLimit: images, capabilities, targetSoundtrack } = state;
+  const videos = capabilities.videos.max, audios = capabilities.audios.max;
+  if (state.mode !== 'reference_to_video') return { images, videos, audios };
+  const keyframes = images - capabilities.images.max;
+  const references = draft.referenceImages.length - keyframes;
+  const clips = draft.referenceVideos?.length || 0;
+  const recordings = targetSoundtrack ? 0 : draft.referenceAudios?.length || 0;
+  return {
+    images: Math.max(0, Math.min(images, keyframes + 12 - clips - recordings)),
+    videos: Math.max(0, Math.min(videos, 12 - references - recordings)),
+    audios: targetSoundtrack ? audios : Math.max(0, Math.min(audios, 12 - references - clips)),
+  };
+};
+
 const isH3MetadataOnlyUpdate = (before: GenerationConfig, after: GenerationConfig): boolean => {
   const { referenceImages: beforeImages, referenceVideos: beforeVideos, ...beforeDraft } = before;
   const { referenceImages: afterImages, referenceVideos: afterVideos, ...afterDraft } = after;
@@ -425,6 +445,7 @@ export const Controls: React.FC<ControlsProps> = ({
   config,
   imageCostHistory = [],
   onChange,
+  onClearDraft,
   onGenerate,
   onBrainstormGenerate,
   isBrainstormPreparing = false,
@@ -459,7 +480,7 @@ export const Controls: React.FC<ControlsProps> = ({
     setGenerationError(null);
   }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.nanoBanana3Options, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.happyWanOptions]);
   const latestConfigRef = useRef(config);
-  latestConfigRef.current = config;
+  useLayoutEffect(() => { latestConfigRef.current = config; }, [config]);
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
   const selectedModel = config.mode === 'video' ? selectedVideoModel : config.imageModel;
   const { settings, route: providerRoute } = useProviderWorkspace(selectedModel);
@@ -527,6 +548,12 @@ export const Controls: React.FC<ControlsProps> = ({
   });
   const galleryDropEpochRef = useRef(0);
   const galleryDropChainRef = useRef<Promise<void>>(Promise.resolve());
+  useLayoutEffect(() => () => {
+    // A template, Re-create, or unmount retires pending reads, unlike an ordinary edit.
+    insertUploadDraftRef.current = { ...insertUploadDraftRef.current, token: {} };
+    galleryDropEpochRef.current += 1;
+    galleryDropChainRef.current = Promise.resolve();
+  }, [promptLoadVersion]);
   useUnloadWarning(uploadingReferenceVideos > 0);
 
   useLayoutEffect(() => {
@@ -692,6 +719,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const orderedImageLabel = (index: number) => orderedFrames && index < 2
     ? index === 0 ? 'First frame' : 'Last frame' : `Image ${index + 1}`;
   const h3State = getH3MaxUIState(config);
+  const h3Limits = isH3VideoConfig ? getH3ReferenceLimits(config, h3State) : undefined;
   const h3UsesImageFrames = isH3VideoConfig && h3State.mode === 'image_to_video';
   const h3PromptSupported = !isH3VideoConfig || (h3State.available && h3State.capabilities.prompt !== 'unsupported');
   const promptDisabledMessage = h3PromptSupported ? undefined : 'This action uses the attached media. Text prompts are not used.';
@@ -758,25 +786,29 @@ export const Controls: React.FC<ControlsProps> = ({
   const omniGenerates = isOmniVideoConfig && (config.videoOperation || 'generate') === 'generate';
   // Omni Generate takes up to 3 reference videos; Edit, Extend and Upscale take one source. No audio files.
   const openRouterVideo = config.mode === 'video' && isSeedanceModel(config.videoModel) && providerRoute.provider === 'openrouter';
-  const maxReferenceVideos = openRouterVideo ? 0 : isH3VideoConfig ? (h3State.available ? h3State.capabilities.videos.max : 0)
+  const maxReferenceVideos = openRouterVideo ? 0 : h3Limits ? h3Limits.videos
     : magi2Limits ? magi2Limits.videos
     : happyWanLimits ? happyWanLimits.videos
     : evoLimits ? evoLimits.videos
     : isOmniVideoConfig ? omniGenerates ? OMNI_LIMITS.referenceVideos : 1
     : falMode === 'image_to_video' ? 0
     : (config.videoOperation === 'edit' || config.videoOperation === 'extend') && !isFalSeedance ? 1 : seedanceLimits?.videos ?? 3;
-  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : isH3VideoConfig ? (h3State.available ? h3State.capabilities.audios.max : 0) : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
+  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : h3Limits ? h3Limits.audios : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
   const isSeedream = config.mode === 'image' && config.imageModel === SEEDREAM_MODEL;
   const seedream = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
   const isLayerize = isSeedream && seedream.mode === 'layerize';
   const isNanoBanana3 = config.mode === 'image' && config.imageModel === NANO_BANANA_3_MODEL;
   const nb3 = normalizeNanoBanana3Options(config.nanoBanana3Options, config);
   const nb3PromptOptional = isNanoBanana3 && ['layer-decomposition', 'dense-perception', 'segment'].includes(nb3.mode);
-  const maxReferenceImages = getReferenceImageLimit({ ...config, videoProvider: config.mode === 'video' ? providerRoute.provider : config.videoProvider });
+  const maxReferenceImages = h3Limits?.images ?? evoLimits?.images ?? getReferenceImageLimit({ ...config, videoProvider: config.mode === 'video' ? providerRoute.provider : config.videoProvider });
 
-  // Attachments finish after awaits; they use the limits of the latest committed draft.
-  const attachLimitsRef = useRef({ images: maxReferenceImages, audios: maxReferenceAudios, videos: maxReferenceVideos, config });
-  useLayoutEffect(() => { attachLimitsRef.current = { images: maxReferenceImages, audios: maxReferenceAudios, videos: maxReferenceVideos, config }; });
+  // Limits follow committed edits; Clear invalidates reads immediately, even before a render.
+  const attachLimits = {
+    images: maxReferenceImages, audios: maxReferenceAudios, videos: maxReferenceVideos,
+    get epoch() { return galleryDropEpochRef.current; },
+  };
+  const attachLimitsRef = useRef(attachLimits);
+  useLayoutEffect(() => { attachLimitsRef.current = attachLimits; });
   const hasStaleEnhancedPrompt = h3PromptSupported && isEnhancedPromptStale(config);
 
   const formatVideoModel = (model?: VideoModelId) => model ? getVideoModelLabel(model) : 'Video';
@@ -816,18 +848,22 @@ export const Controls: React.FC<ControlsProps> = ({
     }
     if (videoModel === HAPPY_WAN_MODEL) {
       const next = selectHappyWan(config);
-      const keptImageData = new Set(next.referenceImages.map(image => image.data));
-      const keptVideoUrls = new Set((next.referenceVideos || []).map(video => video.url));
-      const keptAudioUrls = new Set((next.referenceAudios || []).map(audio => audio.url));
-      for (const image of config.referenceImages || []) {
-        if (image.data?.startsWith('blob:') && !keptImageData.has(image.data)) URL.revokeObjectURL(image.data);
+      const trimmedBlobs = new Set<string>();
+      for (const { data } of config.referenceImages) if (data?.startsWith('blob:')) trimmedBlobs.add(data);
+      for (const { url } of config.referenceVideos || []) if (url?.startsWith('blob:')) trimmedBlobs.add(url);
+      for (const { url } of config.referenceAudios || []) if (url?.startsWith('blob:')) trimmedBlobs.add(url);
+      // A reattached file can share a URL with an earlier Clear or image removal.
+      const retain = (images: ReferenceImage[], draft?: GenerationConfig) => {
+        for (const { data } of images) trimmedBlobs.delete(data);
+        for (const { url } of draft?.referenceVideos || []) trimmedBlobs.delete(url);
+        for (const { url } of draft?.referenceAudios || []) trimmedBlobs.delete(url);
+      };
+      retain(next.referenceImages, next);
+      for (const entry of undoStack) {
+        if (!trimmedBlobs.size) break;
+        retain(entry.images, entry.clearedConfig);
       }
-      for (const video of config.referenceVideos || []) {
-        if (video.url?.startsWith('blob:') && !keptVideoUrls.has(video.url)) URL.revokeObjectURL(video.url);
-      }
-      for (const audio of config.referenceAudios || []) {
-        if (audio.url?.startsWith('blob:') && !keptAudioUrls.has(audio.url)) URL.revokeObjectURL(audio.url);
-      }
+      for (const url of trimmedBlobs) URL.revokeObjectURL(url);
       onChange(next);
       return;
     }
@@ -961,13 +997,17 @@ export const Controls: React.FC<ControlsProps> = ({
 
   const readAttachments = async (read: () => Promise<void>) => {
     if (!isMagi2) return read();
+    const epoch = galleryDropEpochRef.current;
     setReadingMagi2References(count => count + 1);
     try { await read(); }
-    catch (error) { addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.'); }
+    catch (error) {
+      if (epoch === galleryDropEpochRef.current) addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.');
+    }
     finally { setReadingMagi2References(count => count - 1); }
   };
 
   const processImageFiles = (files: (File | Blob)[]) => readAttachments(async () => {
+      const epoch = attachLimitsRef.current.epoch;
       setAttachmentError(null);
       const MAX_IMAGES = maxReferenceImages;
       const MAX_SIZE_BYTES = 1024 * 1024; // 1MB threshold for compression
@@ -992,6 +1032,7 @@ export const Controls: React.FC<ControlsProps> = ({
         if (named === 'application/octet-stream') return await sniffImageType(file).catch(() => '') || named;
         return named;
       }));
+      if (epoch !== attachLimitsRef.current.epoch) return;
       const supported = config.mode !== 'image' ? files : files.filter((_, index) => ['image/png', 'image/jpeg', 'image/webp'].includes(kinds[index]));
       const unsupportedFormat = supported.length < files.length;
 
@@ -1014,6 +1055,7 @@ export const Controls: React.FC<ControlsProps> = ({
             continue;
           }
           let data = await readFileAsBase64(file, mimeType);
+          if (epoch !== attachLimitsRef.current.epoch) return;
 
           // Keep image-edit sources intact, including imports made before the
           // user switches from Nano Banana to Sunburst. Image generation sends
@@ -1027,6 +1069,7 @@ export const Controls: React.FC<ControlsProps> = ({
             } catch (e) {
               console.warn("Image compression failed, using original", e);
             }
+            if (epoch !== attachLimitsRef.current.epoch) return;
           }
 
           newImages.push({
@@ -1056,8 +1099,9 @@ export const Controls: React.FC<ControlsProps> = ({
   // --- Upload Handlers ---
   const handleRefImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
-      await processImageFiles(Array.from(e.target.files));
+      const files = Array.from<File>(e.target.files);
       if (refInputRef.current) refInputRef.current.value = '';
+      await processImageFiles(files);
     }
   };
 
@@ -1184,6 +1228,7 @@ export const Controls: React.FC<ControlsProps> = ({
   };
 
   const processAudioFiles = (files: File[], switchToVideo = false) => readAttachments(async () => {
+    const epoch = attachLimitsRef.current.epoch;
     const MAX_AUDIOS = maxReferenceAudios;
     const room = Math.max(0, MAX_AUDIOS - (config.referenceAudios?.length || 0));
     if (files.length > room) addAttachmentError(`Limit reached: ${MAX_AUDIOS} ${MAX_AUDIOS === 1 ? 'audio clip' : 'audio clips'} max.`);
@@ -1212,6 +1257,10 @@ export const Controls: React.FC<ControlsProps> = ({
         duration: await readAudioDuration(url),
       };
     }));
+    if (epoch !== attachLimitsRef.current.epoch) {
+      newRefs.forEach(ref => URL.revokeObjectURL(ref.url));
+      return;
+    }
     // Reading durations can take seconds; merge into the latest draft and its latest limit.
     let cut: typeof newRefs = [];
     flushSync(() => onChange(previous => {
@@ -1237,8 +1286,9 @@ export const Controls: React.FC<ControlsProps> = ({
       if (audioInputRef.current) audioInputRef.current.value = '';
       return;
     }
-    await processAudioFiles(Array.from(e.target.files) as File[]);
+    const files = Array.from<File>(e.target.files);
     if (audioInputRef.current) audioInputRef.current.value = '';
+    await processAudioFiles(files);
   };
 
   const handleEnhance = async () => {
@@ -1328,11 +1378,17 @@ export const Controls: React.FC<ControlsProps> = ({
   };
 
   const handleClearAll = () => {
+    onClearDraft?.();
     insertUploadDraftRef.current = { ...insertUploadDraftRef.current, token: {} };
     insertSourceUploadRef.current = null;
     galleryDropEpochRef.current += 1;
+    galleryDropChainRef.current = Promise.resolve();
     if (config.prompt || config.referenceImages.length > 0 || config.personGroups?.length || (config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0) {
         setUndoStack(prev => [...prev.slice(-9), { images: [...config.referenceImages], prompt: config.prompt, imagePromptCategory: config.imagePromptCategory, promptPreparation: config.promptPreparation, youtubeSource: config.youtubeSource, personGroups: getPersonDefinitions(config), h3MaxOptions: config.h3MaxOptions, clearedConfig: config }]);
+        const h3MaxOptions = config.h3MaxOptions && { ...config.h3MaxOptions };
+        if (h3MaxOptions) {
+          for (const key of ['startImageId', 'middleImageId', 'endImageId', 'startImageUrl', 'middleImageUrl', 'endImageUrl', 'middleFrameTime'] as const) delete h3MaxOptions[key];
+        }
         onChange({
           ...config,
           prompt: '',
@@ -1348,7 +1404,7 @@ export const Controls: React.FC<ControlsProps> = ({
           enhancedForVideoReferenceKey: undefined,
           enhancedForH3MaxMode: undefined,
           enhancedForH3MaxOptionsKey: undefined,
-          h3MaxOptions: config.h3MaxOptions ? { ...config.h3MaxOptions, startImageId: undefined, middleImageId: undefined, endImageId: undefined, startImageUrl: undefined, middleImageUrl: undefined, endImageUrl: undefined, middleFrameTime: undefined } : undefined,
+          h3MaxOptions,
           referenceImages: [],
           personGroups: [],
           referenceVideos: [],
@@ -1421,26 +1477,45 @@ export const Controls: React.FC<ControlsProps> = ({
       updatedConfig.promptPreparation = lastEntry.promptPreparation;
       updatedConfig.youtubeSource = lastEntry.youtubeSource;
     }
-    if (Object.hasOwn(lastEntry, 'h3MaxOptions')) updatedConfig.h3MaxOptions = lastEntry.h3MaxOptions;
+    const savedOptions = lastEntry.h3MaxOptions;
+    const inactiveFalH3 = config.mode === 'image' && config.videoModel === 'minimax-h3' && config.videoProvider === 'fal';
+    if ((isH3VideoConfig || inactiveFalH3) && savedOptions && lastEntry.images.length) {
+      // Restore only roles lost with these images. A later assignment or setting wins.
+      const options = { ...config.h3MaxOptions };
+      for (const key of ['startImageId', 'middleImageId', 'endImageId'] as const) {
+        const id = savedOptions[key];
+        if (!id || options[key] || !lastEntry.images.some(image => image.id === id)
+          || config.referenceImages.some(image => image.id === id)) continue;
+        options[key] = id;
+        if (key === 'middleImageId' && savedOptions.middleFrameTime !== undefined) options.middleFrameTime = savedOptions.middleFrameTime;
+      }
+      if (!lastEntry.clearedConfig && config.h3MaxMode === 'image_to_video' && !config.referenceImages.length && !options.imageFrame && savedOptions.imageFrame) {
+        options.imageFrame = savedOptions.imageFrame;
+      }
+      updatedConfig.h3MaxOptions = options;
+    }
     if (lastEntry.personGroups) {
       updatedConfig.personGroups = getPersonDefinitions({ referenceImages: updatedConfig.referenceImages, personGroups: [...(config.personGroups || []), ...lastEntry.personGroups] });
     }
+    // Resolve Auto and shared capacity against the merged draft for both kinds of Undo.
+    const restoredLimits = isH3VideoConfig ? getH3ReferenceLimits(updatedConfig)
+      : isEvoH3 ? getEvoH3Limits(updatedConfig) : null;
+    const imageLimit = restoredLimits?.images ?? getReferenceImageLimit(
+      config.mode === 'video' && providerRoute.provider && providerRoute.provider !== config.videoProvider
+        ? { ...updatedConfig, videoProvider: providerRoute.provider } : updatedConfig);
     if (lastEntry.clearedConfig) {
-      // Auto H3 actions resolve from the restored inputs, not the empty draft.
-      const restoredH3 = isH3VideoConfig ? getH3MaxUIState(updatedConfig) : null;
-      const videoLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.videos.max : 0) : maxReferenceVideos;
-      const audioLimit = restoredH3 ? (restoredH3.available ? restoredH3.capabilities.audios.max : 0) : maxReferenceAudios;
-      const imageLimit = getReferenceImageLimit(updatedConfig);
-      if (updatedConfig.referenceImages.length > imageLimit
-        || (updatedConfig.referenceVideos?.length || 0) > videoLimit
-        || (updatedConfig.referenceAudios?.length || 0) > audioLimit) {
+      const videoCount = updatedConfig.referenceVideos?.length || 0;
+      const audioCount = updatedConfig.referenceAudios?.length || 0;
+      const videoLimit = restoredLimits?.videos ?? maxReferenceVideos;
+      const audioLimit = restoredLimits?.audios ?? maxReferenceAudios;
+      if (updatedConfig.referenceImages.length > imageLimit || videoCount > videoLimit || audioCount > audioLimit) {
         setAttachmentError('Could not undo Clear: the current action has no room for the previous media references. Remove references or choose the previous action, then try Undo again.');
         return;
       }
       setAttachmentError(null);
     }
     const undoFullMessage = 'Could not undo: the composer has no room for the removed reference image. Undo after removing another image reference restores that image first.';
-    if (!lastEntry.clearedConfig && updatedConfig.referenceImages.length > getReferenceImageLimit(updatedConfig)) {
+    if (!lastEntry.clearedConfig && updatedConfig.referenceImages.length > imageLimit) {
       // Keep an upload error that is already showing and add the Undo warning below it.
       setAttachmentError(previous => previous?.split('\n').includes(undoFullMessage) ? previous : previous ? `${previous}\n${undoFullMessage}` : undoFullMessage);
       return;
@@ -2031,6 +2106,7 @@ export const Controls: React.FC<ControlsProps> = ({
     if (rawData) {
         try {
             const media = JSON.parse(rawData);
+            const epoch = galleryDropEpochRef.current;
             if (media.mediaType === 'video' && media.url) {
               if (isH3VideoConfig && maxReferenceVideos === 0) {
                 setAttachmentError('Choose an H3 Max action that accepts videos before adding a video.');
@@ -2038,7 +2114,6 @@ export const Controls: React.FC<ControlsProps> = ({
               }
               // Reading the length can take seconds: hold Generate meanwhile, add drops in the order they were dropped,
               // and skip the add if Clear ran while waiting.
-              const epoch = galleryDropEpochRef.current;
               const turn = galleryDropChainRef.current;
               let release: () => void = () => {};
               galleryDropChainRef.current = new Promise<void>(resolve => { release = resolve; });
@@ -2072,9 +2147,13 @@ export const Controls: React.FC<ControlsProps> = ({
               }
               return;
             }
-            const response = await fetch(await refreshMediaAccessUrl(media.url, false).catch(() => media.url));
+            const url = await refreshMediaAccessUrl(media.url, false).catch(() => media.url);
+            if (epoch !== galleryDropEpochRef.current) return;
+            const response = await fetch(url);
+            if (epoch !== galleryDropEpochRef.current) return;
             if (!response.ok) throw new Error(`Gallery image download failed (${response.status})`);
             const blob = await response.blob();
+            if (epoch !== galleryDropEpochRef.current) return;
             if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Gallery image download did not return an image.');
             await processImageFiles([blob]);
         } catch (error) {

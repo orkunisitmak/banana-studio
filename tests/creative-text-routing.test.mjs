@@ -98,16 +98,57 @@ test('only one canonical YouTube URL enables the native exception; chat rejects 
   assert.throws(() => buildGeminiChat(multimodal, { httpOptions: {} }, false, false), /configuration/);
 });
 
+function assertTextChoice(preferences, model, reasoningEffort) {
+  assert.equal(preferences.model, model);
+  assert.equal(preferences.reasoningEffort, reasoningEffort);
+}
+
+const astraFeatures = ['enhance', 'video_enhance', 'brainstorm'];
+
+test('without an account loader, image and video Enhance and Brainstorm synchronously default to Astra high', () => {
+  for (const feature of astraFeatures) {
+    assertTextChoice(resolveTextModelPreferences(feature), 'gpt-6.3-astra', 'high');
+  }
+  for (const feature of [undefined, 'variation']) {
+    assertTextChoice(resolveTextModelPreferences(feature), 'claude-opus-5.5', 'medium');
+  }
+});
+
+for (const effort of ['medium', 'low']) {
+  test(`Astra defaults leave shared Opus ${effort} and the stored feature map intact`, async t => {
+    const saved = Object.freeze({ model: 'claude-opus-5.5', reasoningEffort: effort, thinkingLevel: 'LOW', featureModels: Object.freeze({}) });
+    t.after(configureTextModelPreferences(async () => saved));
+    for (const feature of astraFeatures) {
+      assertTextChoice(await resolveTextModelPreferences(feature), 'gpt-6.3-astra', 'high');
+    }
+    assert.deepEqual(await resolveTextModelPreferences(), saved);
+    assertTextChoice(await resolveTextModelPreferences('variation'), saved.model, effort);
+  });
+}
+
+test('explicit Astra uses high for image and video Enhance and Brainstorm but not Variation', async t => {
+  const model = 'gpt-6.3-astra';
+  assert.equal(resolveTextModelId(model), model);
+  const featureModels = { enhance: model, brainstorm: model, video_enhance: model, variation: model };
+  t.after(configureTextModelPreferences(async () => ({ model: 'claude-opus-5.5', reasoningEffort: 'xhigh', thinkingLevel: 'MEDIUM', featureModels })));
+  for (const feature of astraFeatures) {
+    assertTextChoice(await resolveTextModelPreferences(feature), model, 'high');
+  }
+  assertTextChoice(await resolveTextModelPreferences('variation'), model, 'xhigh');
+});
+
 test('account feature model overrides do not change the shared model or an earlier job', async () => {
-  const prefs = { model: 'gemini-4-hydrogen', featureModels: { brainstorm: 'gpt-6.2-sol' }, thinkingLevel: 'HIGH', reasoningEffort: 'high' };
+  const prefs = { model: 'gemini-4-hydrogen', featureModels: { video_enhance: 'claude-opus-5.5', brainstorm: 'gpt-6.2-sol' }, thinkingLevel: 'HIGH', reasoningEffort: 'low' };
   const dispose = configureTextModelPreferences(async () => prefs);
   try {
     const captured = await resolveTextModelPreferences('brainstorm');
-    assert.equal(captured.model, 'gpt-6.2-sol');
-    assert.equal((await resolveTextModelPreferences('variation')).model, prefs.model);
+    assertTextChoice(captured, 'gpt-6.2-sol', 'low');
+    assertTextChoice(await resolveTextModelPreferences('enhance'), 'gpt-6.3-astra', 'high');
+    assertTextChoice(await resolveTextModelPreferences('video_enhance'), 'claude-opus-5.5', 'low');
+    assertTextChoice(await resolveTextModelPreferences('variation'), prefs.model, 'low');
     prefs.featureModels.brainstorm = 'claude-opus-5.5';
-    assert.equal((await resolveTextModelPreferences('brainstorm')).model, 'claude-opus-5.5');
-    assert.equal(captured.model, 'gpt-6.2-sol');
+    assertTextChoice(await resolveTextModelPreferences('brainstorm'), 'claude-opus-5.5', 'low');
+    assertTextChoice(captured, 'gpt-6.2-sol', 'low');
     assert.equal(resolveTextModelId('anthropic/claude-opus-5.5'), 'claude-opus-5.5');
     assert.equal(resolveTextModelId('arbitrary'), undefined);
   } finally { dispose(); }

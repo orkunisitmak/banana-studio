@@ -1,4 +1,4 @@
-import { getMultilineQuotedPromptPattern } from '../references/referenceTokens.ts';
+import { getMultilineQuotedPromptPattern } from '../references/referenceTokens.js';
 import type { AIProvider } from '../providers.js';
 
 export type SeedanceRequest = { videoModel: string; mode: string; prompt?: string; duration: number; quality: string; aspectRatio: string;

@@ -8,18 +8,20 @@ import { build } from 'esbuild';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LocalWorkspace, UNKNOWN_COST_FALLBACK_USD, UNKNOWN_COST_RESERVE_USD } from '../desktop/server/store.mjs';
 import { setWorkspace, LOCAL_AUTH } from '../desktop/server/context.mjs';
+import { setQueueWake } from '../desktop/server/queue.mjs';
 import { parseErrorMessage } from '../src/services/generationErrors.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const contextUrl = pathToFileURL(path.join(root, 'desktop/server/context.mjs')).href;
 
 // Bundle a route the way build-desktop.mjs does, sharing this test's workspace context.
-async function loadRoute(entry) {
-  const replacements = { auth: 'auth.mjs', openaiGuard: 'guard.mjs', imageJobQueue: 'queue.mjs', providerMedia: 'providerMedia.mjs', rasterCodec: 'rasterCodec.mjs' };
-  const result = await build({ entryPoints: [path.join(root, entry)], bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
+async function loadRoute(entry, define) {
+  const replacements = { auth: 'auth.mjs', openaiGuard: 'guard.mjs', providerMedia: 'providerMedia.mjs', rasterCodec: 'rasterCodec.mjs' };
+  const result = await build({ entryPoints: [path.join(root, entry)], bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external', define,
     plugins: [{ name: 'local-workspace', setup(b) {
       b.onResolve({ filter: /context\.mjs$/ }, () => ({ path: contextUrl, external: true }));
-      b.onResolve({ filter: /(auth|openaiGuard|imageJobQueue|providerMedia|rasterCodec)\.(js|ts)$/ }, args => {
+      b.onResolve({ filter: /imageJobQueue\.(js|ts)$/ }, () => ({ path: new URL('../desktop/server/queue.mjs', import.meta.url).href, external: true }));
+      b.onResolve({ filter: /(auth|openaiGuard|providerMedia|rasterCodec)\.(js|ts)$/ }, args => {
         if (args.importer.includes(`${path.sep}desktop${path.sep}server${path.sep}`)) return undefined;
         const name = path.basename(args.path).replace(/\.(js|ts)$/, '');
         return { path: path.join(root, 'desktop/server', replacements[name]) };
@@ -186,6 +188,107 @@ test('a reached local budget stops a paid route before it reaches the provider',
   store.setting('spendingLimit', { monthlyLimitUsd: 20 });
   await route(request(), response());
   assert.ok(calls.length > 0, 'an allowed request reaches the provider');
+});
+
+test('desktop image retries keep the first job, wake once and still reconnect after the budget closes', async t => {
+  const store = workspace(t);
+  const route = await loadRoute('api/openai-image-enqueue.ts', { 'process.env': JSON.stringify({ FAL_KEY: 'synthetic' }) });
+  let wakes = 0;
+  setQueueWake(() => { wakes++; });
+  t.after(() => setQueueWake(() => {}));
+  const post = async body => {
+    const res = response();
+    await route({ method: 'POST', headers: {}, [LOCAL_AUTH]: true, body }, res);
+    return res;
+  };
+  const job = { id: 'local-image', model: 'gpt-image-2.6-sunburst', prompt: 'A hillside', aspectRatio: '1:1', resolution: '1K' };
+  const receipt = { id: job.id, queued: true, durable: true };
+  const rpc = t.mock.method(store, 'rpc');
+  // Race the reads before either enqueue commits.
+  const results = await Promise.all([post(job), post({ ...job, prompt: 'A duplicate' })]);
+  for (const res of results) {
+    assert.equal(res.statusCode, 202, JSON.stringify(res.body));
+    assert.deepEqual(res.body, receipt);
+  }
+  assert.equal(wakes, 1);
+  const original = store.job(job.id);
+  assert.equal(original.payload.prompt, job.prompt);
+  store.setting('spendingLimit', { monthlyLimitUsd: 0 });
+  const retry = await post({ id: job.id });
+  assert.equal(retry.statusCode, 202);
+  assert.deepEqual(retry.body, receipt);
+  assert.equal((await post({ ...job, id: 'another-image' })).statusCode, 402);
+  assert.equal(wakes, 1);
+  const enqueues = rpc.mock.calls.filter(call => call.arguments[0] === 'enqueue_image_job');
+  assert.deepEqual(enqueues.map(call => call.result.created), [true, false]);
+  assert.deepEqual(store.pendingJobs(), [original], 'the periodic worker scan must still find the saved job');
+});
+
+test('hosted image recovery needs a signed-in session and an owned queue receipt, not current admission', async t => {
+  const store = workspace(t);
+  // Run the hosted auth, session, spending and payload checks. Serve SDK reads
+  // from the isolated workspace, where even other owners' rows are visible.
+  const bundle = await build({ entryPoints: [path.join(root, 'api/openai-image-enqueue.ts')], bundle: true, write: false, format: 'cjs', platform: 'node', packages: 'external' });
+  const env = { VERCEL_ENV: 'production', SUPABASE_URL: 'https://workspace.invalid', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', SUPABASE_SERVICE_ROLE_KEY: 'synthetic', FAL_KEY: 'synthetic' };
+  const caller = store.client(false), user = store.user;
+  const privileged = [], published = [], checks = [];
+  let readFailure = false;
+  const sdk = { createClient: (_url, key) => key === env.SUPABASE_SERVICE_ROLE_KEY
+    ? { rpc: async (name, args) => { privileged.push(name); return { data: { id: args.p_id, state: 'queued', created: false }, error: null }; } }
+    : {
+      auth: { getUser: async () => ({ data: { user } }) },
+      from(table) {
+        if (readFailure && table === 'generations') throw new Error('offline');
+        return caller.from(table);
+      },
+      rpc(name, args) { checks.push(name); return caller.rpc(name, args); },
+    } };
+  const queue = { QueueClient: class { async send(_topic, job) { published.push(job); } } };
+  const req = createRequire(import.meta.url), mod = { exports: {} };
+  new Function('module', 'exports', 'require', 'process', bundle.outputFiles[0].text)(
+    mod, mod.exports, name => name === '@supabase/supabase-js' ? sdk : name === '@vercel/queue' ? queue : req(name), { env });
+  const token = `h.${Buffer.from(JSON.stringify({ session_id: store.identity.sessionId })).toString('base64url')}.s`;
+  const post = async (body, bearer = token) => {
+    const res = response();
+    await mod.exports.default({ method: 'POST', headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, body }, res);
+    return res;
+  };
+  const job = { id: 'accepted', model: 'gpt-image-2.6-sunburst', prompt: 'A hillside', aspectRatio: '1:1', resolution: '1K' };
+  const row = { id: job.id, user_id: user.id, type: 'image', status: 'pending', metadata: { imageQueue: { version: 1, queuedAt: 1 } } };
+  for (const item of [row, { ...row, id: 'shared', user_id: 'someone-else' }, { ...row, id: 'video', type: 'video' }, { ...row, id: 'draft', metadata: {} }]) {
+    store.put('generations', item.id, item);
+  }
+  store.setting('spendingLimit', { monthlyLimitUsd: 0 });
+  store.setting('providerRoutes', { [job.model]: 'off' });
+  const stale = { ...job, referenceImages: [{ id: 'removed', data: '' }] };
+  assert.equal((await post(stale, '')).statusCode, 401);
+  assert.equal((await post(stale, 'missing-session')).statusCode, 401);
+  env.VERCEL_ENV = 'preview';
+  assert.equal((await post(stale)).statusCode, 503);
+  env.VERCEL_ENV = 'production';
+  const retry = await post(JSON.stringify(stale));
+  assert.equal(retry.statusCode, 202);
+  assert.deepEqual(retry.body, { id: job.id, queued: true, durable: true });
+  assert.deepEqual(checks, []);
+  for (const id of ['shared', 'video', 'draft', 'new']) {
+    const blocked = await post({ ...job, id, metadata: row.metadata, user_id: user.id });
+    assert.equal(blocked.statusCode, 402, id);
+    assert.equal(blocked.body.code, 'SPENDING_LIMIT');
+  }
+  store.setting('spendingLimit', { monthlyLimitUsd: null });
+  assert.equal((await post({ ...job, id: 'new' })).statusCode, 403);
+  store.setting('providerRoutes', {});
+  assert.equal((await post({ ...stale, id: 'new' })).statusCode, 400);
+  readFailure = true;
+  const unknown = await post(job);
+  assert.equal(unknown.statusCode, 503);
+  assert.equal(unknown.body.code, 'QUEUE_STATE_UNKNOWN');
+  assert.deepEqual(privileged, []);
+  readFailure = false;
+  // The transactional RPC found a competing insert after our lookup.
+  assert.equal((await post({ ...job, id: 'raced' })).statusCode, 202);
+  assert.deepEqual(privileged, ['enqueue_image_job']);
+  assert.deepEqual(published, []);
 });
 
 test('a spending limit error is not reported as a provider rate limit', () => {

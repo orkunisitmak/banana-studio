@@ -36,7 +36,9 @@ Brainstorm uses your brief, selected People and the roles of your references. Fo
 
 Write a short draft in your own words. **Enhance** prepares more specific instructions for the chosen image or video model: subject, composition, lighting, reference roles and, for video, motion and timing. It also works inside the area editor. Review the result, adjust it yourself or use **Revert** to restore the original draft.
 
-Production descriptions are prepared in English even from a Turkish draft; requested visible text, names and quoted dialogue keep their intended language. Select **Claude Opus 5.5, GPT-6.2 Sol or Gemini 4 Hydrogen** and the thinking level in **AI settings**. The initial creative setting is **Opus 5.5 / Medium**. Details retain the preparation model and reasoning level when recorded.
+**Enhance** for images (including gallery edits), **Enhance** for video and **Brainstorm** default to **GPT-6.3 Astra / High**. You can choose a different text model for each in **AI settings**. Prompt variations still use the global default, **Claude Opus 5.5 / Medium**, unless you select another model.
+
+Production descriptions are prepared in English even from a Turkish draft; requested visible text, names and quoted dialogue keep their intended language. Details retain the preparation model and reasoning level when recorded.
 
 ## Edit an area, keep the rest
 

@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { OPENROUTER_MODELS, PROVIDER_KEYS } from '../src/lib/providers.js';
-import { OPENAI_TEXT_MODEL } from '../src/lib/prompts/openaiText.js';
+import { ASTRA_TEXT_MODEL, DEFAULT_OPENAI_REASONING, isOpenAITextModel } from '../src/lib/prompts/openaiText.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
-import { chatContent, postEvoOpus, postTextChat, routedChatError, vendorCost, HYDROGEN, NEON } from './_lib/textRouting.js';
+import { chatContent, isGeminiTextModel, postEvoOpus, postTextChat, routedChatError, vendorCost } from './_lib/textRouting.js';
 import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
 import { startOpenAIRequest, startPaidRequest } from './_lib/openaiGuard.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
@@ -24,10 +24,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   catch { return res.status(400).json({ error: 'Invalid JSON body' }); }
   const parts = body?.contents?.parts;
   const usageContext = body?.usageContext;
-  if (![OPENROUTER_TEXT_MODEL, OPENAI_TEXT_MODEL, HYDROGEN, NEON].includes(body?.model)) return res.status(400).json({ error: 'Unsupported text model' });
-  const model = body.model as string;
+  const model: unknown = body?.model;
+  if (model !== OPENROUTER_TEXT_MODEL && !isOpenAITextModel(model) && !isGeminiTextModel(model)) return res.status(400).json({ error: 'Unsupported text model' });
   const upstreamModel = OPENROUTER_MODELS[model];
-  const effort = body.reasoningEffort ?? DEFAULT_OPENROUTER_REASONING;
+  const effort = body.reasoningEffort ?? (model === ASTRA_TEXT_MODEL ? DEFAULT_OPENAI_REASONING : DEFAULT_OPENROUTER_REASONING);
   if (!isOpenRouterReasoningEffort(effort)) return res.status(400).json({ error: 'Unsupported thinking effort.' });
   if (!ACTIONS.includes(usageContext?.action) || typeof usageContext?.prompt !== 'string') return res.status(400).json({ error: 'Invalid text feature.' });
   if (!Array.isArray(parts) || !parts.length || parts.length > 256 || !parts.some(part => typeof part?.text === 'string' && part.text.trim())) {

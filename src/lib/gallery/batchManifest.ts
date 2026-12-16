@@ -1,5 +1,5 @@
 import type { GeneratedMedia } from '../../types';
-import type { BatchDownloadFile } from './batchDownload';
+import { indexBatchItems, mapBatchItems, type BatchDownloadFile } from './batchDownload';
 
 export interface BatchManifestEntry {
   id: string;
@@ -20,9 +20,6 @@ export interface BatchManifestEntry {
   references: string[];
 }
 
-/** Gallery index records omit reference_images and other detail-only
- * fields, so load the full record for each item and keep the index record
- * only when that load fails. */
 /** Resolves to `fallback` if `work` rejects or has not settled within `ms`. */
 export const settleWithin = <T,>(work: Promise<T>, ms: number, fallback: T): Promise<T> => new Promise(resolve => {
   const timer = setTimeout(() => resolve(fallback), ms);
@@ -37,23 +34,28 @@ export const DETAIL_LOAD_CONCURRENCY = 4;
 
 export interface ManifestMedia { media: GeneratedMedia; source: 'record' | 'index' }
 
+/** Gallery index records omit reference_images and other detail-only
+ * fields, so load the full record for each item and keep the index record
+ * only when that load fails. */
 export const loadManifestMedia = async (
   ids: string[], index: GeneratedMedia[], load: (id: string) => Promise<GeneratedMedia | null>,
   { timeoutMs = DETAIL_LOAD_TIMEOUT_MS, concurrency = DETAIL_LOAD_CONCURRENCY } = {},
 ): Promise<ManifestMedia[]> => {
-  const bounded = (id: string) => settleWithin(load(id), timeoutMs, null);
-  const results: (ManifestMedia | undefined)[] = new Array(ids.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < ids.length) {
-      const position = next++;
-      const id = ids[position];
-      const record = await bounded(id);
-      const fallback = index.find(media => media.id === id);
-      results[position] = record ? { media: record, source: 'record' } : fallback ? { media: fallback, source: 'index' } : undefined;
+  let fallbackById: Map<string, GeneratedMedia> | undefined;
+  const results = await mapBatchItems<ManifestMedia | undefined>(ids, concurrency, async id => {
+    const record = await settleWithin(load(id), timeoutMs, null);
+    if (!record || (record.status === 'completed' && !record.url && record.storagePath)) {
+      fallbackById ??= indexBatchItems(index, item => item.id);
+      const shown = fallbackById.get(id);
+      if (!record) return shown ? { media: shown, source: 'index' } : undefined;
+      // A detail read can succeed without signing the file. Keep its metadata
+      // and use the displayed link only for the very same completed object.
+      if (shown?.url && shown.storagePath === record.storagePath) {
+        return { media: { ...record, url: shown.url }, source: 'record' };
+      }
     }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, ids.length)) }, worker));
+    return { media: record, source: 'record' };
+  });
   return results.filter((item): item is ManifestMedia => !!item);
 };
 
@@ -64,15 +66,18 @@ const timestamp = (value: number): string => Number.isFinite(value) ? new Date(v
 export const buildBatchManifest = (
   ids: string[], media: (GeneratedMedia | ManifestMedia)[], files: Pick<BatchDownloadFile, 'name'>[],
 ): string => {
-  const entries = media.map(item => 'media' in item ? item : { media: item, source: 'index' as const });
-  const items = ids.flatMap(id => {
-    const found = entries.find(entry => entry.media.id === id);
-    if (!found) return [];
-    const item = found.media;
-    const entry: BatchManifestEntry = {
+  const entries = indexBatchItems(media, entry => 'media' in entry ? entry.media.id : entry.id);
+  // IDs may contain dots. Strip only the last extension and ignore nested assets.
+  const archived = indexBatchItems(files, file => /^banana-([^/]+)(?:\.[^./]+|\/manifest\.json)$/.exec(file.name)?.[1]);
+  const items: BatchManifestEntry[] = [];
+  for (const id of ids) {
+    const found = entries.get(id);
+    if (!found) continue;
+    const item = 'media' in found ? found.media : found;
+    items.push({
       id,
-      file: files.find(file => file.name.startsWith(`banana-${id}.`) || file.name === `banana-${id}/manifest.json`)?.name ?? null,
-      source: found.source,
+      file: archived.get(id)?.name ?? null,
+      source: 'media' in found ? found.source : 'index',
       mediaType: item.mediaType,
       createdAt: timestamp(item.createdAt),
       prompt: item.prompt,
@@ -89,8 +94,7 @@ export const buildBatchManifest = (
         ...(item.referenceVideos || []).map(reference => reference.id),
         ...(item.referenceAudios || []).map(reference => reference.name || reference.id),
       ],
-    };
-    return [entry];
-  });
+    });
+  }
   return JSON.stringify({ version: MANIFEST_VERSION, exportedAt: new Date().toISOString(), items }, null, 2);
 };

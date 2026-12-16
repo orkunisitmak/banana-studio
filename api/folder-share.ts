@@ -12,9 +12,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { folderId, action } = req.body || {};
   if (typeof folderId !== 'string' || !folderId.length || folderId.length > 128
     || !['status', 'create', 'revoke'].includes(action)) return res.status(400).json({ error: 'Invalid sharing request' });
-  const db = createServiceRoleClient();
-  if (!db) return res.status(503).json({ error: 'Folder sharing is unavailable' });
   try {
+    const db = createServiceRoleClient();
+    if (!db) return res.status(503).json({ error: 'Folder sharing is unavailable' });
     // Admin gallery read privileges do not grant permission to publish another owner's folder.
     const folder = await db.from('folders').select('id').eq('id', folderId).eq('user_id', user.id).maybeSingle();
     if (folder.error) throw folder.error;

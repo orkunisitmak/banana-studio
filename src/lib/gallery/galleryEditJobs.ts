@@ -1,8 +1,9 @@
 import type { GeneratedMedia, ReferenceImage } from '../../types';
-import { isStoredOpenAIImageModel } from '../images/openaiImage.ts';
+import { isStoredOpenAIImageModel } from '../images/openaiImage.js';
+import { hasImageEditSelection } from '../images/imageOperation.js';
 
 export const getGalleryEditSourceId = (references: ReferenceImage[] = []): string | undefined => {
-  const source = references.find(ref => ref.isEditSource && (ref.editRegion || ref.editScope === 'image'));
+  const source = references.find(ref => ref.isEditSource && hasImageEditSelection(ref));
   return source?.id.startsWith('gallery-') ? source.id.slice(8) || undefined : undefined;
 };
 

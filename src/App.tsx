@@ -2,7 +2,7 @@ import { isLocalWorkspace } from './lib/config/runtimeConfig';
 import { WorkspaceSettingsDialog, useSpendingStatus } from './components/WorkspaceBar';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { Controls, galleryVideoDuration } from './components/Controls';
+import { Controls, galleryVideoDuration, getH3ReferenceLimits } from './components/Controls';
 import { getReferenceImageLimit } from './lib/images/imageReferences';
 import { Gallery } from './components/Gallery';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -37,14 +37,14 @@ import { H3_MAX_CAPABILITIES } from './lib/video/h3Max';
 import { getH3MaxMode } from './lib/video/h3MaxConfig';
 import { parseErrorMessage } from './services/generationErrors';
 import { mergePersonReferenceInputs } from './lib/references/personReferences';
-import { createRecreateConfig, mergeRecreateHydration, restoreRecreateReferences, sanitizeFalSeedanceOptions } from './lib/gallery/recreateDraft';
+import { createRecreateConfig, mergeRecreateHydration, mergeRecreateMedia, restoreRecreateReferences, sanitizeFalSeedanceOptions } from './lib/gallery/recreateDraft';
 import { resolveImageDraft } from './lib/images/imageDraftValidation';
 import { prepareProtectedImageSource, finishProtectedImageEdit } from './services/imageEditService';
 import { getGalleryEditSourceId } from './lib/gallery/galleryEditJobs';
 import { isStuckPendingMedia, VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS } from './lib/gallery/stuckPending';
 import { refreshPendingVideoSubmission, saveVideoTaskId, failStalePendingVideo, scheduleStaleVideoCheck, allowPeriodicStaleCheck } from './lib/gallery/videoSubmissionLease';
 import { formatFrameTimestamp, inferAspectRatio, inferResolutionLabel, type CapturedFrameSaveRequest } from './lib/video/frameCapture';
-import { mergeLoadedGalleryHistory } from './lib/gallery/galleryHistoryMerge';
+import { mergeLoadedGalleryHistory, planGalleryResume, renewGalleryLinks, type GalleryResumePlan } from './lib/gallery/galleryHistoryMerge';
 import { hasUnresumableVideoSubmission, useUnloadWarning } from './lib/shared/unloadWarning';
 import { mergeReconciledGalleryCosts } from './lib/gallery/galleryBillingRefresh';
 import { describeMediaCount } from './lib/gallery/deleteConfirmation';
@@ -95,6 +95,12 @@ const normalizeStoredMedia = (media: GeneratedMedia): GeneratedMedia => {
   };
 };
 
+const canResumeGalleryJob = (media: GeneratedMedia) => {
+  if (media.status === 'pending' || media.status === 'processing') return true;
+  return media.mediaType === 'video' && media.status === 'failed' && !!media.taskId
+    && /insufficient credits|status.*unavailable|status check failed|failed to fetch|network/i.test(media.error || '');
+};
+
 /** The workspace session check failed. `completed` is set when it failed after the wrapped call had already finished, with that call's value in `result`. */
 class SessionChangedError extends Error {
   completed?: { result: unknown };
@@ -118,9 +124,13 @@ const AuthorizedWorkspace: React.FC<{
   useEffect(() => startTextPreferencesSync(userId), [userId]);
   const isAuthenticated = true;
   const workspaceActive = useRef(true);
-  useEffect(() => {
+  const recreateLoadIdRef = useRef(0);
+  useLayoutEffect(() => {
     workspaceActive.current = true;
-    return () => { workspaceActive.current = false; };
+    return () => {
+      workspaceActive.current = false;
+      recreateLoadIdRef.current += 1;
+    };
   }, []);
   const assertWorkspaceSession = async (completed?: { result: unknown }) => {
     const changed = () => new SessionChangedError('Session changed. Sign in again to continue.', completed);
@@ -144,7 +154,7 @@ const AuthorizedWorkspace: React.FC<{
   const getImages = withWorkspaceSession(workspaceStorage.getImages);
   const getImagesForUser = withWorkspaceSession(workspaceStorage.getImagesForUser);
   const clearImages = withWorkspaceSession(workspaceStorage.clearImages);
-  const deleteImage = withWorkspaceSession(workspaceStorage.deleteImage);
+  const deleteImage = withWorkspaceSession((media: GeneratedMedia) => workspaceStorage.deleteImage(media, userId));
   const deleteFolder = withWorkspaceSession(workspaceStorage.deleteFolder);
   const saveTemplate = withWorkspaceSession(workspaceStorage.saveTemplate);
   const getTemplates = withWorkspaceSession(workspaceStorage.getTemplates);
@@ -153,7 +163,7 @@ const AuthorizedWorkspace: React.FC<{
   const renameFolder = withWorkspaceSession(workspaceStorage.renameFolder);
   const moveFolderToFolder = withWorkspaceSession(workspaceStorage.moveFolderToFolder);
   const toggleFavorite = withWorkspaceSession(workspaceStorage.toggleFavorite);
-  const deleteImages = withWorkspaceSession(workspaceStorage.deleteImages);
+  const deleteImages = withWorkspaceSession((media: GeneratedMedia[]) => workspaceStorage.deleteImages(media, userId));
   const syncLocalImages = withWorkspaceSession(workspaceStorage.syncLocalImages);
   const createPendingVideo = withWorkspaceSession(workspaceStorage.createPendingVideo);
   const savePreparedVideoReferences = withWorkspaceSession(workspaceStorage.savePreparedVideoReferences);
@@ -180,7 +190,6 @@ const AuthorizedWorkspace: React.FC<{
   const [isBrainstormPreparing, setIsBrainstormPreparing] = useState(false);
   const [brainstormReview, setBrainstormReview] = useState<BrainstormBatchState | null>(null);
   const [promptLoadVersion, setPromptLoadVersion] = useState(0);
-  const recreateLoadIdRef = useRef(0);
   const recreateLoadingRef = useRef<number | null>(null);
   const [isRecreateLoading, setIsRecreateLoading] = useState(false);
   const brainstormBatchesRef = useRef(new Map<string, ReturnType<typeof createBrainstormBatch>>());
@@ -204,6 +213,7 @@ const AuthorizedWorkspace: React.FC<{
   }, []);
 
   const [generatedMedia, setGeneratedMedia] = useState<GeneratedMedia[]>([]);
+  const [bootResume, setBootResume] = useState<GalleryResumePlan | null>(null);
   const generatedMediaRef = useRef<GeneratedMedia[]>([]);
   const lastStaleVideoCheckRef = useRef(new Map<string, number>());
   const checkingStaleVideosRef = useRef(new Set<string>());
@@ -365,54 +375,10 @@ const AuthorizedWorkspace: React.FC<{
         mergeHistoryPage(migratedHistory);
         if (savedTemplates) setTemplates(normalizedTemplates);
         
-        // Resume pending/processing videos and recover rows that were marked
-        // failed only because the provider status endpoint returned a transient
-        // balance/transport error after already accepting the task.
-        const resumableVideos = migratedHistory.filter(
-          m => m.mediaType === 'video' && (
-            m.status === 'pending'
-            || m.status === 'processing'
-            || (
-              m.status === 'failed'
-              && !!m.taskId
-              && /insufficient credits|status.*unavailable|status check failed|failed to fetch|network/i.test(m.error || '')
-            )
-          )
-        );
-        for (const pending of resumableVideos) {
-          if (pending.taskId) {
-            // Pass the full media object so the resume path can carry through
-            // videoAspectRatio / videoQuality / videoDuration / audioEnabled /
-            // generationCost when it later calls saveVideo. Reading those from
-            // React state inside resumeVideoPolling is racy.
-            resumeVideoPolling(pending.id, pending.taskId, pending);
-          } else if (isStuckPendingMedia(pending, Date.now())) {
-            // A pending row may belong to another active tab/device. Only the
-            // database's atomic stale-lease check can fail it.
-            const message = 'Generation interrupted before task was created';
-            scheduleStaleVideoCheck(
-              () => failStaleVideoSubmission(pending.id, message, Date.now()),
-              () => cancelled,
-              () => setGeneratedMedia(prev => prev.map(item =>
-                item.id === pending.id && item.status === 'pending'
-                  ? { ...item, isLoading: false, status: 'failed', error: message } : item
-              )),
-            );
-          }
-        }
+        setBootResume(planGalleryResume(migratedHistory, historyLoadStartedAt, canResumeGalleryJob));
 
-        // Resume pending image tasks through their provider-specific saved state.
-        const resumableImages = migratedHistory.filter(
-          m => m.mediaType === 'image' && !ownImageJobsRef.current.has(m.id) && (m.status === 'pending' || m.status === 'processing')
-        );
-        for (const pending of resumableImages) {
-          resumePendingImage(pending);
-        }
-
-        // Start background sync for local-only images
-        syncLocalImages().then(() => {
-          // You could optionally refresh getImages here, but the local blob URLs
-          // will continue to work for this session even if it uploaded to the cloud.
+        void syncLocalImages().catch(error => {
+          if (!(error instanceof SessionChangedError)) console.error('Failed to sync local images', error);
         });
       } catch (e) {
         if (cancelled) return;
@@ -427,6 +393,34 @@ const AuthorizedWorkspace: React.FC<{
       cancelled = true;
     };
   }, [isAuthenticated]);
+
+  // Select once from the committed merge, not from the stale pagination snapshot.
+  useEffect(() => {
+    if (!bootResume) return;
+    setBootResume(null);
+    const reportRecoveryError = (error: unknown) => {
+      if (!(error instanceof SessionChangedError)) console.error('Failed to resume saved generation', error);
+    };
+    for (const pending of bootResume.select(generatedMedia, ownImageJobsRef.current)) {
+      if (deletedMediaIdsRef.current.has(pending.id)) continue;
+      if (pending.mediaType === 'image') {
+        void resumePendingImage(pending).catch(reportRecoveryError);
+      } else if (pending.taskId) {
+        void resumeVideoPolling(pending.id, pending.taskId, pending).catch(reportRecoveryError);
+      } else if (isStuckPendingMedia(pending, Date.now())) {
+        // Another tab may still own submission. Only the database can expire its lease.
+        const message = 'Generation interrupted before task was created';
+        scheduleStaleVideoCheck(
+          () => failStaleVideoSubmission(pending.id, message, Date.now()),
+          () => !workspaceActive.current || deletedMediaIdsRef.current.has(pending.id),
+          () => setGeneratedMedia(prev => prev.map(item =>
+            item.id === pending.id && item.status === 'pending' && !item.taskId
+              ? { ...item, isLoading: false, status: 'failed', error: message } : item
+          )),
+        );
+      }
+    }
+  }, [bootResume]);
 
   // A different tab/device may still be submitting the video and renewing its
   // shared lease. Never fail a video based on this tab's stale React snapshot.
@@ -550,16 +544,8 @@ const AuthorizedWorkspace: React.FC<{
           ? await getImagesForUser(adminGalleryUser.user_id)
           : await getImages();
         if (cancelled || adminLoadId !== adminGalleryLoadIdRef.current) return;
-        const refreshed = new Map(media.map(item => [item.id, normalizeStoredMedia(item)]));
-        const renew = (items: GeneratedMedia[]) => items.map(item => {
-          const updated = refreshed.get(item.id);
-          // Keep in-flight generation progress; renew only existing media links.
-          // An empty saved URL (still saving, or read before completion) never blanks a live one.
-          if (!updated?.url) return item;
-          return { ...item, url: updated.url, thumbnailUrl: updated.thumbnailUrl || item.thumbnailUrl };
-        });
-        if (adminGalleryUser) setAdminGalleryMedia(renew);
-        else setGeneratedMedia(renew);
+        const update = adminGalleryUser ? setAdminGalleryMedia : setGeneratedMedia;
+        update(current => renewGalleryLinks(current, media));
       } catch { /* The authorization boundary independently closes revoked sessions. */ }
       finally { refreshing = false; }
     };
@@ -581,12 +567,14 @@ const AuthorizedWorkspace: React.FC<{
     if (pending.imageQueue?.version === 1 || (!rawFal && (pending.openaiStartedAt || isStoredOpenAIImageModel(pending.imageModel)))) {
       setActiveRequests(prev => prev + 1);
       try {
+        await assertWorkspaceSession();
         const media = await resumeOpenAIImage(pending, progress => {
           setGeneratedMedia(prev => prev.map(item => item.id === pending.id ? { ...item, imageProgress: progress, isLoading: true } : item));
         }, (imageStage,imageQueueWaitReason) => {
           setGeneratedMedia(previous => previous.map(item => item.id === pending.id
             ? { ...item, imageStage, imageQueueWaitReason, isLoading: true, imageProgress: undefined, status: imageStage === 'generating' ? 'processing' : 'pending' } : item));
         });
+        await assertWorkspaceSession();
         setGeneratedMedia(prev => prev.map(item => item.id === pending.id ? media : item));
       } catch (error: any) {
         setGeneratedMedia(prev => prev.map(item => item.id === pending.id ? { ...item, isLoading: false, status: 'failed', error: error.message } : item));
@@ -860,6 +848,8 @@ const AuthorizedWorkspace: React.FC<{
     try {
       await assertWorkspaceSession();
       const editSource = batchConfig.imageModel === SEEDREAM_MODEL ? null : await prepareProtectedImageSource(batchConfig);
+      // Decoding a private source may outlive the account that chose it.
+      if (editSource) await assertWorkspaceSession();
       const generated = await generateMedia(
         batchConfig,
         (progress) => {
@@ -1040,10 +1030,13 @@ const AuthorizedWorkspace: React.FC<{
       );
 
       try {
+        const assertActive = () => {
+          if (deletedMediaIdsRef.current.has(videoId)) throw new DeletedVideoError();
+        };
         const { taskId, provider, endpoint, queueEndpoint, cost, mode, referenceImages, referenceVideos, referenceAudios } = await createVideoTask(config, {
-          id: videoId, userId,
+          id: videoId, userId, assertActive,
           savePreparedReferences: async refs => {
-            if (deletedMediaIdsRef.current.has(videoId)) throw new DeletedVideoError();
+            assertActive();
             await savePreparedVideoReferences(videoId, refs, userId);
             return true;
           },
@@ -1407,11 +1400,20 @@ const AuthorizedWorkspace: React.FC<{
   const restoreDeletedMedia = (items: GeneratedMedia[]) => {
     items.forEach(item => deletedMediaIdsRef.current.delete(item.id));
     const position = new Map<string, number>(generatedMedia.map((m, index) => [m.id, index]));
-    setGeneratedMedia(prev => [...prev, ...items.filter(item => !prev.some(p => p.id === item.id))]
-      .sort((a, b) => (position.get(a.id) ?? -1) - (position.get(b.id) ?? -1)));
+    setGeneratedMedia(prev => {
+      const present = new Set(prev.map(m => m.id));
+      const missing = items.filter(item => !present.has(item.id));
+      if (!missing.length) return prev;
+      // A page arriving during deletion can add older rows as well as new jobs.
+      return [...prev, ...missing].sort((a, b) => {
+        const left = position.get(a.id), right = position.get(b.id);
+        return left !== undefined && right !== undefined ? left - right : b.createdAt - a.createdAt;
+      });
+    });
   };
 
   const handleDelete = async (media: GeneratedMedia) => {
+    if (deletedMediaIdsRef.current.has(media.id)) return;
     deletedMediaIdsRef.current.add(media.id);
     setGeneratedMedia(prev => prev.filter(m => m.id !== media.id));
     try {
@@ -1430,9 +1432,12 @@ const AuthorizedWorkspace: React.FC<{
   };
 
   const handleDeleteMultiple = async (mediaIds: string[]) => {
-    const toDelete = generatedMedia.filter(m => mediaIds.includes(m.id));
-    mediaIds.forEach(id => deletedMediaIdsRef.current.add(id));
-    setGeneratedMedia(prev => prev.filter(m => !mediaIds.includes(m.id)));
+    const selected = new Set(mediaIds);
+    const toDelete = generatedMedia.filter(m => selected.delete(m.id) && !deletedMediaIdsRef.current.has(m.id));
+    if (!toDelete.length) return;
+    const deleting = new Set<string>(toDelete.map(item => item.id));
+    deleting.forEach(id => deletedMediaIdsRef.current.add(id));
+    setGeneratedMedia(prev => prev.filter(m => !deleting.has(m.id)));
     let notQueued: GeneratedMedia[] = [], queued: GeneratedMedia[] = [];
     try {
       ({ notQueued, queued } = await deleteImages(toDelete));
@@ -1443,7 +1448,7 @@ const AuthorizedWorkspace: React.FC<{
       else notQueued = toDelete;
     }
     if (notQueued.length === 0 && queued.length === 0) {
-      toast.success('Deleted', `${describeMediaCount(toDelete.map(m => m.id), toDelete)} removed.`);
+      toast.success('Deleted', `${describeMediaCount(deleting, toDelete)} removed.`);
       return;
     }
     if (notQueued.length > 0) restoreDeletedMedia(notQueued);
@@ -1548,10 +1553,15 @@ const AuthorizedWorkspace: React.FC<{
     }
   };
 
-  const handleRecreate = async (media: GeneratedMedia) => {
-    const loadId = ++recreateLoadIdRef.current;
+  const cancelDraftReads = () => {
+    recreateLoadIdRef.current += 1;
     recreateLoadingRef.current = null;
     setIsRecreateLoading(false);
+  };
+
+  const handleRecreate = async (media: GeneratedMedia) => {
+    cancelDraftReads();
+    const loadId = recreateLoadIdRef.current;
     const initialDraft = createRecreateConfig(media, media.imageModel ?? config.imageModel);
     // The saved prompt is already available on the card. Show it immediately;
     // private reference signing or a slow detail fetch must not gate the editor.
@@ -1567,31 +1577,20 @@ const AuthorizedWorkspace: React.FC<{
     const refsMissing = !media.referenceImages || media.referenceImages.length === 0;
     const refsUnresolved = initialDraft.referenceImages.some(ref => typeof ref.data !== 'string' || !ref.data.trim());
     const savedReferenceIds = media.mediaType === 'video' ? media.videoReferenceImageIds : media.imageGenerationReferenceIds;
-    const videoRefsMissing = media.mediaType === 'video' && (!media.referenceVideos || media.referenceVideos.length === 0);
-    const audioRefsMissing = media.mediaType === 'video' && (!media.referenceAudios || media.referenceAudios.length === 0);
+    const hasUnresolvedClips = (row: GeneratedMedia) => row.mediaType === 'video'
+      && (row.referenceVideos?.some(ref => !ref.url?.trim()) || row.referenceAudios?.some(ref => !ref.url?.trim()));
+    const clipsMissing = media.mediaType === 'video' && (!media.referenceVideos?.length || !media.referenceAudios?.length || hasUnresolvedClips(media));
     const generationPromptMissing = media.mediaType !== 'video' && !media.imageGenerationPrompt?.trim();
     // Sunburst persists the placeholder ID itself. A completed temp-* row is
     // durable too; its prefix cannot tell us whether references are saved.
-    if ((refsMissing || refsUnresolved || videoRefsMissing || audioRefsMissing || generationPromptMissing) && !media.isLoading) {
+    if ((refsMissing || refsUnresolved || clipsMissing || generationPromptMissing) && !media.isLoading) {
       recreateLoadingRef.current = loadId;
       setIsRecreateLoading(true);
       try {
         const full = await getImageById(media.id);
+        if (loadId !== recreateLoadIdRef.current) return;
         if (full) {
-          resolved = {
-            ...media,
-            ...Object.fromEntries(Object.entries(full).filter(([, value]) => value !== undefined)),
-            // A partial/legacy detail row must not erase an available prompt.
-            prompt: full.prompt?.trim() || !media.prompt?.trim() ? full.prompt ?? media.prompt : media.prompt,
-            imageGenerationPrompt: full.imageGenerationPrompt ?? media.imageGenerationPrompt,
-            imagePromptCategory: full.imagePromptCategory ?? media.imagePromptCategory,
-            originalPrompt: full.originalPrompt ?? media.originalPrompt,
-            promptPreparation: full.promptPreparation ?? media.promptPreparation,
-            youtubeSource: full.youtubeSource ?? media.youtubeSource,
-            referenceImages: full.referenceImages || media.referenceImages || [],
-            referenceVideos: full.referenceVideos || media.referenceVideos || [],
-            referenceAudios: full.referenceAudios || media.referenceAudios || [],
-          };
+          resolved = mergeRecreateMedia(media, full);
         } else {
           detailReadFailed = true;
         }
@@ -1629,12 +1628,14 @@ const AuthorizedWorkspace: React.FC<{
     // detail row did not return, so a partly restored set shows up here too.
     const missingReferenceSlots = recreatedConfig.referenceImages.some(ref => typeof ref.data !== 'string' || !ref.data.trim());
     const referencesUnavailable = detailReadFailed
-      || missingReferenceSlots
+      || missingReferenceSlots || hasUnresolvedClips(resolved)
       || ((savedReferenceIds?.length || refsUnresolved)
         && resolvedImageRefs.length === 0);
     setConfig(current => mergeRecreateHydration(current, initialDraft, recreatedConfig));
     if (referencesUnavailable) {
-      toast.error('References unavailable', 'The saved prompt and settings are loaded. Saved reference images could not be restored; attach them again before generating.');
+      toast.error('References unavailable', recreatedMode === 'video'
+        ? 'The saved prompt and settings are loaded. Some saved references could not be restored; attach them again before generating.'
+        : 'The saved prompt and settings are loaded. Saved reference images could not be restored; attach them again before generating.');
       return;
     }
     toast.info(
@@ -1661,31 +1662,14 @@ const AuthorizedWorkspace: React.FC<{
       // omit reference_images, so hydrate the complete row before asking the
       // text model for a variation or sending a paid image request.
       let resolved = media;
-      const hasMissingRefs = !media.referenceImages || media.referenceImages.length === 0
-        || media.referenceImages.some(ref => !ref?.data || !String(ref.data).trim());
-      const savedReferenceIds = Array.isArray(media.imageGenerationReferenceIds)
-        ? media.imageGenerationReferenceIds.filter(Boolean)
-        : [];
-      if (hasMissingRefs && savedReferenceIds.length > 0 && !media.isLoading) {
+      const hasMissingRefs = ({ referenceImages: refs, imageGenerationReferenceIds: ids }: GeneratedMedia) =>
+        refs?.some(ref => !ref?.data?.trim()) || (Array.isArray(ids) && ids.some(id => id && !refs?.some(ref => ref.id === id)));
+      if (hasMissingRefs(media) && !media.isLoading) {
         const full = await getImageById(media.id);
-        if (full) {
-          resolved = {
-            ...media,
-            prompt: full.prompt ?? media.prompt,
-            imageGenerationPrompt: full.imageGenerationPrompt ?? media.imageGenerationPrompt,
-            imagePromptCategory: full.imagePromptCategory ?? media.imagePromptCategory,
-            originalPrompt: full.originalPrompt ?? media.originalPrompt,
-            imageOperation: full.imageOperation ?? media.imageOperation,
-            seedreamOptions: full.seedreamOptions ?? media.seedreamOptions,
-            nanoBanana3Options: full.nanoBanana3Options ?? media.nanoBanana3Options,
-            openaiImageOptions: full.openaiImageOptions ?? media.openaiImageOptions,
-            referenceImages: full.referenceImages || [],
-            youtubeSource: full.youtubeSource ?? media.youtubeSource,
-          };
-        }
+        if (full) resolved = mergeRecreateMedia(media, full);
       }
       const variationReferences = resolved.referenceImages || [];
-      if (savedReferenceIds.length > 0 && (variationReferences.length === 0 || variationReferences.some(ref => !ref?.data || !String(ref.data).trim()))) {
+      if (hasMissingRefs(resolved)) {
         throw new Error('Saved reference images could not be restored. Reopen the source image or attach the references again before creating a variation.');
       }
 
@@ -1696,6 +1680,7 @@ const AuthorizedWorkspace: React.FC<{
         originalPrompt: resolved.originalPrompt, referenceImages: variationReferences, imageProvider }, true);
       await assertWorkspaceSession();
       const textOptions = await resolveTextModelPreferences('variation');
+      await assertWorkspaceSession();
       const variedPrompt = await generatePromptVariation(
         resolved.prompt,
         variationReferences,
@@ -1812,9 +1797,14 @@ const AuthorizedWorkspace: React.FC<{
   // The limit is checked against the latest config inside the updater. flushSync
   // runs that pure updater now, so exactly one toast reports what happened.
   const handleUseAsReference = async (media: GeneratedMedia) => {
+    const loadId = recreateLoadIdRef.current;
+    const isCurrent = () => loadId === recreateLoadIdRef.current;
     try {
+      const url = await workspaceStorage.refreshMediaAccessUrl(media.url, false).catch(() => media.url);
+      if (!isCurrent()) return;
       if (media.mediaType === 'video') {
-        const duration = await galleryVideoDuration(media);
+        const duration = await galleryVideoDuration({ url, videoOutputDuration: media.videoOutputDuration, videoDuration: media.videoDuration });
+        if (!isCurrent()) return;
         let limit: number | null = null;
         flushSync(() => setConfig(prev => {
           const MAX_VIDEOS = prev.videoModel === 'magi-2' ? getMagi2Limits(prev.magi2Mode).videos
@@ -1823,7 +1813,7 @@ const AuthorizedWorkspace: React.FC<{
             : prev.videoModel === 'minimax-h3' && prev.videoProvider === 'evolink' ? prev.h3MaxMode === 'reference_to_video' ? Math.max(0, Math.min(EVO_H3_CAPABILITIES.maxVideos, EVO_H3_CAPABILITIES.maxReferences - prev.referenceImages.length - (prev.referenceAudios?.length || 0))) : 0
             : prev.videoProvider === 'fal' && isFalSeedanceModel(prev.videoModel) ? falSeedanceLimits(prev.videoModel).videos
             : prev.videoProvider === 'openrouter' ? 0 : prev.videoModel === 'minimax-h3'
-            ? prev.h3MaxMode&&prev.h3MaxMode!=='auto'?H3_MAX_CAPABILITIES[getH3MaxMode(prev)].videos.max:3
+            ? getH3ReferenceLimits({ ...prev, mode: 'video', h3MaxMode: !prev.h3MaxMode || prev.h3MaxMode === 'auto' ? 'reference_to_video' : prev.h3MaxMode }).videos
             : prev.videoModel === 'seedance-2.5'
             ? (prev.videoOperation === 'edit' || prev.videoOperation === 'extend' ? 1 : 10)
             : 3;
@@ -1835,7 +1825,7 @@ const AuthorizedWorkspace: React.FC<{
               ...(prev.referenceVideos || []),
               {
                 id: Math.random().toString(36).substr(2, 9),
-                url: media.url,
+                url,
                 mimeType: media.falSeedanceOptions?.outputFormat === 'mov' ? 'video/quicktime' : 'video/mp4',
                 duration,
                 previousPrompt: media.prompt,
@@ -1849,20 +1839,24 @@ const AuthorizedWorkspace: React.FC<{
         return;
       }
 
-      const response = await fetch(await workspaceStorage.refreshMediaAccessUrl(media.url, false).catch(() => media.url));
+      const response = await fetch(url);
+      if (!isCurrent()) return;
       // An expired link returns an error page; never add that as an image.
       if (!response.ok) throw new Error(`Reference download failed (${response.status})`);
       const blob = await response.blob();
+      if (!isCurrent()) return;
       if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Reference download did not return an image.');
 
       const reader = new FileReader();
       reader.onloadend = () => {
+        if (!isCurrent()) return;
         if (typeof reader.result === 'string') {
           const base64Data = reader.result;
           let limit: number | null = null;
 
           flushSync(() => setConfig(prev => {
-            const MAX_IMAGES = getReferenceImageLimit(prev);
+            const MAX_IMAGES = prev.mode === 'video' && prev.videoModel === 'minimax-h3' && prev.videoProvider !== 'evolink'
+              ? getH3ReferenceLimits(prev).images : getReferenceImageLimit(prev);
             if ((prev.referenceImages?.length || 0) >= MAX_IMAGES) { limit = MAX_IMAGES; return prev; }
 
             return {
@@ -1883,6 +1877,7 @@ const AuthorizedWorkspace: React.FC<{
       };
       reader.readAsDataURL(blob);
     } catch (e) {
+      if (!isCurrent()) return;
       console.error("Failed to process reference media", e);
       toast.error('Reference Failed', 'Could not add image as reference.');
     }
@@ -1944,7 +1939,8 @@ const AuthorizedWorkspace: React.FC<{
         : template.config.videoOperation;
       const merged = mergePersonReferenceInputs(template.config.referenceImages || [], config.referenceImages || [], template.config.prompt, config.prompt, template.config.personGroups, config.personGroups);
       const target = { ...template.config, imageModel, videoModel, videoProvider, videoOperation, referenceImages: merged.references };
-      const limit = getReferenceImageLimit(target);
+      const limit = target.mode === 'video' && videoModel === 'minimax-h3' && videoProvider !== 'evolink'
+        ? getH3ReferenceLimits(target).images : getReferenceImageLimit(target);
       if (merged.references.length > limit) throw new Error(`Bu şablonla toplam ${merged.references.length} referans oluyor. Önce referans sayısını ${limit} veya altına indir.`);
       recreateLoadIdRef.current += 1;
       recreateLoadingRef.current = null;
@@ -2042,6 +2038,7 @@ const AuthorizedWorkspace: React.FC<{
         <Controls
           config={config}
           isDraftLoading={isRecreateLoading}
+          onClearDraft={cancelDraftReads}
           promptLoadVersion={promptLoadVersion}
           imageCostHistory={[...generatedMedia, ...(imageCostHistory?.userId === userProfile?.id ? imageCostHistory?.samples || [] : [])]}
           onChange={setConfig}

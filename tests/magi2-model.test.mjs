@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildMagi2Input, MAGI2_MODEL } from '../src/lib/video/magi2.ts';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const compiled = await build({
+  entryPoints: [fileURLToPath(new URL('../src/lib/video/magi2.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { buildMagi2Input, MAGI2_MODEL } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 const text = { videoModel: MAGI2_MODEL, mode: 'text_only', prompt: 'Slow pan.' };
 const first = 'https://media.example.com/first.png', last = 'https://media.example.com/last.jpg';

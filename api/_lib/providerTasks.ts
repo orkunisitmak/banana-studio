@@ -28,17 +28,22 @@ const REGISTER_ATTEMPTS = 3;
 export async function registerProviderTask(writer: RegistryWriter, provider: Provider, taskId: string, userId: string, retryDelayMs = 300): Promise<void> {
   for (let attempt = 0; attempt < REGISTER_ATTEMPTS; attempt++) {
     if (attempt > 0) await new Promise(resolve => setTimeout(resolve, retryDelayMs * attempt));
+    // A committed insert can lose its reply. Check on a retry duplicate and
+    // after the last failure, when there is no retry left to detect a duplicate.
+    let confirmOwner = attempt === REGISTER_ATTEMPTS - 1;
     try {
       const { error } = await writer.from('provider_tasks').insert({ provider, task_id: taskId, user_id: userId });
       if (!error) return;
-      // A duplicate on a retry means an earlier attempt was saved but its reply was lost,
-      // but only when the saved row is this user's; another user's row cannot be polled.
-      if (attempt > 0 && error.code === '23505') {
-        const { data: saved } = await writer.from('provider_tasks').select('user_id').eq('provider', provider).eq('task_id', taskId).maybeSingle();
-        if (saved?.user_id === userId) return;
-      }
+      if (attempt > 0 && error.code === '23505') confirmOwner = true;
     } catch {
-      // Treated like a returned error: try again.
+      // A thrown insert has the same uncertain outcome as a returned error.
+    }
+    if (!confirmOwner) continue;
+    try {
+      const { data: saved, error } = await writer.from('provider_tasks').select('user_id').eq('provider', provider).eq('task_id', taskId).maybeSingle();
+      if (!error && saved?.user_id === userId) return;
+    } catch {
+      // Ownership is unconfirmed. Retry only if an attempt remains.
     }
   }
   // Do not overwrite an existing association or automatically resubmit a

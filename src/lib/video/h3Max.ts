@@ -2,7 +2,7 @@
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=minimax/h3-max/...
  * The September prompting guide predates 1080P, target audio and editing routes.
  */
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 // Retired modes remain readable for saved metadata, billing and pending jobs.
 export type H3MaxMode = 'text_to_video' | 'image_to_video' | 'reference_to_video' | 'extend_video' | 'insert_video' | 'lip_sync' | 'recast' | 'relight';
 export type H3MaxSelection = H3MaxMode | 'auto';

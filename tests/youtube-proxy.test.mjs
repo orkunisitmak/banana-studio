@@ -22,8 +22,8 @@ try {
   const { default: handler, sanitizeYoutubeParams, buildYoutubeRequestUrl } = await import(pathToFileURL(tempFile).href);
 
   test('youtube proxy strictly enforces server api key and rejects client key overrides', () => {
-    const serverKey = 'AIzaSyRealServerKey12345';
-    const attackerKey = 'AIzaSyAttackerInjectedKey999';
+    const serverKey = 'srv+1';
+    const attackerKey = 'cli+2';
 
     const url = buildYoutubeRequestUrl('videos', serverKey, {
       key: attackerKey,
@@ -68,7 +68,7 @@ try {
   });
 
   test('youtube proxy rejects unsupported endpoints', () => {
-    const serverKey = 'AIzaSyRealServerKey12345';
+    const serverKey = 'srv+1';
 
     assert.equal(buildYoutubeRequestUrl('unsupportedEndpoint', serverKey), null);
     assert.equal(buildYoutubeRequestUrl('comments', serverKey), null);
@@ -101,7 +101,7 @@ try {
   });
 
   test('upstream failures never disclose repeated credentials to logs or clients',async t=>{
-    const previous=process.env.YOUTUBE_API_KEY,key='synthetic-youtube-credential';
+    const previous=process.env.YOUTUBE_API_KEY,key='log-test';
     process.env.YOUTUBE_API_KEY=key;
     t.after(()=>{if(previous===undefined)delete process.env.YOUTUBE_API_KEY;else process.env.YOUTUBE_API_KEY=previous;});
     t.mock.method(globalThis,'fetch',async()=>{throw new Error(`request ${key} failed again ${key}`);});

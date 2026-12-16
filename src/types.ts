@@ -1,17 +1,18 @@
 import type { AIProvider, StoredAIProvider } from './lib/providers.js';
-import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.ts';
-import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.ts';
-import { NANO_BANANA_3_MODEL, type NanoBanana3Options, type NanoBanana3Result } from './lib/images/nanoBanana3.ts';
-import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.ts';
+import { ASTRA_TEXT_MODEL, OPENAI_TEXT_MODEL, getOpenAITextModelLabel, type OpenAITextModel } from './lib/prompts/openaiText.js';
+import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.js';
+import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.js';
+import { NANO_BANANA_3_MODEL, type NanoBanana3Options, type NanoBanana3Result } from './lib/images/nanoBanana3.js';
+import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.js';
 export { MAGI2_MODEL, type Magi2Mode };
-export { MAGI2_ENDPOINTS } from './lib/video/magi2.ts';
-import { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier } from './lib/video/happyWan.ts';
+export { MAGI2_ENDPOINTS } from './lib/video/magi2.js';
+import { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier } from './lib/video/happyWan.js';
 export { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier };
-export { HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_PRIME_ENDPOINTS } from './lib/video/happyWan.ts';
-export { EVO_H3_MODEL } from './lib/video/evoH3Max.ts';
-import { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.ts';
+export { HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_PRIME_ENDPOINTS } from './lib/video/happyWan.js';
+export { EVO_H3_MODEL } from './lib/video/evoH3Max.js';
+import { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel } from './lib/video/falSeedanceModel.js';
 export { FAL_SEEDANCE_MODEL, RETIRED_SEEDANCE_20_MODEL, isFalSeedanceModel, isStoredFalSeedanceModel, type FalSeedanceModel };
-import { resolveH3MaxMode, type H3MaxMode, type H3MaxOptions, type H3MaxSelection } from './lib/video/h3Max.ts';
+import { resolveH3MaxMode, type H3MaxMode, type H3MaxOptions, type H3MaxSelection } from './lib/video/h3Max.js';
 export type { H3MaxMode, H3MaxOptions, H3MaxSelection } from './lib/video/h3Max.js';
 export type AspectRatio = '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
 export type Resolution = '1K' | '2K' | '4K';
@@ -132,7 +133,7 @@ export const VIDEO_DURATION_OPTIONS: { label: string; value: VideoDuration }[] =
   }
 );
 
-export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | 'gpt-6.2-sol' | 'claude-opus-5.5';
+export type TextModelId = 'gemini-4-hydrogen' | 'gemini-4-neon' | OpenAITextModel | 'claude-opus-5.5';
 
 export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; description: string }[] = [
   {
@@ -151,9 +152,14 @@ export const TEXT_MODEL_OPTIONS: { label: string; value: TextModelId; descriptio
     description: 'Adjustable thinking · Medium by default. Enhance, brainstorm, and variations.',
   },
   {
-    label: 'GPT-6.2 Sol',
-    value: 'gpt-6.2-sol',
+    label: getOpenAITextModelLabel(OPENAI_TEXT_MODEL),
+    value: OPENAI_TEXT_MODEL,
     description: 'Adjustable reasoning · High by default. Enhance, brainstorm, variations and evidence-based video briefs with image references.',
+  },
+  {
+    label: getOpenAITextModelLabel(ASTRA_TEXT_MODEL),
+    value: ASTRA_TEXT_MODEL,
+    description: 'Default for image and video prompt enhancement and Brainstorm. These tasks always use High reasoning with Astra.',
   },
 ];
 
@@ -201,7 +207,7 @@ export interface YouTubeEpisodeSource {
   evidence?: { timestamp: string; fact: string; relevance?: 'premise' | 'context' }[];
 }
 
-export { normalizeYouTubeSource } from './lib/youtube/youtubeSource.ts';
+export { normalizeYouTubeSource } from './lib/youtube/youtubeSource.js';
 
 export interface ReferenceImage {
   id: string;
@@ -793,7 +799,11 @@ export interface AdminUserSummary {
   display_name: string;
   avatar_url: string | null;
   role: string;
+  total_requests: number;
   total_generations: number;
+  /** Request counts are independent of output counts: one request may return zero or many images. */
+  image_requests: number;
+  video_requests: number;
   total_images: number;
   total_videos: number;
   total_enhances: number;
@@ -802,5 +812,8 @@ export interface AdminUserSummary {
   video_cost: number;
   enhance_cost: number;
   model_usage?: AdminModelUsageSummary[];
-  unknown_cost_requests?: number;
+  unknown_cost_requests: number;
+  unknown_image_cost_requests: number;
+  unknown_video_cost_requests: number;
+  unknown_enhance_cost_requests: number;
 }

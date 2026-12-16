@@ -71,7 +71,11 @@ export const isRecoverableVideoTaskError = (error: unknown): boolean => {
 
 const determineMode = seedanceMode;
 
-const resolveImageUrl = async (img: ReferenceImage, maxBytes = 30 * 1024 * 1024): Promise<string | null> => {
+function assertVideoOwner(owner: string | undefined): asserts owner is string {
+  if (!owner) throw new Error('Sign in before submitting a video.');
+}
+
+const resolveImageUrl = async (img: ReferenceImage, expectedUserId: string, maxBytes = 30 * 1024 * 1024): Promise<string | null> => {
   if (isHttpUrl(img.data)) return refreshMediaAccessUrl(img.data);
   if (img.data.startsWith('blob:')) {
     const response = await fetch(img.data);
@@ -79,20 +83,37 @@ const resolveImageUrl = async (img: ReferenceImage, maxBytes = 30 * 1024 * 1024)
     const blob = await response.blob();
     const mime = blob.type || img.mimeType;
     if (!blob.size || blob.size > maxBytes || !/^image\/[a-z0-9.+-]+$/i.test(mime)) throw new Error('Invalid or oversized reference image.');
-    return uploadBlobToPublicUrl(blob, mime, 'vref', mime.split('/')[1].replace('jpeg','jpg'));
+    return uploadBlobToPublicUrl(blob, mime, 'vref', mime.split('/')[1].replace('jpeg','jpg'), { expectedUserId });
   }
-  return uploadBase64ToPublicUrl(img.data, img.mimeType || 'image/jpeg', 'vref');
+  return uploadBase64ToPublicUrl(img.data, img.mimeType || 'image/jpeg', 'vref', expectedUserId);
 };
 
 const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url);
 
-const getServerAuthHeaders = async (expectedUserId?: string): Promise<Record<string, string>> => {
+const isVideoOutputUrl = (value: unknown): value is string => {
+  if (typeof value !== 'string' || !isHttpUrl(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password;
+  } catch { return false; }
+};
+
+const retryAfterMs = (response: Response): number => {
+  const seconds = response.status === 429 && response.headers?.get('retry-after');
+  return seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1000 : 0;
+};
+
+const serverAuthHeaders = (token?: string): Record<string, string> => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token;
-  if (expectedUserId && data?.session?.user?.id !== expectedUserId) throw new Error('Session changed before video request.');
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+};
+
+const getServerAuthHeaders = async (expectedUserId?: string) => {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (expectedUserId && session?.user?.id !== expectedUserId) throw new Error('Session changed before video request.');
+  if (!session?.access_token) throw new Error('Sign in before submitting a video.');
+  return serverAuthHeaders(session.access_token);
 };
 
 const VIDEO_ASPECT_RATIO_VALUES: Partial<Record<VideoAspectRatio, number>> = {
@@ -288,8 +309,11 @@ const normalizeVideoForEdit = async (
   videoUrl: string,
   width: number,
   height: number,
+  owner?: string,
+  assertActive?: () => void,
 ): Promise<string> => {
-  const headers = await getServerAuthHeaders();
+  const headers = await getServerAuthHeaders(owner);
+  assertActive?.();
   const submitResponse = await fetch('/api/fal-video-scale', {
     method: 'POST',
     headers,
@@ -302,16 +326,18 @@ const normalizeVideoForEdit = async (
 
   const startedAt = Date.now();
   // The scale job is already paid for; ride out brief poll failures like the other task pollers.
+  const statusUrl = `/api/fal-video-scale?requestId=${encodeURIComponent(submitData.requestId)}`;
   let transientErrors = 0;
-  while (Date.now() - startedAt < VIDEO_PREPROCESS_TIMEOUT) {
-    await new Promise(resolve => setTimeout(resolve, VIDEO_PREPROCESS_POLL_INTERVAL));
-    const pollHeaders = await getServerAuthHeaders();
+  let pollDelay = VIDEO_PREPROCESS_POLL_INTERVAL;
+  while (Date.now() - startedAt + pollDelay < VIDEO_PREPROCESS_TIMEOUT) {
+    await new Promise(resolve => setTimeout(resolve, pollDelay));
+    pollDelay = VIDEO_PREPROCESS_POLL_INTERVAL;
+    const pollHeaders = await getServerAuthHeaders(owner);
+    assertActive?.();
+    if (Date.now() - startedAt >= VIDEO_PREPROCESS_TIMEOUT) break;
     let statusResponse: Response;
     try {
-      statusResponse = await fetch(
-        `/api/fal-video-scale?requestId=${encodeURIComponent(submitData.requestId)}`,
-        { headers: pollHeaders },
-      );
+      statusResponse = await fetch(statusUrl, { headers: pollHeaders, cache: 'no-store' });
     } catch (error) {
       if (++transientErrors >= 5) throw error;
       continue;
@@ -319,21 +345,20 @@ const normalizeVideoForEdit = async (
     const statusData = await statusResponse.json().catch(() => null);
     if (!statusResponse.ok) {
       const transient = statusResponse.status === 408 || statusResponse.status === 429 || statusResponse.status >= 500;
-      if (transient && ++transientErrors < 5) continue;
+      if (transient && ++transientErrors < 5) {
+        pollDelay = Math.max(pollDelay, retryAfterMs(statusResponse));
+        continue;
+      }
       throw new Error(statusData?.error || 'Source-video compatibility preprocessing failed.');
     }
-    // An unreadable 200 body is a failed poll too; reset only after a readable status.
-    if (!statusData) {
-      if (++transientErrors >= 5) throw new Error('Source-video compatibility preprocessing status could not be read.');
-      continue;
-    }
-    transientErrors = 0;
-    if (statusData?.status === 'SUCCEEDED' && typeof statusData.videoUrl === 'string') {
+    if (statusData?.status === 'SUCCEEDED' && isVideoOutputUrl(statusData.videoUrl)) {
       return statusData.videoUrl;
     }
     if (statusData?.status === 'FAILED' || statusData?.status === 'CANCELLED') {
       throw new Error(statusData?.error || 'Source-video compatibility preprocessing failed.');
     }
+    if (statusData?.status === 'RUNNING') transientErrors = 0;
+    else if (++transientErrors >= 5) throw new Error('Source-video compatibility preprocessing status could not be read.');
   }
 
   throw new Error('Source-video compatibility preprocessing timed out. Please try a 720p or 1080p MP4 source.');
@@ -368,7 +393,7 @@ const validateLocalReferenceMedia = async (
   maxDuration: number,
   nativeFalMedia = false,
   maxAudioBytes = 15 * 1024 * 1024,
-): Promise<void> => {
+): Promise<number | null> => {
   const normalizedMime = (mimeType || blob.type || '').toLowerCase();
   const allowed = kind === 'video'
     ? /mp4|quicktime|mov/.test(normalizedMime) || (nativeFalMedia && /webm|gif/.test(normalizedMime))
@@ -388,6 +413,7 @@ const validateLocalReferenceMedia = async (
   if (duration != null && (duration < minDuration || duration > maxDuration)) {
     throw new Error(`${label} must be ${minDuration}-${maxDuration} seconds. Current duration is ${formatRejectedDuration(duration, minDuration, maxDuration)}s.`);
   }
+  return duration;
 };
 
 const extractContinuationFirstFrame = async (
@@ -463,7 +489,8 @@ const videoAspectMatchesTarget = async (
   }
 };
 
-const resolveReferenceMediaUrl = async (
+const resolveReferenceMedia = async (
+  expectedUserId: string | undefined,
   url: string,
   mimeType: string | undefined,
   label: string,
@@ -474,8 +501,8 @@ const resolveReferenceMediaUrl = async (
   maxDuration: number = 15,
   nativeFalMedia = false,
   maxAudioBytes = 15 * 1024 * 1024,
-): Promise<string> => {
-  if (isHttpUrl(url)) return refreshMediaAccessUrl(url);
+): Promise<{ url: string; measuredDuration?: number }> => {
+  if (isHttpUrl(url)) return { url: await refreshMediaAccessUrl(url) };
 
   try {
     const response = await fetch(url);
@@ -486,19 +513,20 @@ const resolveReferenceMediaUrl = async (
       ? await prepareReferenceAudio(sourceBlob, label, minDuration, maxDuration)
       : sourceBlob;
     const uploadMime = kind === 'audio' && !nativeFalMedia ? blob.type : mimeType || blob.type;
-    await validateLocalReferenceMedia(url, blob, uploadMime, label, kind, minDuration, maxDuration, nativeFalMedia, maxAudioBytes);
+    const measuredDuration = await validateLocalReferenceMedia(url, blob, uploadMime, label, kind, minDuration, maxDuration, nativeFalMedia, maxAudioBytes);
 
+    assertVideoOwner(expectedUserId);
     const uploadMedia = kind === 'video' ? uploadVideoBlobToPublicUrl : uploadBlobToPublicUrl;
-    const publicUrl = await uploadMedia(blob, uploadMime, prefix, fallbackExtension);
+    const publicUrl = await uploadMedia(blob, uploadMime, prefix, fallbackExtension, { expectedUserId });
     if (!publicUrl) throw new Error('Public upload failed');
 
-    return publicUrl;
+    return { url: publicUrl, measuredDuration: measuredDuration ?? undefined };
   } catch (error: any) {
     throw new Error(`Could not prepare ${label}. ${error.message || 'Check the file and try attaching it again.'}`.trim());
   }
 };
 
-const prepareH3ReferenceAudio = async (reference: ReferenceAudio, index: number): Promise<ReferenceAudio> => {
+const prepareH3ReferenceAudio = async (reference: ReferenceAudio, index: number, expectedUserId: string): Promise<ReferenceAudio> => {
   const label = `H3 Max reference audio ${index + 1}`;
   try {
     const sourceUrl = isHttpUrl(reference.url) ? await refreshMediaAccessUrl(reference.url) : reference.url;
@@ -517,7 +545,7 @@ const prepareH3ReferenceAudio = async (reference: ReferenceAudio, index: number)
     const oldBytes = new Uint8Array(sourceHeader), newBytes = new Uint8Array(preparedHeader);
     const unchanged = source.size === prepared.size && oldBytes.length === newBytes.length && oldBytes.every((value, offset) => value === newBytes[offset]);
     const safeHostedSource = isHttpUrl(sourceUrl) && new URL(sourceUrl).pathname.toLowerCase().endsWith(`.${extension}`) && unchanged;
-    const url = safeHostedSource ? sourceUrl : await uploadBlobToPublicUrl(prepared, prepared.type, 'h3_reference_audio', extension);
+    const url = safeHostedSource ? sourceUrl : await uploadBlobToPublicUrl(prepared, prepared.type, 'h3_reference_audio', extension, { expectedUserId });
     if (!url || !isHttpUrl(url)) throw new Error('The prepared reference audio could not be uploaded.');
     const duration = reference.duration ?? await getMediaDuration(sourceUrl, 'audio') ?? undefined;
     return { ...reference, url, mimeType: prepared.type, duration };
@@ -527,6 +555,7 @@ const prepareH3ReferenceAudio = async (reference: ReferenceAudio, index: number)
 };
 
 const prepareReferenceVideos = async (
+  expectedUserId: string | undefined,
   refVids: ReferenceVideo[],
   targetAspectRatio: VideoAspectRatio,
   quality: VideoQuality,
@@ -539,6 +568,7 @@ const prepareReferenceVideos = async (
   persistedVideos: ReferenceVideo[];
   generatedFirstFrames: ReferenceImage[];
   extractedVideoIndices: number[];
+  editNormalization: { width: number; height: number } | null;
 }> => {
   const requestVideos: ReferenceVideo[] = [];
   const persistedVideos: ReferenceVideo[] = [];
@@ -551,7 +581,7 @@ const prepareReferenceVideos = async (
     const label = `reference video ${i + 1}`;
     const minDuration = operation === 'edit' ? 4 : 2;
     const maxDuration = videoModel === 'seedance-2.5' ? 30 : 15;
-    const publicUrl = await resolveReferenceMediaUrl(ref.url, ref.mimeType, label, 'vref_video', 'mp4', 'video', minDuration, maxDuration);
+    const { url: publicUrl, measuredDuration } = await resolveReferenceMedia(expectedUserId, ref.url, ref.mimeType, label, 'vref_video', 'mp4', 'video', minDuration, maxDuration);
     let inspectedVideo: { duration: number | null; width: number; height: number } | null = null;
     if (operation === 'edit') {
       try {
@@ -563,10 +593,9 @@ const prepareReferenceVideos = async (
       }
       validateEditSourceMetadata(inspectedVideo, label, i === 0);
     }
-    const detectedDuration = inspectedVideo?.duration
+    const detectedDuration = inspectedVideo?.duration ?? measuredDuration
       ?? (ref.duration != null && ref.duration > 0 ? ref.duration : null)
-        ?? await getMediaDuration(ref.url, 'video')
-        ?? await getMediaDuration(publicUrl, 'video');
+      ?? await getMediaDuration(publicUrl, 'video');
     const persistedRef = {
       ...ref,
       url: publicUrl,
@@ -575,13 +604,14 @@ const prepareReferenceVideos = async (
     persistedVideos.push(persistedRef);
 
     if (operation === 'generate' && ref.isContinuation && targetAspectRatio !== 'adaptive') {
-      const matchesTarget = await videoAspectMatchesTarget(publicUrl, targetAspectRatio);
+      const source = isHttpUrl(ref.url) ? publicUrl : ref.url;
+      const matchesTarget = await videoAspectMatchesTarget(source, targetAspectRatio);
       if (!matchesTarget) {
         if (hasManualFirstFrame) {
           throw new Error('Continue needs the previous video\'s final frame to match the selected ratio. Remove the First Frame role from the attached image or disable Continue before generating.');
         }
         assertRoomForFrames(generatedFirstFrames.length + 1);
-        generatedFirstFrames.push(await extractContinuationFirstFrame(publicUrl, targetAspectRatio, quality, label, videoModel));
+        generatedFirstFrames.push(await extractContinuationFirstFrame(source, targetAspectRatio, quality, label, videoModel));
         extractedVideoIndices.push(i);
         continue;
       }
@@ -600,15 +630,7 @@ const prepareReferenceVideos = async (
 
   const durationError = seedanceReferenceDurationError(videoModel, seedanceMode([], requestVideos, [], operation), 'video', requestVideos.map(v => v.duration));
   if (durationError) throw new Error(durationError);
-  // Validate all sources before requesting potentially billable preprocessing.
-  if (editNormalization && requestVideos[0]) {
-    requestVideos[0] = {
-      ...requestVideos[0],
-      url: await normalizeVideoForEdit(requestVideos[0].url, editNormalization.width, editNormalization.height),
-    };
-  }
-
-  return { requestVideos, persistedVideos, generatedFirstFrames, extractedVideoIndices };
+  return { requestVideos, persistedVideos, generatedFirstFrames, extractedVideoIndices, editNormalization };
 };
 
 // A ratio-adapted continuation is replaced by its final frame. Keep original
@@ -632,14 +654,14 @@ export const remapVideoReferencesForRequest = (
   });
 };
 
-const buildImageUrls = async (refs: ReferenceImage[], mode: EvoMode) => {
+const buildImageUrls = async (refs: ReferenceImage[], mode: EvoMode, expectedUserId: string) => {
   const resolvedById = new Map<string, string>();
   const urls: string[] = [];
   const inputs = mode === 'image_to_video'
     ? [refs.find(r => r.isFirstFrame), refs.find(r => r.isLastFrame)].filter((ref): ref is ReferenceImage => !!ref)
     : refs;
   for (const ref of inputs) {
-    const u = await resolveImageUrl(ref);
+    const u = await resolveImageUrl(ref, expectedUserId);
     if (!u) throw new Error('A reference image could not be loaded. Restore it before generating so person identities stay correctly matched.');
     urls.push(u);
     resolvedById.set(ref.id, u);
@@ -847,18 +869,24 @@ const cleanPromptForVideoModel = (
 interface VideoSubmissionContext {
   id: string;
   userId?: string;
+  assertActive?: () => void;
   savePreparedReferences?: (refs: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios'>) => Promise<boolean>;
 }
 
-async function submitVideo(path: string, body: object, refs: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios'>, owner: string | undefined, context?: VideoSubmissionContext) {
+async function submitVideo(
+  path: string, body: object, refs: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios'>,
+  owner: string, context?: VideoSubmissionContext, preprocess?: () => Promise<void>,
+) {
   if (context?.savePreparedReferences && !await context.savePreparedReferences(refs)) throw new Error('Could not save video references. No provider request was sent.');
+  if (preprocess) await preprocess();
   const headers = await getServerAuthHeaders(owner);
-  if (!owner || !headers.Authorization) throw new Error('Sign in before submitting a video.');
+  context?.assertActive?.();
   let response: Response;
   try { response = await fetch(path, { method: 'POST', headers, body: JSON.stringify({ ...body, ...(context?.id ? { generationId: context.id } : {}) }) }); }
   catch { throw new RecoverableVideoTaskError('Video acceptance is unknown. Check the saved task before submitting again.'); }
   const result = await response.json().catch(() => null);
-  if ((await supabase.auth.getSession()).data.session?.user.id !== owner) throw new RecoverableVideoTaskError('Session changed. Check the saved task from the original account.');
+  const receiptSession = await supabase.auth.getSession().catch(() => undefined);
+  if (receiptSession?.data.session?.user.id !== owner) throw new RecoverableVideoTaskError('Session changed. Check the saved task from the original account.');
   if (typeof result?.taskId !== 'string' || !result.taskId.trim()) {
     const definitelyNotSent = (result?.code === 'PROVIDER_ADMISSION_REJECTED' && result.providerRequestSent === false)
       || (typeof result?.error === 'string' && /No (?:(?:provider|generation) request was sent|generation was submitted)\./i.test(result.error));
@@ -875,19 +903,20 @@ const usesDesktopMedia = (refs: Pick<GenerationConfig, 'referenceImages' | 'refe
   refs.referenceImages.some(ref => isWorkspaceMediaUrl(ref.data)) || refs.referenceVideos.some(ref => isWorkspaceMediaUrl(ref.url)) || refs.referenceAudios.some(ref => isWorkspaceMediaUrl(ref.url));
 
 const createOmniVideoTask = async (config: GenerationConfig, initiatingUserId?: string, context?: VideoSubmissionContext) => {
+  assertVideoOwner(initiatingUserId);
   const error = getOmniConfigError(config);
   if (error) throw new Error(error);
   const mode = getOmniMode(config);
   const referenceImages = await Promise.all(config.referenceImages.map(async image => {
-    const url = await resolveImageUrl(image);
+    const url = await resolveImageUrl(image, initiatingUserId);
     if (!url || !isHttpUrl(url)) throw new Error('An Omni reference image could not be loaded. Attach it again.');
     return { ...image, data: url };
   }));
   const frames = getOmniFrames(referenceImages);
   const referenceVideos = await Promise.all((config.referenceVideos || []).map(async (ref, index) => {
     // Extend accepts any length and conditions on the last 10 seconds.
-    const url = await resolveReferenceMediaUrl(ref.url, ref.mimeType, `Omni video ${index + 1}`, 'omni_video', 'mp4', 'video', 1, mode === 'extend' ? Infinity : 15, true);
-    const duration = ref.duration ?? await getMediaDuration(url, 'video') ?? undefined;
+    const { url, measuredDuration } = await resolveReferenceMedia(initiatingUserId, ref.url, ref.mimeType, `Omni video ${index + 1}`, 'omni_video', 'mp4', 'video', 1, mode === 'extend' ? Infinity : 15, true);
+    const duration = measuredDuration ?? ref.duration ?? await getMediaDuration(url, 'video') ?? undefined;
     return { ...ref, url, duration };
   }));
   const resolved = { ...config, referenceVideos };
@@ -955,12 +984,12 @@ const inspectHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
 };
 
 const uploadHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
-  clip: PreparedHappyWanClipInput<T>, kind: 'video' | 'audio',
+  clip: PreparedHappyWanClipInput<T>, kind: 'video' | 'audio', expectedUserId: string,
 ): Promise<T & { url: string; mimeType: string; duration: number; size?: number }> => {
   let { url } = clip;
   if (clip.blob) {
     const upload = kind === 'video' ? uploadVideoBlobToPublicUrl : uploadBlobToPublicUrl;
-    url = await upload(clip.blob, clip.mimeType, `happy_wan_${kind}`, mediaExtension(clip.mimeType, kind)) || '';
+    url = await upload(clip.blob, clip.mimeType, `happy_wan_${kind}`, mediaExtension(clip.mimeType, kind), { expectedUserId }) || '';
   }
   if (!url || !isHttpUrl(url)) throw new Error(`Restore ${clip.label} before generating.`);
   return { ...clip.ref, url, mimeType: clip.mimeType, duration: clip.duration, size: clip.size };
@@ -970,6 +999,7 @@ const uploadHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
  * before upload, upload refs, persist them, submit once to /api/fal-h3-video,
  * and return fal's authoritative queue route. */
 const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserId?: string, context?: VideoSubmissionContext) => {
+  assertVideoOwner(initiatingUserId);
   const error = getHappyWanConfigError({
     ...config,
     referenceVideos: (config.referenceVideos || []).map(ref => (
@@ -993,12 +1023,12 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
   if (hydratedError) throw new Error(hydratedError);
   const [referenceImages, referenceVideos, referenceAudios] = await Promise.all([
     Promise.all(config.referenceImages.map(async (image, index) => {
-      const url = await resolveImageUrl(image);
+      const url = await resolveImageUrl(image, initiatingUserId);
       if (!url || !isHttpUrl(url)) throw new Error(`Happy Wan reference image ${index + 1} could not be loaded. Attach it again.`);
       return { ...image, data: url };
     })),
-    Promise.all(inspectedVideos.map(clip => uploadHappyWanClip(clip, 'video'))),
-    Promise.all(inspectedAudios.map(clip => uploadHappyWanClip(clip, 'audio'))),
+    Promise.all(inspectedVideos.map(clip => uploadHappyWanClip(clip, 'video', initiatingUserId))),
+    Promise.all(inspectedAudios.map(clip => uploadHappyWanClip(clip, 'audio', initiatingUserId))),
   ]);
   const resolved = { ...config, referenceImages, referenceVideos, referenceAudios };
   const frames = getHappyWanFrames(referenceImages);
@@ -1047,7 +1077,7 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
 
 /** Both owned EvoLink routes upload native clips without rewriting their content. */
 async function prepareEvoClip<T extends ReferenceVideo | ReferenceAudio>(
-  ref: T, index: number, kind: 'video' | 'audio', model: typeof EVO_H3_MODEL | typeof MAGI2_MODEL,
+  ref: T, index: number, kind: 'video' | 'audio', model: typeof EVO_H3_MODEL | typeof MAGI2_MODEL, expectedUserId: string,
 ) {
   const label = `${kind} ${index + 1}`;
   let url: string | null;
@@ -1067,7 +1097,7 @@ async function prepareEvoClip<T extends ReferenceVideo | ReferenceAudio>(
     if (!EVO_H3_CLIP_MIME[kind].test(mimeType)) throw new Error(`Unsupported ${label} format: ${mimeType}.`);
     const upload = kind === 'video' ? uploadVideoBlobToPublicUrl : uploadBlobToPublicUrl;
     const extension = mediaExtension(mimeType, kind);
-    url = await upload(blob, mimeType, `${model === MAGI2_MODEL ? 'magi2' : 'evo_h3'}_${kind}`, extension);
+    url = await upload(blob, mimeType, `${model === MAGI2_MODEL ? 'magi2' : 'evo_h3'}_${kind}`, extension, { expectedUserId });
   }
   if (!url || (model === MAGI2_MODEL ? !isMagi2PublicUrl(url) && !isWorkspaceMediaUrl(url) : !isHttpUrl(url))) throw new Error(`Restore ${label} before generating.`);
   const knownDuration = getKnownVideoDuration(ref.duration);
@@ -1095,20 +1125,20 @@ const createMagi2VideoTask = async (config: GenerationConfig, owner: string | un
         if (!blob.size || blob.size >= MAGI2_LIMITS.imageMaxMB * 1024 * 1024) throw new Error(`Image ${i + 1} must be nonempty and under ${MAGI2_LIMITS.imageMaxMB} MB.`);
         if (blob.type && blob.type !== 'application/octet-stream') mimeType = blob.type;
         if (!/^image\//i.test(mimeType)) throw new Error(`Image ${i + 1} must be an image file.`);
-        data = await uploadBlobToPublicUrl(blob, mimeType, 'magi2_image', 'jpg');
+        data = await uploadBlobToPublicUrl(blob, mimeType, 'magi2_image', 'jpg', { expectedUserId: owner });
       } else {
         if (isHttpUrl(image.data)) data = await refreshMediaAccessUrl(image.data);
         else {
           const header = /^data:(image\/[\w.+-]+);base64,/i.exec(image.data);
           if (header) mimeType = header[1].toLowerCase();
-          data = await uploadBase64ToPublicUrl(image.data, mimeType, 'magi2_image');
+          data = await uploadBase64ToPublicUrl(image.data, mimeType, 'magi2_image', owner);
         }
       }
       if (!data || (!isMagi2PublicUrl(data) && !isWorkspaceMediaUrl(data))) throw new Error(`Restore Image ${i + 1} with a public HTTPS URL before generating.`);
       return { ...image, data, mimeType };
     })),
-    Promise.all((config.referenceVideos || []).map((ref, i) => prepareEvoClip(ref, i, 'video', MAGI2_MODEL))),
-    Promise.all((config.referenceAudios || []).map((ref, i) => prepareEvoClip(ref, i, 'audio', MAGI2_MODEL))),
+    Promise.all((config.referenceVideos || []).map((ref, i) => prepareEvoClip(ref, i, 'video', MAGI2_MODEL, owner))),
+    Promise.all((config.referenceAudios || []).map((ref, i) => prepareEvoClip(ref, i, 'audio', MAGI2_MODEL, owner))),
   ]);
   const refs = { referenceImages, referenceVideos, referenceAudios };
   const body = {
@@ -1137,15 +1167,15 @@ const createEvoH3VideoTask = async (config: GenerationConfig, owner: string | un
       const encodedLength = image.data.length - (image.data.indexOf(',') + 1);
       if (encodedLength > 4 * Math.ceil(30 * 1024 * 1024 / 3)) throw new Error(`Image ${i + 1} exceeds 30 MB.`);
     }
-    const data = await resolveImageUrl(image);
+    const data = await resolveImageUrl(image, owner);
     if (!data || !isHttpUrl(data)) throw new Error(`Restore Image ${i + 1} before generating.`);
     return { ...image, data };
   };
   // Preserve the original media bytes and hydrate missing reference geometry.
   const [images, videos, referenceAudios] = await Promise.all([
     Promise.all(config.referenceImages.map(prepareImage)),
-    Promise.all((config.referenceVideos || []).map((v, i) => prepareEvoClip(v, i, 'video', EVO_H3_MODEL))),
-    Promise.all((config.referenceAudios || []).map((a, i) => prepareEvoClip(a, i, 'audio', EVO_H3_MODEL))),
+    Promise.all((config.referenceVideos || []).map((v, i) => prepareEvoClip(v, i, 'video', EVO_H3_MODEL, owner))),
+    Promise.all((config.referenceAudios || []).map((a, i) => prepareEvoClip(a, i, 'audio', EVO_H3_MODEL, owner))),
   ]);
   const resolved = await hydrateH3MaxReferenceDimensions({ ...config, referenceImages: images, referenceVideos: videos, referenceAudios }, inspectVideo);
   const { referenceImages, referenceVideos } = resolved;
@@ -1187,7 +1217,7 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
     if (!ref.data) throw new Error(`Restore Image ${i + 1} before generating.`);
     if (!isHttpUrl(ref.data) && ref.data.length - (ref.data.indexOf(',') + 1) > 4 * Math.ceil(limits.imageMB * 1024 * 1024 / 3))
       throw new Error(`Image ${i + 1} exceeds ${limits.imageMB} MB.`);
-    const data = await resolveImageUrl(ref, limits.imageMB * 1024 * 1024);
+    const data = await resolveImageUrl(ref, owner, limits.imageMB * 1024 * 1024);
     if (!data || !isHttpUrl(data)) throw new Error(`Restore Image ${i + 1} before generating.`);
     return { ...ref, data };
   }));
@@ -1207,7 +1237,7 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
       const maxMB = kind === 'video' ? limits.videoMB : limits.audioMB;
       if (!size || size > maxMB * 1024 * 1024) throw new Error(`${label} must be nonempty and no larger than ${maxMB} MB.`);
       const upload = kind === 'video' ? uploadVideoBlobToPublicUrl : uploadBlobToPublicUrl;
-      url = await upload(blob, mimeType, `fal_seedance_${kind}`, mediaExtension(mimeType, kind)) || '';
+      url = await upload(blob, mimeType, `fal_seedance_${kind}`, mediaExtension(mimeType, kind), { expectedUserId: owner }) || '';
     }
     if (!url || !isHttpUrl(url)) throw new Error(`Restore ${label} before generating.`);
     return { url, size, mimeType };
@@ -1262,25 +1292,26 @@ async function createFalSeedanceTask(config: GenerationConfig, model: FalSeedanc
 /** Every Max route uses its own media contract; no Seedance extraction or
  * edit preprocessing is allowed to rewrite its source footage. */
 const createH3MaxVideoTask = async (config: GenerationConfig, initiatingUserId?: string, context?: VideoSubmissionContext) => {
+  assertVideoOwner(initiatingUserId);
   const error=getH3MaxConfigError(config);if(error)throw new Error(error);
   const mode=getH3MaxMode(config);
   const referenceImages=await Promise.all(config.referenceImages.map(async image=>{
-    const url=await resolveImageUrl(image);
+    const url=await resolveImageUrl(image, initiatingUserId);
     if(!url||!isHttpUrl(url))throw new Error('An H3 Max reference image could not be loaded. Attach it again.');
     return {...image,data:url};
   }));
   const videoLimits=mode==='extend_video'||mode==='insert_video'?[1.625,60]:mode==='recast'?[5,30]:mode==='relight'?[56/24,15]:[2,15];
   const referenceVideos=await Promise.all((config.referenceVideos||[]).map(async(ref,index)=>{
     const isSupplemental=mode==='insert_video'&&index>0;
-    const url=await resolveReferenceMediaUrl(ref.url,ref.mimeType,`H3 Max video ${index+1}`,'h3_video','mp4','video',isSupplemental?2:videoLimits[0],isSupplemental?15:videoLimits[1],true);
-    const duration=getKnownVideoDuration(ref.duration)??await getMediaDuration(url,'video')??undefined;
+    const { url, measuredDuration } = await resolveReferenceMedia(initiatingUserId,ref.url,ref.mimeType,`H3 Max video ${index+1}`,'h3_video','mp4','video',isSupplemental?2:videoLimits[0],isSupplemental?15:videoLimits[1],true);
+    const duration = measuredDuration ?? getKnownVideoDuration(ref.duration) ?? await getMediaDuration(url, 'video') ?? undefined;
     return {...ref,url,duration};
   }));
   const referenceAudios=await Promise.all((config.referenceAudios||[]).map(async(ref,index)=>{
-    if ((mode === 'reference_to_video' && !config.h3MaxOptions?.useTargetAudio) || mode === 'extend_video') return prepareH3ReferenceAudio(ref,index);
+    if ((mode === 'reference_to_video' && !config.h3MaxOptions?.useTargetAudio) || mode === 'extend_video') return prepareH3ReferenceAudio(ref,index,initiatingUserId);
     // Lip Sync follows its source. Target soundtracks can extend beyond the generated clip.
-    const url=await resolveReferenceMediaUrl(ref.url,ref.mimeType,`H3 Max audio ${index+1}`,'h3_audio','wav','audio',mode==='lip_sync'?5:2,mode==='lip_sync'?900:Infinity,true,mode==='lip_sync'?MAX_VIDEO_UPLOAD_BYTES:15*1024*1024);
-    const duration=ref.duration??await getMediaDuration(url,'audio')??undefined;
+    const { url, measuredDuration } = await resolveReferenceMedia(initiatingUserId,ref.url,ref.mimeType,`H3 Max audio ${index+1}`,'h3_audio','wav','audio',mode==='lip_sync'?5:2,mode==='lip_sync'?900:Infinity,true,mode==='lip_sync'?MAX_VIDEO_UPLOAD_BYTES:15*1024*1024);
+    const duration = measuredDuration ?? ref.duration ?? await getMediaDuration(url, 'audio') ?? undefined;
     return {...ref,url,duration};
   }));
   const resolved=await hydrateH3MaxReferenceDimensions({...config,referenceImages,referenceVideos,referenceAudios},inspectVideo);
@@ -1332,8 +1363,7 @@ export const createVideoTask = async (
     throw new Error(`Video ${operationLabel} requires at least one source video.`);
   }
 
-  // Re-create can bypass the composer. Reject incompatible routes before
-  // reference preparation, which may itself invoke paid fal.ai resizing.
+  // Re-create can bypass the composer. Reject incompatible routes before uploading references.
   const routeError = seedanceProviderError(selectedProvider, {
     videoModel, mode: determineMode(referenceImages, refVids, refAudios, videoOperation),
     duration: videoOperation === 'edit' ? -1 : videoDuration, quality: videoQuality, aspectRatio: videoAspectRatio,
@@ -1341,24 +1371,25 @@ export const createVideoTask = async (
   });
   if (routeError) throw new Error(routeError);
 
-  // Same person-tag check cleanPromptForVideoModel runs later, moved ahead of
-  // the paid video preparation and the image uploads.
+  // Same person-tag check cleanPromptForVideoModel runs later, before the image uploads.
   if (!(videoModel === 'seedance-2.5' && determineMode(referenceImages, refVids, refAudios, videoOperation) === 'image_to_video')) {
     for (const [, id] of (prompt || '').replace(getMultilineQuotedPromptPattern(), '').matchAll(/@PERSON_(\d+)\b/gi)) findPersonGroup(referenceImages, Number(id));
   }
 
-  // Audio size, format and length checks are cheap; run them before the paid
-  // fal.ai source-video scaling that prepareReferenceVideos can submit.
   const maximumReferenceDuration = 30;
-  const audioUrls = await Promise.all(refAudios.map((a, i) =>
-    resolveReferenceMediaUrl(a.url, a.mimeType, `reference audio ${i + 1}`, 'vref_audio', 'mp3', 'audio', 2, maximumReferenceDuration)
-  ));
-
-  const audioDurations = await Promise.all(refAudios.map(async audio => audio.duration ?? await getMediaDuration(audio.url, 'audio') ?? undefined));
+  const resolvedReferenceAudios = await Promise.all(refAudios.map(async (audio, i) => {
+    const { url, measuredDuration } = await resolveReferenceMedia(initiatingUserId, audio.url, audio.mimeType, `reference audio ${i + 1}`, 'vref_audio', 'mp3', 'audio', 2, maximumReferenceDuration);
+    const duration = measuredDuration ?? audio.duration ?? await getMediaDuration(url, 'audio');
+    if (duration == null) throw new Error('Could not determine the reference audio duration.');
+    return { ...audio, url, duration };
+  }));
+  const audioUrls = resolvedReferenceAudios.map(audio => audio.url);
+  const audioDurations = resolvedReferenceAudios.map(audio => audio.duration);
   const audioError = seedanceReferenceDurationError(videoModel, determineMode(referenceImages, refVids, refAudios, videoOperation), 'audio', audioDurations);
-  if (audioDurations.some(value => value === undefined) || audioError) throw new Error(audioError || 'Could not determine the reference audio duration.');
+  if (audioError) throw new Error(audioError);
 
   const preparedVideos = await prepareReferenceVideos(
+    initiatingUserId,
     refVids,
     videoAspectRatio,
     videoQuality,
@@ -1386,10 +1417,10 @@ export const createVideoTask = async (
     const error = getSeedanceFrameError(requestReferenceImages, preparedVideos.requestVideos.length, refAudios.length, videoOperation);
     if (error) throw new Error(error);
   }
-  const { urls: imageUrls, resolvedById } = await buildImageUrls(requestReferenceImages, mode);
+  assertVideoOwner(initiatingUserId);
+  const { urls: imageUrls, resolvedById } = await buildImageUrls(requestReferenceImages, mode, initiatingUserId);
   const videoUrls = preparedVideos.requestVideos.map(v => v.url);
   const resolvedReferenceVideos = preparedVideos.persistedVideos;
-  const resolvedReferenceAudios = refAudios.map((a, i) => ({ ...a, url: audioUrls[i] }));
 
   const hasVideoInput = videoUrls.length > 0;
   const referenceVideoDuration = preparedVideos.requestVideos.reduce(
@@ -1482,7 +1513,11 @@ export const createVideoTask = async (
   if (preparedRouteError) throw new Error(preparedRouteError);
   const resolvedReferenceImages = referenceImages.map(ref => ({ ...ref, data: resolvedById.get(ref.id) ?? ref.data }));
   const refs = { referenceImages: resolvedReferenceImages, referenceVideos: resolvedReferenceVideos, referenceAudios: resolvedReferenceAudios };
-  const accepted = await submitVideo('/api/seedance-video', body, refs, initiatingUserId, context);
+  // Persist the originals before paying for a resize. Only the request uses the scaled copy.
+  const scale = preparedVideos.editNormalization;
+  const accepted = await submitVideo('/api/seedance-video', body, refs, initiatingUserId, context, scale ? async () => {
+    videoUrls[0] = await normalizeVideoForEdit(videoUrls[0], scale.width, scale.height, initiatingUserId, context?.assertActive);
+  } : undefined);
   return { ...accepted, provider: selectedProvider, cost: selectedProvider === 'evolink' ? accepted.cost ?? cost : undefined, mode, ...refs };
 };
 
@@ -1518,9 +1553,7 @@ export const pollVideoTask = async (
   provider?: StoredAIProvider,
   expectedUserId?: string,
 ): Promise<VideoTaskResult> => {
-  const { data: { session: startingSession } } = await supabase.auth.getSession();
-  const initiatingUserId = startingSession?.user?.id;
-  if (expectedUserId && expectedUserId !== initiatingUserId) throw new RecoverableVideoTaskError('Resume this task from the original account.');
+  let initiatingUserId = expectedUserId;
   const isFalVideo = provider ? provider === 'fal' : !endpoint?.startsWith('evolink/') && (videoModel === 'minimax-h3' || videoModel === OMNI_MODEL || videoModel === HAPPY_WAN_MODEL);
   const effectiveQueueEndpoint = queueEndpoint || endpoint || (videoModel === OMNI_MODEL ? OMNI_QUEUE_APP : videoModel === HAPPY_WAN_MODEL ? HAPPY_WAN_QUEUE_APP : undefined);
   const isH3Max = isFalVideo && (
@@ -1529,30 +1562,30 @@ export const pollVideoTask = async (
   );
   const routed = taskId.startsWith('bs_fal_') || taskId.startsWith('bs_openrouter_');
   const providerName = videoProviderName(taskId, isFalVideo, provider);
+  const statusUrl = routed ? `/api/seedance-video?taskId=${encodeURIComponent(taskId)}` : isFalVideo
+    ? `/api/fal-h3-video?requestId=${encodeURIComponent(taskId)}${effectiveQueueEndpoint ? `&endpoint=${encodeURIComponent(effectiveQueueEndpoint)}` : ''}`
+    : `/api/evolink-status?taskId=${encodeURIComponent(taskId)}`;
+  let lastProgress: number | undefined;
   let consecutiveErrors = 0;
   const MAX_ERRORS = 5;
   let retryableStatusErrors = 0;
   const MAX_RETRYABLE_STATUS_ERRORS = 360; // Keep an accepted task recoverable for up to 30 minutes.
 
   while (true) {
-    const { data: { session: pollingSession } } = await supabase.auth.getSession();
-    if (pollingSession?.user?.id !== initiatingUserId) throw new RecoverableVideoTaskError('Session changed while checking the video.');
     let pollDelay = isH3Max ? H3_MAX_POLL_INTERVAL : POLL_INTERVAL;
     try {
-      const res = await fetch(
-        routed ? `/api/seedance-video?taskId=${encodeURIComponent(taskId)}` : isFalVideo
-          ? `/api/fal-h3-video?requestId=${encodeURIComponent(taskId)}${effectiveQueueEndpoint ? `&endpoint=${encodeURIComponent(effectiveQueueEndpoint)}` : ''}`
-          : `/api/evolink-status?taskId=${encodeURIComponent(taskId)}`,
-        { headers: await getServerAuthHeaders(initiatingUserId), cache: 'no-store' },
-      );
-      if (res.status === 429) {
-        const retryAfter = res.headers?.get('retry-after');
-        if (retryAfter && /^\d+$/.test(retryAfter)) {
-          const waitMs = Number(retryAfter) * 1000;
-          if (waitMs >= 30 * 60_000) throw new RecoverableVideoTaskError('Rate limited. Resume the saved video later.');
-          pollDelay = Math.max(pollDelay, waitMs);
-        }
+      const { data: { session: pollingSession } } = await supabase.auth.getSession();
+      if (!pollingSession?.user?.id || (initiatingUserId && pollingSession.user.id !== initiatingUserId)) {
+        throw new RecoverableVideoTaskError('Resume this task from the original account.');
       }
+      initiatingUserId = pollingSession.user.id;
+      const res = await fetch(statusUrl, { headers: serverAuthHeaders(pollingSession.access_token), cache: 'no-store' });
+      const waitMs = retryAfterMs(res);
+      if (waitMs >= 30 * 60_000) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new RecoverableVideoTaskError('Rate limited. Resume the saved video later.');
+      }
+      pollDelay = Math.max(pollDelay, waitMs);
 
       let data: any;
       // Read the body once: after json() fails, text() is always empty.
@@ -1561,7 +1594,7 @@ export const pollVideoTask = async (
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error(`Non-JSON response (${res.status}): ${text.slice(0, 100)}`);
+        throw new Error(`Non-JSON response (${res.status})`);
       }
 
       if (!res.ok) {
@@ -1572,20 +1605,21 @@ export const pollVideoTask = async (
         );
       }
 
-      consecutiveErrors = 0;
-      retryableStatusErrors = 0;
-
-      if (data.status === 'SUCCEEDED') {
-        const output = Array.isArray(data.output) ? data.output : [];
-        if (output.length === 0) {
-          throw new TerminalVideoTaskError('Video generation completed without an output URL');
+      if (data?.status === 'SUCCEEDED') {
+        const output = data.output;
+        if (!Array.isArray(output) || !output.length || !output.every(isVideoOutputUrl)) {
+          throw new Error('Video generation completed without a usable output URL');
         }
-        onProgress?.(1);
         const actualCostUsd = parseVideoActualCostUsd(data.actualCostUsd);
         const expandedPrompt = typeof data.expandedPrompt === 'string' && data.expandedPrompt.trim().length > 0
           ? data.expandedPrompt.trim()
           : undefined;
-        const providerDuration = typeof data.duration === 'number' && Number.isFinite(data.duration) && data.duration > 0 ? data.duration : undefined;
+        let duration = typeof data.duration === 'number' && Number.isFinite(data.duration) && data.duration > 0 ? data.duration : undefined;
+        if (duration === undefined && isH3Max) {
+          duration = await getMediaDuration(output[0], 'video') ?? undefined;
+          if ((await supabase.auth.getSession()).data.session?.user.id !== initiatingUserId) throw new RecoverableVideoTaskError('Session changed while checking the video.');
+        }
+        onProgress?.(1);
         return {
           urls: output,
           actualCostUsd,
@@ -1595,12 +1629,19 @@ export const pollVideoTask = async (
             lastFrameUrl: typeof data.lastFrameUrl === 'string' && /^https:\/\//i.test(data.lastFrameUrl) ? data.lastFrameUrl : undefined,
           } } : {}),
           expandedPrompt,
-          duration: providerDuration ?? (isH3Max ? await getMediaDuration(output[0], 'video') ?? undefined : undefined),
+          duration,
         };
       }
-      if (data.status === 'FAILED') throw new TerminalVideoTaskError(data.error || 'Video generation failed');
-      if (data.status === 'CANCELLED') throw new TerminalVideoTaskError(data.error || 'Video generation was cancelled');
-      onProgress?.(data.progress ?? 0);
+      if (data?.status === 'FAILED') throw new TerminalVideoTaskError(data.error || 'Video generation failed');
+      if (data?.status === 'CANCELLED') throw new TerminalVideoTaskError(data.error || 'Video generation was cancelled');
+      if (data?.status !== 'RUNNING') throw new Error('Unrecognized video task status');
+      consecutiveErrors = 0;
+      retryableStatusErrors = 0;
+      const progress = data.progress ?? 0;
+      if (progress !== lastProgress) {
+        lastProgress = progress;
+        onProgress?.(progress);
+      }
     } catch (err: any) {
       if (err instanceof TerminalVideoTaskError || isRecoverableVideoTaskError(err)) throw err;
       if (err instanceof VideoStatusHttpError && err.retryable) {

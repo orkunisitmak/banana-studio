@@ -34,6 +34,34 @@ test('Re-create on a video leaves a valid image Resolution after switching to Im
   assert.ok(['1:1', '3:4', '4:3', '9:16', '16:9'].includes(imageDraft.aspectRatio), `image aspect ratio after recreating a video: ${imageDraft.aspectRatio}`);
 });
 
+test('Re-create keeps legacy Nano Banana 3 Edit active through submission without forcing an edit on Generate', async () => {
+  const { createRecreateConfig } = await bundle(root + '/src/lib/gallery/recreateDraft.ts');
+  const { resolveImageOperation } = await bundle(root + '/src/lib/images/imageOperation.ts');
+  const { buildEditableReferenceGuidance } = await bundle(root + '/src/lib/references/dynamicReferences.ts');
+  const source = { id: 'source', data: 'source', mimeType: 'image/png', isEditSource: true, editScope: 'image' };
+  const row = { mediaType: 'image', prompt: 'Recolor the vase', imageModel: 'gemini-nano-banana-3',
+    imageOperation: 'edit', nanoBanana3Options: { resolution: '2K' }, referenceImages: [source] };
+  const edit = resolveImageOperation(createRecreateConfig(row, row.imageModel));
+  assert.equal(edit.imageOperation, 'edit');
+  assert.equal(edit.nanoBanana3Options.mode, 'edit');
+  assert.equal(edit.nanoBanana3Options.resolution, '2K');
+  assert.match(buildEditableReferenceGuidance(edit.referenceImages), /image 1; approved edit source/);
+  const generated = createRecreateConfig({ ...row, imageOperation: 'generate' }, row.imageModel);
+  assert.equal(generated.nanoBanana3Options.mode, 'generate');
+  assert.equal(generated.imageOperation, 'generate');
+  assert.equal(generated.referenceImages[0].editScope, undefined);
+  assert.equal(generated.referenceImages[0].isEditSource, undefined);
+  assert.doesNotMatch(buildEditableReferenceGuidance(generated.referenceImages), /approved edit source/);
+  assert.equal(source.editScope, 'image');
+});
+
+test('Re-create preserves stable image IDs even with a lowercase reference keyword', async () => {
+  const { createRecreateConfig } = await bundle(root + '/src/lib/gallery/recreateDraft.ts');
+  const row = { mediaType: 'image', prompt: 'Use @reference[Postcard2] beside image 1.',
+    referenceImages: [{ id: 'first' }, { id: 'other' }, { id: 'Postcard2' }] };
+  assert.equal(createRecreateConfig(row, 'gemini-nano-banana-2.1').prompt, 'Use @reference[Postcard2] beside @REFERENCE[first].');
+});
+
 test('real Controls after Re-create on a video then Image tab shows a valid Resolution', async () => {
   const { createRecreateConfig } = await bundle(root + '/src/lib/gallery/recreateDraft.ts');
   const out = await build({ entryPoints: ['src/components/Controls.tsx'], absWorkingDir: root, bundle: true, write: false, format: 'cjs', platform: 'node', logLevel: 'silent', define: { 'import.meta.url': '"file:///x/"', 'import.meta.env': '{"VITE_X":""}' },

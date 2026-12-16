@@ -1,9 +1,92 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const surfaces = await build({
+  stdin: { resolveDir: root, contents: `
+    export { buildAdminUsageSummary, sumAdminUsage, formatLoggedCost } from './src/lib/admin/adminUsage';
+    export { AdminModelUsage, AdminProviderUsage, aggregateAdminModelUsage } from './src/components/AdminModelUsage';
+    export { getImageCostPreview } from './src/lib/images/imageCostPreview';
+  ` },
+  bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'],
+});
+const ui = { exports: {} };
+new Function('module', 'exports', 'require', surfaces.outputFiles[0].text)(ui, ui.exports, createRequire(import.meta.url));
+const { buildAdminUsageSummary, sumAdminUsage, formatLoggedCost, AdminModelUsage,
+  AdminProviderUsage, aggregateAdminModelUsage, getImageCostPreview } = ui.exports;
+
+test('logged amounts distinguish zero, unknown and partial costs by request, not output count', () => {
+  const [free, missing, paid] = buildAdminUsageSummary([{ id: 'free' }, { id: 'missing' }, { id: 'paid' }], [
+    { user_id: 'free', action: 'generate', model: 'image', image_count: 0, estimated_cost: '0' },
+    { user_id: 'missing', action: 'generate', model: 'image', image_count: 4, estimated_cost: null },
+    { user_id: 'missing', action: 'video_generate', model: 'video', image_count: 1, estimated_cost: '' },
+    { user_id: 'paid', action: 'enhance', model: 'text', estimated_cost: '0.00001234' },
+    { user_id: 'paid', action: 'enhance', model: 'text', estimated_cost: '0.00001234' },
+    { user_id: 'unlisted', action: 'generate', model: 'image', image_count: 1, estimated_cost: 50 },
+  ]);
+  const zero = `$${(0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  const charged = `$${(0.00002468).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
+  const totals = sumAdminUsage([free, missing, paid]);
+  assert.equal(formatLoggedCost(free, 'total'), zero);
+  assert.equal(formatLoggedCost(missing, 'total'), 'Unknown');
+  assert.equal(formatLoggedCost(missing, 'image'), 'Unknown');
+  assert.equal(formatLoggedCost(totals, 'image'), `${zero} (partial)`);
+  assert.equal(formatLoggedCost(totals, 'video'), 'Unknown');
+  assert.equal(formatLoggedCost(totals, 'enhance'), charged);
+  assert.equal(formatLoggedCost(totals, 'total'), `${charged} (partial)`);
+  const rows = aggregateAdminModelUsage([free, missing, paid]);
+  const html = renderToStaticMarkup(React.createElement(AdminModelUsage, { rows }));
+  assert.ok(html.includes(`${zero} (partial)`));
+  assert.ok(html.includes(charged));
+  assert.match(html, />Unknown</);
+});
+
+test('provider reports retain tiny charges, fractional quantities, explicit zero and units with missing quantities', () => {
+  const charge = 0.00001234, fraction = 0.00005678;
+  const usage = {
+    fal: { actualCostUsd: charge, imageActualCostUsd: charge, videoActualCostUsd: 0, textActualCostUsd: 0,
+      byEndpoint: [
+        { endpoint: 'endpoint', costUsd: charge, unit: 'megapixel', quantity: fraction },
+        { endpoint: 'endpoint', costUsd: 0, unit: 'image', quantity: 0 },
+        { endpoint: 'endpoint', costUsd: 0, unit: 'second', quantity: null },
+      ] },
+    evolink: { usedCredits: fraction, usedUsdApprox: null, remainingCredits: 0, remainingUsdApprox: 0 },
+  };
+  const html = renderToStaticMarkup(React.createElement(AdminProviderUsage, { usage }));
+  const units = fraction.toLocaleString(undefined, { maximumFractionDigits: 8 });
+  assert.ok(html.includes(`$${charge.toLocaleString(undefined, { maximumFractionDigits: 8 })}`));
+  assert.ok(html.includes(`${units} megapixel`));
+  assert.ok(html.includes(`${units} used credits`));
+  assert.ok(html.includes(`${(0).toLocaleString()} image`));
+  assert.match(html, /Quantity unavailable \(second\)/);
+  assert.match(html, />Unknown</);
+});
+
+test('Sunburst history uses one recorded charge per generation and counts only provider inputs', () => {
+  const config = { imageModel: 'gpt-image-2.6-sunburst', imageProvider: 'openai',
+    resolution: '1K', aspectRatio: '1:1', count: 2, referenceImages: [] };
+  const sample = { imageModel: config.imageModel, generationProvider: 'openai', imageRequestedSize: '1024x1024', referenceImages: [] };
+  const lite = { ...sample, id: 'same', openaiUsage: { input_tokens_details: { text_tokens: 12, image_tokens: 0 }, output_tokens: 100 } };
+  const reconciled = { ...lite, referenceImages: [{ id: 'context-only' }], imageGenerationReferenceIds: [],
+    generationCost: { source: 'provider_actual', usd: 0 } };
+  const small = { ...sample, id: 'other', generationCost: { source: 'provider_usage', usd: 0.00002 } };
+  const estimate = { ...sample, id: 'estimate', generationCost: { source: 'published_estimate', usd: 7 } };
+  const fal = { ...sample, id: 'fal', generationProvider: 'fal', generationCost: { source: 'provider_actual', usd: 5 } };
+  for (const pair of [[lite, reconciled], [reconciled, lite]]) {
+    const preview = getImageCostPreview(config, 2, [...pair, small, estimate, fal]);
+    assert.equal(preview.min, 0.00002);
+    assert.match(preview.note, /2 matching generations/);
+    assert.match(preview.label, /\$0\.000020* total · ~\$0\.000010* \/ image/);
+  }
+  assert.equal(getImageCostPreview(config, 2, [reconciled]).min, 0);
+  assert.equal(getImageCostPreview(config, 2, [fal, estimate]).basis, 'unknown');
+});
+
 const state = {};
 globalThis.__providerUsageTest = state;
 const bundle = await build({
@@ -143,6 +226,18 @@ test('fal video billing includes standard Seedance 2.0, US Seedance 2.5 and comp
   assert.equal(body.fal.imageActualCostUsd, 0);
 });
 
+test('a fully discounted fal endpoint keeps its zero charge and zero units across pages', async () => {
+  reset(); process.env.FAL_ADMIN_KEY = 'billing-test-only';
+  const free = row({ cost_total: '0', cost: 8, quantity: '0' });
+  state.falPages = [page([free], 'more'), page([row({ cost_total: 0, quantity: 0 })])];
+  const { body } = await run();
+  assert.equal(body.falStatus, 'ok');
+  assert.equal(body.fal.actualCostUsd, 0);
+  assert.equal(body.fal.quantity, 0);
+  assert.equal(body.fal.quantityUnit, 'image');
+  assert.deepEqual(body.fal.byEndpoint, [{ endpoint: free.endpoint_id, costUsd: 0, quantity: 0, unit: 'image' }]);
+});
+
 test('billing quantities retain their units, including multiple units for one endpoint', async () => {
   reset(); process.env.FAL_ADMIN_KEY = 'admin-test-secret';
   serveFalRows([row(), row({ cost: 2, quantity: 12.5, unit: 'megapixel' }),
@@ -158,6 +253,9 @@ test('incomplete, repeated, or failed pagination never presents a partial total'
   const cases = [
     [page([row()], 'two'), { status: 500 }],
     [page([row()], 'two'), page([row()], 'two')],
+    [page([row()], 'two'), page([row({ endpoint_id: ' ' })])],
+    [page([row()], '   ')],
+    [page([row({ cost: Number.MAX_VALUE })], 'two'), page([row({ cost: Number.MAX_VALUE })])],
     [{ summary: [row()], has_more: true, next_cursor: null }],
     [{ summary: [row()] }],
     [{ arbitrary: 'schema drift' }],
@@ -247,6 +345,9 @@ test('incomplete or malformed OpenAI cost data never presents a partial or zero 
   const cases = [
     [costPage([cost('a', 1)], 'two'), { status: 500 }],
     [costPage([cost('a', 1)], 'two'), costPage([cost('a', 1)], 'two')],
+    [costPage([cost('a', 1)], 'two'), { ...costPage([cost('b', 0)], 'three'), has_more: false }],
+    [costPage([cost('a', 1)], '   '), costPage([])],
+    [costPage([cost('a', Number.MAX_VALUE), cost('b', Number.MAX_VALUE)])],
     [{ data: [], has_more: true, next_page: null }],
     [{ data: [] }],
     [{ arbitrary: 'schema drift' }],

@@ -8,6 +8,8 @@ export interface ImageEditCanvasProps {
   region?: ImageEditRegion;
   onChange: (region: ImageEditRegion | undefined) => void;
   onCanvasLoad?: (canvas: { width: number; height: number }) => void;
+  /** A host with its own retry UI can surface errors even when the canvas is hidden. */
+  onCanvasError?: () => void;
   /** null lets a responsive imageClassName control the viewer height. */
   maxHeight?: string | null;
   imageClassName?: string;
@@ -24,7 +26,7 @@ const toolClass = (active: boolean) => `flex h-9 items-center gap-1.5 rounded-lg
 const actionClass = 'grid h-9 w-9 place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/[0.04] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50 disabled:pointer-events-none disabled:opacity-30';
 
 /** The same selection surface is used in the gallery and the reference editor. */
-export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region, onChange, onCanvasLoad, maxHeight = 'min(58vh, 640px)', imageClassName = '' }) => {
+export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region, onChange, onCanvasLoad, onCanvasError, maxHeight = 'min(58vh, 640px)', imageClassName = '' }) => {
   const imageSrc = /^(?:data:|blob:|https?:\/\/|\/)/i.test(source.data) ? source.data : `data:${source.mimeType || 'image/png'};base64,${source.data}`;
   const [tool, setTool] = useState<'mask' | 'rectangle'>('mask');
   const [draft, setDraft] = useState<ImageEditPoint[] | undefined>();
@@ -208,7 +210,7 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
           onLoad={event => {
             const next = { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight };
             setCanvas(next); setLoadError(false); onCanvasLoad?.(next);
-          }} onError={() => { setLoadError(true); setCanvas(undefined); onCanvasLoad?.({ width: 0, height: 0 }); }} />
+          }} onError={() => { setLoadError(true); setCanvas(undefined); onCanvasLoad?.({ width: 0, height: 0 }); onCanvasError?.(); }} />
         {!!shownLayers.length && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
           <defs><mask id={selectionMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000" style={{ maskType: 'luminance' }}>
             <rect width="1000" height="1000" fill="white" />
@@ -224,7 +226,7 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
         </svg>}
       </div>
     </div>
-    {loadError ? <p role="alert" className="text-xs text-red-300">This image could not be loaded. Reopen it to try again.</p>
+    {loadError ? !onCanvasError && <p role="alert" className="text-xs text-red-300">This image could not be loaded. Reopen it to try again.</p>
       : <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-gray-500"><span>Only the selected areas change.</span>{canvas && <span>{canvas.width} × {canvas.height}</span>}</div>}
     <p className={`px-1 text-[10px] ${layerLimitReached ? 'text-amber-300' : 'text-gray-500'}`} role={layerLimitReached ? 'status' : undefined}>
       {layerLimitReached ? `Up to ${MAX_EDIT_LAYERS} layers. Remove one to add another.` : appendArmed ? 'Draw to add a new layer.' : 'Shift + draw adds a layer. Select a layer to redraw it.'}

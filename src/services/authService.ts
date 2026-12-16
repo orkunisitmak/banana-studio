@@ -4,7 +4,7 @@ import { createLocalWorkspaceClient } from '../../desktop/shared/browserClient';
 import { createSessionReader, isTransientReadError, retryTransientRead } from '../lib/shared/transientRead';
 import { buildAdminUsageSummary } from '../lib/admin/adminUsage';
 import { AdminUsageRange, validateAdminUsageRange } from '../lib/admin/adminUsageRange';
-import { OPENAI_TEXT_MODEL, calculateOpenAITextCost } from '../lib/prompts/textModels';
+import { calculateOpenAITextCost, isOpenAITextModel } from '../lib/prompts/openaiText';
 import { OPENROUTER_TEXT_MODEL, calculateOpenRouterTextCost } from '../lib/prompts/openrouterText';
 import type { UserProfile, AdminUserSummary } from '../types';
 import { notifySpendingChanged } from '../lib/admin/spendingEvents';
@@ -204,7 +204,7 @@ const estimateUsageCost = (
     return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : null;
   }
   if (metadata?.openrouterUsage) return calculateOpenRouterTextCost(metadata.openrouterUsage, model);
-  if (model === OPENAI_TEXT_MODEL) return calculateOpenAITextCost(metadata?.openaiUsage);
+  if (isOpenAITextModel(model)) return calculateOpenAITextCost(metadata?.openaiUsage, model);
   if (model === OPENROUTER_TEXT_MODEL) return calculateOpenRouterTextCost(metadata?.openrouterUsage);
 
   if (model === 'gemini-4-neon' || model === 'gemini-4-hydrogen' || model === 'gemini-3.7-flash' || model === 'gemini-3.8-flash') {

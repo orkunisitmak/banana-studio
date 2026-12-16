@@ -1,4 +1,4 @@
-import type { HappyWanMode } from './happyWan.ts';
+import type { HappyWanMode } from './happyWan.js';
 
 export interface HappyWanGuideContext {
   duration: number;

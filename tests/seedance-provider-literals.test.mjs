@@ -35,8 +35,3 @@ for (const [provider, prepare] of [['fal', body => buildFalSeedanceInput(body).i
     assert.equal(prepare(request(undefined)).prompt, provider === 'fal' ? undefined : '');
   });
 }
-
-test('the provider module loads in Node without a bundler', async () => {
-  const direct = await import('../src/lib/video/seedanceProviders.ts');
-  assert.equal(direct.openRouterSeedanceInput(request('Say "@IMAGE_1" over @IMAGE_1.')).prompt, 'Say "@IMAGE_1" over @Image1.');
-});

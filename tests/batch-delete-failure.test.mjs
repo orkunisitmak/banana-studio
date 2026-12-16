@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
+import { WorkspaceQuery } from '../desktop/shared/query.mjs';
 
 // Run the real deleteImage, deleteImages, handleDelete and handleDeleteMultiple sources;
 // the pending-deletion queue and retry are the real code over a fake localStorage; only Supabase, IndexedDB opening and the UI are faked.
@@ -9,39 +10,68 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const slice = (src, from, to) => { const i = src.indexOf(from); return src.slice(i, src.indexOf(to, i)); };
 const storage = read('../src/services/storageService.ts');
 const app = read('../src/App.tsx');
-const code = transformSync(`module.exports = env => { const { supabase, bindMediaSession, MEDIA_BUCKET_NAME, STORE_NAME, openDB, getOriginalStoragePath, getThumbnailStoragePath, PENDING_DELETIONS_KEY, localStorage, mediaSessionUserId,
-  generatedMedia, setGeneratedMedia, toast, deletedMediaIdsRef, describeMediaCount } = env;
+const code = transformSync(`module.exports = env => { const { supabase, bindMediaSession, MEDIA_BUCKET_NAME, STORE_NAME, openDB, getOriginalStoragePath, getThumbnailStoragePath, PENDING_DELETIONS_KEY, localStorage, invalidateMediaPath,
+  generatedMedia, setGeneratedMedia, toast, deletedMediaIdsRef, describeMediaCount, userId, workspaceActive } = env;
+let mediaSessionUserId = userId, mediaSessionVersion = 0;
+const changeAccount = owner => { mediaSessionUserId = owner; mediaSessionVersion++; };
+const getSession = async () => ({ user: { id: mediaSessionUserId } });
+${slice(storage, 'const extractStoragePathFromUrl', 'const persistMediaReference')}
+${slice(storage, 'const extraOutputPaths', '// Pending rows record identity')}
 ${slice(storage, 'const deleteImagesFromIndexedDb', 'const clearImagesFromIndexedDb')}
 ${slice(storage, '// --- Pending Deletions Queue ---', '// --- Helper: Create Thumbnail ---')}
 ${slice(storage, '/** The delete never ran', 'export const toggleFavorite').replaceAll('export ', '')}
-const workspaceStorage = { DeleteNotQueuedError };
+const workspaceStorage = { DeleteNotQueuedError, deleteImage, deleteImages };
 ${slice(app, '/** The workspace session check failed.', 'export default function App')}
+const handlers = () => {
+${slice(app, '  const assertWorkspaceSession', '  const saveImage')}
+${slice(app, '  const deleteImage = withWorkspaceSession', '  const deleteFolder')}
+${slice(app, '  const deleteImages = withWorkspaceSession', '  const syncLocalImages')}
 ${slice(app, '  // Put items whose delete never ran', '  const handleToggleFavorite')}
-return { deleteImage, deleteImages, retryPendingDeletions, handleDelete, handleDeleteMultiple, DeleteNotQueuedError }; };`, { loader: 'ts', format: 'cjs' }).code;
+return { handleDelete, handleDeleteMultiple };
+};
+return { deleteImage, deleteImages, retryPendingDeletions, ...handlers(), DeleteNotQueuedError, changeAccount }; };`, { loader: 'ts', format: 'cjs' }).code;
 
-const items = ['a', 'b', 'c'].map(id => ({ id, mediaType: 'image' }));
+const items = ['a', 'b', 'c'].map((id, index) => ({ id, mediaType: 'image', createdAt: 3 - index }));
 // dbErrors: id -> message returned by Supabase, or an Error instance to make the call throw.
 // sessionErrorCalls: which deleteImage calls fail while looking up the session.
 // signedOutCalls: which deleteImage calls (0-based, in call order) find no session.
-const setup = ({ signedOutCalls = [], sessionErrorCalls = [], dbErrors = {}, indexedDbBroken = false } = {}) => {
+const setup = ({ signedOutCalls = [], sessionErrorCalls = [], dbErrors = {}, indexedDbBroken = false, switchAt } = {}) => {
   const mod = { exports: {} }; new Function('module', code)(mod);
-  const log = { toasts: [], idbDeleted: [] };
+  const log = { toasts: [], idbDeleted: [], removed: [], deleted: [], invalidated: [] };
+  const switchIf = stage => {
+    if (stage !== switchAt) return;
+    env.mediaSessionUserId = 'other';
+    actions.changeAccount('other');
+  };
   const serverRows = new Set(['a', 'b', 'c']);
   const storageData = new Map();
   const localStorage = { getItem: key => storageData.get(key) ?? null, setItem: (key, value) => storageData.set(key, value), removeItem: key => storageData.delete(key) };
   let list = items.slice(), calls = 0;
   const supabase = {
-    storage: { from: () => ({ remove: async () => {} }) },
-    from: () => ({ delete: () => ({ eq: async (_, id) => {
+    storage: { from: () => ({ remove: async paths => { log.removed.push(...paths); switchIf('remove'); } }) },
+    from: table => new WorkspaceQuery(async plan => {
+      assert.equal(table, 'generations');
+      assert.equal(plan.operation, 'delete');
+      const id = plan.filters.find(filter => filter.column === 'id')?.value;
+      const owner = plan.filters.find(filter => filter.column === 'user_id')?.value;
+      log.deleted.push([id, owner]);
+      switchIf('delete');
+      if (owner !== undefined && owner !== 'u1') return { error: null };
       const failure = dbErrors[id];
       if (failure instanceof Error) throw failure;
       if (!failure) serverRows.delete(id);
       return { error: failure ? { message: failure } : null };
-    } }) }),
+    }, table),
   };
   const store = { delete: id => log.idbDeleted.push(id) };
   const env = {
-    supabase, bindMediaSession: async () => { const call = calls++; if (sessionErrorCalls.includes(call)) throw new Error('auth service down'); return signedOutCalls.includes(call) ? null : 'u1'; }, MEDIA_BUCKET_NAME: 'media', STORE_NAME: 'media',
+    supabase, userId: 'u1', workspaceActive: { current: true }, invalidateMediaPath: path => log.invalidated.push(path),
+    bindMediaSession: async () => {
+      const call = calls++;
+      if (sessionErrorCalls.includes(call)) throw new Error('auth service down');
+      switchIf('bind');
+      return signedOutCalls.includes(call) ? null : env.mediaSessionUserId;
+    }, MEDIA_BUCKET_NAME: 'media', STORE_NAME: 'media',
     openDB: async () => {
       if (indexedDbBroken) throw new Error('IndexedDB unavailable');
       return { transaction: () => { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete()); return tx; } };
@@ -53,7 +83,8 @@ const setup = ({ signedOutCalls = [], sessionErrorCalls = [], dbErrors = {}, ind
     deletedMediaIdsRef: { current: new Set() },
     describeMediaCount: (ids, media) => { const n = media.filter(m => new Set(ids).has(m.id)).length; return `${n} image${n === 1 ? '' : 's'}`; },
   };
-  return { ...mod.exports(env), log, env, dbErrors, serverRows, pending: () => JSON.parse(localStorage.getItem('pending:u1') ?? '[]'), list: () => list.map(m => m.id), marked: () => [...env.deletedMediaIdsRef.current].sort() };
+  const actions = mod.exports(env);
+  return { ...actions, log, env, dbErrors, serverRows, pending: (owner = 'u1') => JSON.parse(localStorage.getItem(`pending:${owner}`) ?? '[]'), list: () => list.map(m => m.id), marked: () => [...env.deletedMediaIdsRef.current].sort() };
 };
 const quiet = async fn => { const original = console.error; console.error = () => {}; try { return await fn(); } finally { console.error = original; } };
 const ids = list => list.map(m => m.id);
@@ -149,10 +180,13 @@ test('a queued id leaves the queue and the server row goes once a later retry wo
   await quiet(() => assert.rejects(t.deleteImage(items[0])));
   assert.deepEqual(t.pending(), ['a']);
   assert.ok(t.serverRows.has('a'));
-  await quiet(() => t.retryPendingDeletions());
+  await quiet(() => t.retryPendingDeletions(t.env.mediaSessionUserId));
   assert.deepEqual(t.pending(), ['a']); // still failing: stays queued
   delete t.dbErrors.a;
-  await t.retryPendingDeletions();
+  await t.retryPendingDeletions('other');
+  assert.deepEqual(t.pending(), ['a']);
+  assert.ok(t.serverRows.has('a'));
+  await t.retryPendingDeletions(t.env.mediaSessionUserId);
   assert.deepEqual(t.pending(), []);
   assert.ok(!t.serverRows.has('a'));
 });
@@ -190,4 +224,46 @@ test('a batch whose session lookup throws is restored, not reported as queued', 
   const t = setup({ sessionErrorCalls: [0, 1] });
   const result = await quiet(() => t.deleteImages(items.slice(0, 2)));
   assert.deepEqual([ids(result.notQueued), ids(result.queued)], [['a', 'b'], []]);
+});
+
+test('a switch between the workspace check and storage binding cannot delete under the new owner', async () => {
+  for (const batch of [false, true]) {
+    const t = setup({ switchAt: 'bind' });
+    await quiet(() => batch ? t.handleDeleteMultiple(['a', 'b']) : t.handleDelete(items[0]));
+    assert.deepEqual(t.log.removed, []);
+    assert.deepEqual(t.log.deleted, []);
+    assert.deepEqual(t.log.idbDeleted, []);
+    assert.deepEqual(t.marked(), []);
+    assert.deepEqual(t.list(), ['a', 'b', 'c']);
+  }
+});
+
+test('switching during storage removal leaves the new account’s cache and rows untouched', async () => {
+  const t = setup({ switchAt: 'remove' });
+  await quiet(() => t.handleDelete(items[0]));
+  assert.deepEqual(t.log.deleted, []);
+  assert.deepEqual(t.log.idbDeleted, []);
+  assert.deepEqual(t.log.invalidated, []);
+  assert.deepEqual(t.pending('other'), []);
+  assert.deepEqual(t.list(), ['a', 'b', 'c']);
+});
+
+test('a late database response cannot queue a retry or delete from the next account', async () => {
+  for (const failed of [true, false]) {
+    const t = setup({ switchAt: 'delete', dbErrors: failed ? { a: 'offline' } : {} });
+    await quiet(() => t.handleDeleteMultiple(['a']));
+    assert.deepEqual(t.log.deleted, [['a', 'u1']]);
+    assert.deepEqual(t.pending('other'), []);
+    assert.deepEqual(t.log.idbDeleted, []);
+    assert.deepEqual(t.list(), failed ? ['a', 'b', 'c'] : ['b', 'c']);
+  }
+});
+
+test('failed deletion keeps older pages behind the restored items and does not mark unseen rows', async () => {
+  const t = setup({ signedOutCalls: [0] });
+  const deletion = quiet(() => t.handleDeleteMultiple(['b', 'older']));
+  t.env.setGeneratedMedia(current => [{ id: 'new', createdAt: 4 }, ...current, { id: 'older', createdAt: 0 }]);
+  await deletion;
+  assert.deepEqual(t.list(), ['new', 'a', 'b', 'c', 'older']);
+  assert.deepEqual(t.marked(), []);
 });

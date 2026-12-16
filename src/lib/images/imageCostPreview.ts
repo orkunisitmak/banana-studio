@@ -5,7 +5,7 @@ import { estimateNanoBanana3OutputCost, getNanoBanana3OutputCountBounds, NANO_BA
 import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55';
 import { getSeedreamCostBounds } from './seedreamPricing';
 
-const dollars = (value: number) => `$${value.toFixed(value > 0 && value < 1 ? 3 : 2)}`;
+const dollars = (value: number) => `$${value > 0 && value < 0.001 ? value.toPrecision(3) : value.toFixed(value > 0 && value < 1 ? 3 : 2)}`;
 export interface ImageCostPreview {
   min: number | null;
   max: number | null;
@@ -15,24 +15,44 @@ export interface ImageCostPreview {
   basis: 'output' | 'history' | 'fixed' | 'unknown';
 }
 
-export type ImageCostSample = Pick<GeneratedMedia, 'id' | 'generationProvider' | 'imageModel' | 'openaiImageOptions' | 'imageRequestedSize' | 'imageOutputSize' | 'referenceImages' | 'openaiUsage' | 'generationCost'> & { createdAt?: number };
+export type ImageCostSample = Pick<GeneratedMedia, 'id' | 'generationProvider' | 'imageModel' | 'openaiImageOptions' | 'imageRequestedSize' | 'imageOutputSize' | 'imageGenerationReferenceIds' | 'referenceImages' | 'openaiUsage' | 'generationCost'> & { createdAt?: number };
 
 // Similar input workloads, without requiring the same reference photo IDs.
 const referenceBucket = (count: number) => count <= 1 ? count : count <= 4 ? 2 : count <= 8 ? 3 : 4;
 
 const getGpt26CostPreview = (config: CostConfig, options: OpenAIImageOptions, size: string, count: number, history: ImageCostSample[]): ImageCostPreview => {
-  const records = [...history].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).flatMap(sample => {
-    if (!sample.id || sample.imageModel !== GPT_IMAGE_26_SUNBURST_MODEL) return [];
+  // Gallery and history can both contain a generation. Keep one charge per ID,
+  // preferring a reconciled amount (including zero) over token calculations.
+  const byId = new Map<string, { sample: ImageCostSample; usd: number; priority: number }>();
+  for (const sample of history) {
+    if (!sample.id || sample.imageModel !== GPT_IMAGE_26_SUNBURST_MODEL) continue;
     const recorded = sample.generationCost;
-    const usd = (sample.generationProvider === 'fal' ? null : calculateOpenAIImageCost(sample.openaiUsage))
-      ?? (recorded && ['provider_usage', 'provider_actual'].includes(recorded.source) && Number.isFinite(recorded.usd) && recorded.usd >= 0 ? recorded.usd : null);
-    if (usd == null) return [];
-    // Lite gallery rows can omit references even though image tokens were billed.
+    const confirmed = recorded && (recorded.source === 'provider_actual' || recorded.source === 'provider_usage')
+      && Number.isFinite(recorded.usd) && recorded.usd >= 0 ? recorded : null;
+    const usd = confirmed?.usd ?? (sample.generationProvider === 'fal' ? null : calculateOpenAIImageCost(sample.openaiUsage));
+    if (usd == null || !Number.isFinite(usd)) continue;
+    const priority = confirmed?.source === 'provider_actual' ? 2 : confirmed ? 1 : 0;
+    const previous = byId.get(sample.id);
+    if (!previous) {
+      byId.set(sample.id, { sample, usd, priority });
+      continue;
+    }
+    if (priority > previous.priority) {
+      previous.usd = usd;
+      previous.priority = priority;
+    }
+    // A lite gallery copy can lack inputs present on the saved generation.
+    if (Array.isArray(sample.imageGenerationReferenceIds) || (!previous.sample.imageGenerationReferenceIds
+      && (sample.referenceImages?.length ?? 0) > (previous.sample.referenceImages?.length ?? 0))) previous.sample = sample;
+  }
+  const records = Array.from(byId.values(), ({ sample, usd }) => {
     const imageTokens = (sample.openaiUsage?.input_tokens_details as { image_tokens?: number } | undefined)?.image_tokens;
-    const refs = Array.isArray(sample.referenceImages) && (sample.referenceImages.length || (imageTokens ?? 0) === 0)
-      ? referenceBucket(sample.referenceImages.length) : null;
-    return [{ sample, usd, refs, options: getOpenAIImageOptions(sample.openaiImageOptions, sample.imageModel) }];
-  });
+    // Context-only attachments are not sent to the provider.
+    const refs = Array.isArray(sample.imageGenerationReferenceIds) ? referenceBucket(sample.imageGenerationReferenceIds.length)
+      : Array.isArray(sample.referenceImages) && (sample.referenceImages.length || (imageTokens ?? 0) === 0)
+        ? referenceBucket(sample.referenceImages.length) : null;
+    return { sample, usd, refs, options: getOpenAIImageOptions(sample.openaiImageOptions, sample.imageModel) };
+  }).sort((a, b) => (b.sample.createdAt || 0) - (a.sample.createdAt || 0));
   const bucket = referenceBucket(config.referenceImages.length);
   const sameSizeQuality = (record: typeof records[number]) => record.sample.imageRequestedSize === size && record.options.quality === options.quality;
   const exact = records.filter(record => sameSizeQuality(record) && record.options.complexity === options.complexity
@@ -47,12 +67,7 @@ const getGpt26CostPreview = (config: CostConfig, options: OpenAIImageOptions, si
   const same = records.filter(sameSizeQuality);
   const candidates = same.length ? same : records;
   const nearest = candidates.length ? Math.min(...candidates.map(distance)) : Infinity;
-  const seen = new Set<string>();
-  const matching = (exact.length ? exact : candidates.filter(record => distance(record) === nearest)).filter(record => {
-    if (seen.has(record.sample.id)) return false;
-    seen.add(record.sample.id);
-    return true;
-  }).slice(0, 10);
+  const matching = (exact.length ? exact : candidates.filter(record => distance(record) === nearest)).slice(0, 10);
   if (!matching.length) return {
     min: null, max: null, label: '$30 / 1M output tokens', basis: 'unknown', note: 'Prompt and references extra',
     description: 'GPT Image 2.6 Sunburst bills $5 / 1M text input tokens, $8 / 1M image input tokens and $30 / 1M image output tokens. No usable Sunburst 2.6 cost history is available. Actual cost is saved from provider usage after generation.',
@@ -65,7 +80,7 @@ const getGpt26CostPreview = (config: CostConfig, options: OpenAIImageOptions, si
   return {
     min: total, max: total, basis: 'history',
     label: `${count === 1 ? '' : `~${dollars(total)} total · `}~${dollars(unit)} / image${similar}`,
-    note: `${matching.length} ${exact.length ? 'matching' : 'similar'} generation${matching.length === 1 ? '' : 's'} · Median actual cost`,
+    note: `${matching.length} ${exact.length ? 'matching' : 'similar'} generation${matching.length === 1 ? '' : 's'} · Median recorded cost`,
     description: `Estimated total for ${count} image${count === 1 ? '' : 's'}: ${dollars(total)}, including prompt, reference and output costs. Median of the last ${matching.length} recorded Sunburst 2.6 costs with ${exact.length ? 'matching model, size, quality, complexity, format and reference-count bucket (0, 1, 2–4, 5–8, 9–16)' : 'the nearest available settings, preferring the same size and quality'}. Prompt changes and caching can change the final cost; this is not a spending limit.`,
   };
 };

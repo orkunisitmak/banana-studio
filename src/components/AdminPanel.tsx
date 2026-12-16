@@ -19,6 +19,7 @@ import { SpendingLimitSettings } from './SpendingLimitSettings';
 import { AdminModelUsage, AdminProviderUsage } from './AdminModelUsage';
 import { AdminUsageFilter } from './AdminUsageFilter';
 import { AdminUsagePeriod, resolveAdminUsageRange } from '../lib/admin/adminUsageRange';
+import { formatLoggedCost, sumAdminUsage } from '../lib/admin/adminUsage';
 
 type AdminTab = 'usage' | 'access' | 'settings';
 
@@ -159,14 +160,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
   });
 
   const totalUsers = userSummaries.length;
-  const totalCost = userSummaries.reduce((sum, u) => sum + u.total_cost, 0);
-  const totalImages = userSummaries.reduce((sum, u) => sum + u.total_images, 0);
-  const totalVideos = userSummaries.reduce((sum, u) => sum + (u.total_videos || 0), 0);
-  const totalEnhances = userSummaries.reduce((sum, u) => sum + (u.total_enhances || 0), 0);
-  const totalImageCost = userSummaries.reduce((sum, u) => sum + (u.image_cost || 0), 0);
-  const totalVideoCost = userSummaries.reduce((sum, u) => sum + (u.video_cost || 0), 0);
-  const totalEnhanceCost = userSummaries.reduce((sum, u) => sum + (u.enhance_cost || 0), 0);
-  const unknownCostRequests = userSummaries.reduce((sum, user) => sum + (user.unknown_cost_requests ?? user.model_usage?.reduce((count, row) => count + row.unknown_cost_requests, 0) ?? 0), 0);
+  const totals = sumAdminUsage(userSummaries);
+  const unknownCostRequests = totals.unknown_cost_requests;
   const seedance25Rates = (['480p', '720p', '1080p'] as VideoQuality[]).map(quality => ({
     quality,
     rate: getEvoLinkVideoPricing('seedance-2.5', quality),
@@ -273,23 +268,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
               <SummaryCard
                 icon={ImageIcon}
                 label="Images"
-                value={`${totalImages.toLocaleString()} · $${totalImageCost.toFixed(2)}`}
+                value={`${totals.total_images.toLocaleString()} · ${formatLoggedCost(totals, 'image')}`}
                 subtitle="App logged · all image models"
                 color="green"
               />
               <SummaryCard
                 icon={Video}
                 label="Videos"
-                value={`${totalVideos.toLocaleString()} · $${totalVideoCost.toFixed(2)}`}
+                value={`${totals.total_videos.toLocaleString()} · ${formatLoggedCost(totals, 'video')}`}
                 subtitle="App logged · all video models"
                 color="amber"
               />
-              <SummaryCard icon={Wand2} label="Text tasks" value={`${totalEnhances.toLocaleString()} · $${totalEnhanceCost.toFixed(2)}`} subtitle="Enhance · brainstorm · variation" color="violet" />
+              <SummaryCard icon={Wand2} label="Text tasks" value={`${totals.total_enhances.toLocaleString()} · ${formatLoggedCost(totals, 'enhance')}`} subtitle="Enhance · brainstorm · variation" color="violet" />
               <SummaryCard
                 icon={DollarSign}
                 label="App logged cost"
-                value={`$${totalCost.toFixed(2)}`}
-                subtitle={unknownCostRequests > 0 ? `${unknownCostRequests.toLocaleString()} requests have unknown cost` : 'Recorded charges and estimates'}
+                value={formatLoggedCost(totals, 'total')}
+                subtitle={unknownCostRequests > 0 ? `${unknownCostRequests.toLocaleString()} ${unknownCostRequests === 1 ? 'request has' : 'requests have'} unknown cost` : 'Recorded charges and estimates'}
                 color="green"
               />
             </div>
@@ -341,15 +336,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
                       <ExternalLink className="mt-1 h-4 w-4 shrink-0 text-violet-400" />
                     </button>
                     <div className="mt-4 grid grid-cols-3 gap-2">
-                      <UserMetric label="Images" count={user.total_images} cost={user.image_cost} />
-                      <UserMetric label="Videos" count={user.total_videos} cost={user.video_cost} />
-                      <UserMetric label="Text tasks" count={user.total_enhances} cost={user.enhance_cost} />
+                      <UserMetric label="Images" count={user.total_images} cost={formatLoggedCost(user, 'image')} />
+                      <UserMetric label="Videos" count={user.total_videos} cost={formatLoggedCost(user, 'video')} />
+                      <UserMetric label="Text tasks" count={user.total_enhances} cost={formatLoggedCost(user, 'enhance')} />
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-800 pt-3">
                       <button onClick={() => toggleUserModels(user.user_id)} aria-expanded={expandedUsers.has(user.user_id)} aria-controls={`user-models-mobile-${user.user_id}`} className="flex min-h-11 items-center gap-1 text-xs font-medium text-violet-400">
                         Models ({user.model_usage?.length || 0})<ChevronDown className={`h-3.5 w-3.5 transition-transform ${expandedUsers.has(user.user_id) ? 'rotate-180' : ''}`} />
                       </button>
-                      <div className="text-right"><span className="text-sm font-mono text-green-400">${user.total_cost.toFixed(2)}</span>{(user.unknown_cost_requests || 0) > 0 && <span className="block text-[10px] text-amber-300">+ {user.unknown_cost_requests} unknown cost</span>}</div>
+                      <div className="text-right"><span className="text-sm font-mono text-green-400">{formatLoggedCost(user, 'total')}</span>{user.unknown_cost_requests > 0 && <span className="block text-[10px] text-amber-300">+ {user.unknown_cost_requests} unknown cost</span>}</div>
                     </div>
                     {expandedUsers.has(user.user_id) && <div id={`user-models-mobile-${user.user_id}`} className="mt-3 border-t border-gray-800 pt-3"><AdminModelUsage rows={user.model_usage || []} label={`${user.display_name || user.email} model usage`} /></div>}
                   </div>
@@ -392,19 +387,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
                         </td>
                         <td className="py-3 text-right text-sm text-gray-300">
                           <div>{user.total_images.toLocaleString()}</div>
-                          <div className="text-[10px] text-gray-500">${(user.image_cost || 0).toFixed(2)}</div>
+                          <div className="break-words text-[10px] text-gray-500">{formatLoggedCost(user, 'image')}</div>
                         </td>
                         <td className="py-3 text-right text-sm text-gray-300">
                           <div>{(user.total_videos || 0).toLocaleString()}</div>
-                          <div className="text-[10px] text-gray-500">${(user.video_cost || 0).toFixed(2)}</div>
+                          <div className="break-words text-[10px] text-gray-500">{formatLoggedCost(user, 'video')}</div>
                         </td>
                         <td className="py-3 text-right text-sm text-gray-300">
                           <div>{(user.total_enhances || 0).toLocaleString()}</div>
-                          <div className="text-[10px] text-gray-500">${(user.enhance_cost || 0).toFixed(2)}</div>
+                          <div className="break-words text-[10px] text-gray-500">{formatLoggedCost(user, 'enhance')}</div>
                         </td>
                         <td className="py-3 text-right pr-2">
-                          <span className="text-sm font-mono text-green-400">${user.total_cost.toFixed(2)}</span>
-                          {(user.unknown_cost_requests || 0) > 0 && <span className="mt-0.5 block text-[10px] text-amber-300">+ {user.unknown_cost_requests} unknown cost</span>}
+                          <span className="break-words text-sm font-mono text-green-400">{formatLoggedCost(user, 'total')}</span>
+                          {user.unknown_cost_requests > 0 && <span className="mt-0.5 block text-[10px] text-amber-300">+ {user.unknown_cost_requests} unknown cost</span>}
                           <button onClick={() => toggleUserModels(user.user_id)} aria-expanded={expandedUsers.has(user.user_id)} aria-controls={`user-models-desktop-${user.user_id}`} className="ml-auto mt-1 flex min-h-8 items-center gap-1 text-[10px] font-medium text-violet-400">
                             Models ({user.model_usage?.length || 0})<ChevronDown className={`h-3 w-3 transition-transform ${expandedUsers.has(user.user_id) ? 'rotate-180' : ''}`} />
                           </button>
@@ -600,10 +595,10 @@ const UserAvatar = ({ user }: { user: AdminUserSummary }) => user.avatar_url
   ? <img src={user.avatar_url} alt="" className="w-8 h-8 shrink-0 rounded-full object-cover" />
   : <span className="w-8 h-8 shrink-0 rounded-full bg-gray-700 flex items-center justify-center text-xs font-bold text-gray-400">{(user.display_name || user.email || '?')[0].toUpperCase()}</span>;
 
-const UserMetric = ({ label, count, cost }: { label: string; count: number; cost: number }) => (
+const UserMetric = ({ label, count, cost }: { label: string; count: number; cost: string }) => (
   <div className="min-w-0">
     <p className="text-[10px] text-gray-500">{label}</p>
     <p className="break-words text-sm tabular-nums text-gray-200">{(count || 0).toLocaleString()}</p>
-    <p className="break-words text-[10px] tabular-nums text-gray-500">${(cost || 0).toFixed(2)}</p>
+    <p className="break-words text-[10px] tabular-nums text-gray-500">{cost}</p>
   </div>
 );

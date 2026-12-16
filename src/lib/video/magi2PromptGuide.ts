@@ -1,4 +1,4 @@
-import { getMagi2AspectRatios, MAGI2_LIMITS, type Magi2Mode } from './magi2.ts';
+import { getMagi2AspectRatios, MAGI2_LIMITS, type Magi2Mode } from './magi2.js';
 
 // Adapted from SandAI's MAGI-2 Preview caption compilers, not fetched at runtime:
 // https://github.com/SandAI-org/MAGI-2-Preview/tree/main/inference/prompt_enhancement/prompts

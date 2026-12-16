@@ -1,4 +1,4 @@
-import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MAX_IMAGES, SEEDREAM_MAX_LAYER_IMAGES, type SeedreamOptions } from './seedream55.ts';
+import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MAX_IMAGES, SEEDREAM_MAX_LAYER_IMAGES, type SeedreamOptions } from './seedream55.js';
 
 type Dimensions = { width: number; height: number };
 

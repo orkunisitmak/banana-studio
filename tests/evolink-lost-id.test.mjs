@@ -6,14 +6,18 @@ import { fileURLToPath } from 'node:url';
 const stubs = {
   guard: 'export const startPaidRequest=async()=>({finish:async()=>{}});',
   auth: 'export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});',
+  videoClaim: 'export const claimVideo=async()=>true;export const rejectVideoClaim=async()=>{};',
   providerTasks: `
     export const prepareTaskRegistry=async()=>({});
     export const registerProviderTask=async()=>{
-      if (globalThis.__registerFail) throw new Error('registry down');
+      if (globalThis.__evoWriteFailure === 'register') throw new Error('private registry error');
     };
     export const isGenerationId=()=>true;
     export const requireSavedVideo=async()=>true;
-    export const saveGenerationTask=async()=>true;
+    export const saveGenerationTask=async()=>{
+      if (globalThis.__evoWriteFailure === 'save-throw') throw new Error('private gallery error');
+      return globalThis.__evoWriteFailure !== 'save-false';
+    };
   `,
 };
 
@@ -24,8 +28,8 @@ const compiled = await build({
   plugins: [{ name: 'stubs', setup(b) {
     b.onResolve({ filter: /providerConfiguration\.js$/ }, () => ({ path: 'admission', namespace: 'video-provider' }));
     b.onLoad({ filter: /.*/, namespace: 'video-provider' }, () => ({ contents: 'export const admitProvider=async (_req,_res,_model,provider)=>provider;export const providerKey=()=>"testing";' }));
-    b.onResolve({ filter: /\/_lib\/(auth|providerTasks)\.js$/ }, args => ({
-      path: args.path.includes('providerTasks') ? 'providerTasks' : 'auth',
+    b.onResolve({ filter: /\/_lib\/(auth|providerTasks|videoClaim)\.js$/ }, args => ({
+      path: args.path.split('/').at(-1).slice(0, -3),
       namespace: 'stub',
     }));
     b.onResolve({ filter: /(^|\/)openaiGuard\.js$/ }, () => ({ path: 'guard', namespace: 'stub' }));
@@ -44,58 +48,75 @@ const response = () => {
   return res;
 };
 const body = { mode: 'text_only', prompt: 'hi', duration: 5, quality: '720p', videoModel: 'seedance-2.5' };
-const submit = async (fetchImpl, { registerFail = false, request = body } = {}) => {
-  const previous = { fetch: globalThis.fetch, key: process.env.EVOLINK_API_KEY, fail: globalThis.__registerFail };
+const paidRequest = async (request, { status = 200, payload = { id: 'receipt-1', usage: { credits_reserved: 9 } }, failure } = {}) => {
+  const previous = { fetch: globalThis.fetch, key: process.env.EVOLINK_API_KEY, failure: globalThis.__evoWriteFailure };
+  const submissions = [];
   process.env.EVOLINK_API_KEY = 'test-key';
-  globalThis.__registerFail = registerFail;
-  globalThis.fetch = fetchImpl;
+  globalThis.__evoWriteFailure = failure;
+  globalThis.fetch = async (_url, options) => {
+    if (options.method === 'POST') submissions.push(JSON.parse(options.body));
+    return { ok: status >= 200 && status < 300, status, json: async () => payload };
+  };
   const res = response();
   try {
     await handler({ method: 'POST', body: request }, res);
-    return res;
+    return { res, submissions };
   } finally {
     globalThis.fetch = previous.fetch;
-    process.env.EVOLINK_API_KEY = previous.key;
-    globalThis.__registerFail = previous.fail;
+    if (previous.key === undefined) delete process.env.EVOLINK_API_KEY;
+    else process.env.EVOLINK_API_KEY = previous.key;
+    if (previous.failure === undefined) delete globalThis.__evoWriteFailure;
+    else globalThis.__evoWriteFailure = previous.failure;
   }
 };
-const jsonResponse = (status, payload) => async () => ({
-  ok: status < 300, status, json: async () => payload,
-});
 
-test('a registry failure after EvoLink accepts still returns the task id', async () => {
-  const res = await submit(jsonResponse(200, { id: 'evo-1' }), { registerFail: true });
-  assert.equal(res.statusCode, 500);
-  assert.equal(res.body.taskId, 'evo-1');
-});
+for (const [scenario, failure, expectedStatus] of [
+  ['tracking succeeds', undefined, 200],
+  ['registration throws', 'register', 500],
+  ['the saved video update fails', 'save-false', 503],
+  ['the saved video update throws', 'save-throw', 500],
+]) {
+  test(`EvoLink returns the full receipt without resubmitting when ${scenario}`, async () => {
+    for (const metadata of [{ usage: { credits_reserved: 9, cost: { usd: 0.32 } } }, { usage: 0 }, {}]) {
+      const { res, submissions } = await paidRequest({ ...body, generationId: 'video-1' }, {
+        payload: { id: 'evo-1', ...metadata }, failure,
+      });
+      assert.equal(submissions.length, 1);
+      assert.equal(res.statusCode, expectedStatus);
+      const { error, ...receipt } = res.body;
+      assert.deepEqual(receipt, {
+        taskId: 'evo-1', provider: 'evolink', endpoint: 'evolink/seedance-2.5-text-to-video',
+        usage: metadata.usage ?? null,
+      });
+      if (expectedStatus === 200) {
+        assert.equal(error, undefined);
+      } else {
+        assert.match(error, /do not submit again/i);
+        assert.match(error, /administrator/i);
+        assert.doesNotMatch(error, /private (registry|gallery) error/);
+        if (expectedStatus === 500) assert.match(error, /could not be recorded/);
+      }
+    }
+  });
+}
 
-test('an EvoLink HTTP error does not return a task id', async () => {
-  const res = await submit(jsonResponse(400, { error: { message: 'bad' } }));
-  assert.equal(res.statusCode, 400);
-  assert.equal(res.body.taskId, undefined);
-});
-
-test('an EvoLink response without id does not return a task id', async () => {
-  const res = await submit(jsonResponse(200, {}));
-  assert.equal(res.statusCode, 502);
-  assert.equal(res.body.taskId, undefined);
-});
-
-test('a successful EvoLink submission returns the task id', async () => {
-  const res = await submit(jsonResponse(200, { id: 'evo-2' }));
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.taskId, 'evo-2');
+test('EvoLink omits the receipt on rejection or a missing or malformed task ID', async () => {
+  for (const [status, fields] of [
+    [400, { id: 'evo-1', error: { message: 'bad' } }],
+    [200, {}], [200, { id: 42 }], [200, { id: 'bad id' }], [200, { id: 'x'.repeat(201) }],
+  ]) {
+    const { res, submissions } = await paidRequest(body, {
+      status, payload: { ...fields, usage: { credits_reserved: 9 } },
+    });
+    assert.equal(submissions.length, 1);
+    assert.equal(res.statusCode, status === 400 ? 400 : 502);
+    const { error, ...receipt } = res.body;
+    assert.equal(typeof error, 'string');
+    assert.deepEqual(receipt, {});
+  }
 });
 
 const media = 'https://media.example.com/';
-const paidRequest = async request => {
-  const submissions = [];
-  const res = await submit(async (url, options) => {
-    submissions.push(JSON.parse(options.body));
-    return jsonResponse(200, { id: 'receipt-1', usage: { credits_reserved: 9 } })();
-  }, { request });
-  return { res, submissions };
-};
 
 test('MAGI-2 chooses each EvoLink endpoint and never sends local duration hints upstream', async () => {
   for (const [mode, fields, expected] of [

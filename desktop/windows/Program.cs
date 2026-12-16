@@ -50,7 +50,8 @@ internal sealed class StudioWindow : Form
     private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(13, 17, 23) };
     private readonly WorkspaceProcess workspace = new();
     private Uri? origin;
-    private string? profile;
+    private WebViewSession? session;
+    private bool closed;
     private Rectangle normalWindowBounds;
     private bool placementReady;
     private bool fullscreenTransition;
@@ -98,13 +99,30 @@ internal sealed class StudioWindow : Form
             var maximized = (fullScreen ? previousState : lastVisibleState) == FormWindowState.Maximized;
             if (placementReady) WindowPlacement.Save(WorkspaceProcess.DataDirectory, normalWindowBounds, maximized);
         };
-        FormClosed += (_, _) => { workspace.Dispose(); web.Dispose(); if (profile != null) { try { Directory.Delete(profile, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } } };
-        workspace.Failed += () => { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => ShowFailure("The local workspace stopped. Reopen Banana Studio. Your saved gallery is kept on this PC.")); };
+        FormClosed += (_, _) =>
+        {
+            closed = true;
+            try { workspace.Dispose(); }
+            finally
+            {
+                try { web.Dispose(); }
+                finally { session?.Dispose(); }
+            }
+        };
+        workspace.Failed += () =>
+        {
+            // Process.Exited runs off the UI thread and can race handle destruction.
+            try { BeginInvoke(() => ShowFailure("The local workspace stopped. Reopen Banana Studio. Your saved gallery is kept on this PC.")); }
+            catch (InvalidOperationException) when (!IsHandleCreated) { }
+        };
     }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     private void CaptureNormalWindowBounds()
     {
-        if (placementReady && !fullscreenTransition && FormBorderStyle != FormBorderStyle.None && WindowState == FormWindowState.Normal) normalWindowBounds = Bounds;
+        if (!placementReady || fullscreenTransition || FormBorderStyle == FormBorderStyle.None) return;
+        var state = WindowState;
+        if (state == FormWindowState.Minimized) return;
+        normalWindowBounds = WindowPlacement.NormalBounds(state == FormWindowState.Maximized, Bounds, RestoreBounds, normalWindowBounds);
     }
     private void ApplyWindowBounds(Rectangle bounds)
     {
@@ -163,16 +181,25 @@ internal sealed class StudioWindow : Form
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { MessageBox.Show(this, failure, "Banana Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
-    private void ShowFailure(string message) { status.Text = message; status.Visible = true; status.BringToFront(); }
+    private void ShowFailure(string message) { if (closed) return; status.Text = message; status.Visible = true; status.BringToFront(); }
     private async Task StartWorkspace()
     {
         try
         {
             // A fresh browser profile matches the Mac shell's nonpersistent session.
             // Durable user data lives in the shared SQLite workspace, never here.
-            profile = Path.Combine(WorkspaceProcess.DataDirectory, "webview-sessions", Guid.NewGuid().ToString());
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            session = new WebViewSession(WorkspaceProcess.DataDirectory);
+            _ = Task.Run(session.ReclaimAbandoned);
+            var environment = await CoreWebView2Environment.CreateAsync(null, session.Profile);
+            if (closed) return;
+            // WebView2 policy or environment overrides can redirect the requested folder.
+            if (!session.OwnsProfile(environment.UserDataFolder))
+            {
+                ShowFailure("WebView2 redirected the browser profile. Banana Studio requires a separate local profile for each session.");
+                return;
+            }
             await web.EnsureCoreWebView2Async(environment);
+            if (closed) return;
             var core = web.CoreWebView2;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -185,15 +212,22 @@ internal sealed class StudioWindow : Form
             core.PermissionRequested += (_, args) => { args.State = CoreWebView2PermissionState.Deny; };
             core.WebMessageReceived += async (_, args) =>
             {
-                if (!Local(args.Source)) return;
+                if (closed || !Local(args.Source)) return;
+                string? action;
                 try
                 {
                     using var value = JsonDocument.Parse(args.WebMessageAsJson);
-                    var action = value.RootElement.GetProperty("action").GetString();
-                    if (action == "keys") await ShowKeys();
-                    if (action == "lock") Close();
+                    if (value.RootElement.ValueKind != JsonValueKind.Object ||
+                        !value.RootElement.TryGetProperty("action", out var command) || command.ValueKind != JsonValueKind.String) return;
+                    action = command.GetString();
                 }
-                catch (JsonException) { } catch (KeyNotFoundException) { }
+                catch (JsonException) { return; }
+                if (action is not ("keys" or "lock")) return;
+                // Do not dispose WebView2 or enter a modal loop inside its callback.
+                await Task.Yield();
+                if (closed || !Local(core.Source)) return;
+                if (action == "keys") await ShowKeys();
+                else Close();
             };
             core.DownloadStarting += (_, args) =>
             {
@@ -210,7 +244,9 @@ internal sealed class StudioWindow : Form
                 // Editing shortcuts remain native WebView2 actions so clipboard images,
                 // Unicode text, undo and selection retain real clipboard semantics.
             };
-            var ready = await workspace.Start(); origin = ready.Origin;
+            var ready = await workspace.Start();
+            if (closed) return;
+            origin = ready.Origin;
             core.NavigationCompleted += (_, args) => { if (args.IsSuccess && Local(core.Source)) status.Visible = false; else if (!args.IsSuccess) ShowFailure("The workspace could not open. Reopen Banana Studio."); };
             var request = environment.CreateWebResourceRequest(new Uri(origin, "/local/bootstrap").AbsoluteUri, "GET", null, "X-Banana-Bootstrap: " + ready.Bootstrap + "\r\n");
             core.NavigateWithWebResourceRequest(request);
@@ -220,21 +256,36 @@ internal sealed class StudioWindow : Form
     }
     private FormBorderStyle previousBorder;
     private FormWindowState previousState;
-    private Rectangle previousBounds;
     private void ToggleFullScreen()
     {
         CaptureNormalWindowBounds(); fullscreenTransition = true;
         try
         {
-            if (FormBorderStyle != FormBorderStyle.None) { previousBorder = FormBorderStyle; previousState = WindowState; previousBounds = Bounds; WindowState = FormWindowState.Normal; FormBorderStyle = FormBorderStyle.None; MainMenuStrip!.Visible = false; Bounds = Screen.FromControl(this).Bounds; }
-            else { FormBorderStyle = previousBorder; Bounds = previousBounds; WindowState = previousState; MainMenuStrip!.Visible = true; }
+            if (FormBorderStyle != FormBorderStyle.None)
+            {
+                var display = Screen.FromControl(this).Bounds;
+                previousBorder = FormBorderStyle; previousState = WindowState;
+                WindowState = FormWindowState.Normal;
+                MinimumSize = Size.Empty;
+                FormBorderStyle = FormBorderStyle.None; MainMenuStrip!.Visible = false;
+                Bounds = display;
+            }
+            else
+            {
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = previousBorder; MainMenuStrip!.Visible = true;
+                // Fit the normal rectangle to today's displays before maximizing again.
+                ApplyWindowBounds(normalWindowBounds);
+                normalWindowBounds = Bounds;
+                WindowState = previousState;
+            }
         }
         finally { fullscreenTransition = false; CaptureNormalWindowBounds(); }
     }
     private bool keysOpen;
     private async Task ShowKeys()
     {
-        if (keysOpen || origin == null) return;
+        if (closed || keysOpen || origin == null) return;
         keysOpen = true;
         try
         {
@@ -259,7 +310,7 @@ internal sealed class StudioWindow : Form
             foreach (var item in rows) { if (item.Remove.Checked) KeyVault.Save(item.Name, null); else if (!string.IsNullOrWhiteSpace(item.Field.Text)) KeyVault.Save(item.Name, item.Field.Text.Trim()); item.Field.Clear(); }
             await workspace.RefreshKeys();
         }
-        catch { MessageBox.Show(this, "The keys could not be saved or activated. Check Windows Credential Manager and try again.", "Provider API Keys", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch { if (!closed) MessageBox.Show(this, "The keys could not be saved or activated. Check Windows Credential Manager and try again.", "Provider API Keys", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { keysOpen = false; }
     }
 }

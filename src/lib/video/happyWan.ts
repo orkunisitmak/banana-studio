@@ -12,8 +12,8 @@
  * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=alibaba/happy-wan/prime/extend-video
  */
 import type { GenerationConfig, ReferenceAudio, ReferenceImage, ReferenceVideo, VideoCost, VideoOperation, VideoQuality } from '../../types.js';
-import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.ts';
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
+import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.js';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
 
 export const HAPPY_WAN_MODEL = 'happy-wan' as const;
 export const HAPPY_WAN_LABEL = 'Happy Wan';

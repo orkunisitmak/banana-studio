@@ -1,8 +1,8 @@
-import { exceedsCharacterLimit } from './providerTextLimits.ts';
-import { getPersonId } from '../references/personReferences.ts';
-import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.ts';
+import { exceedsCharacterLimit } from './providerTextLimits.js';
+import { getPersonId } from '../references/personReferences.js';
+import { mapUnquotedPrompt, resolveStableImageReferences } from '../references/referenceTokens.js';
 import type { GenerationConfig } from '../../types.js';
-import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts, type EvoH3Mode } from './evoH3Max.ts';
+import { EVO_H3_CAPABILITIES, validateEvoH3MediaCounts, type EvoH3Mode } from './evoH3Max.js';
 
 export type EvoH3DraftMode = 'text_to_video' | 'image_to_video' | 'reference_to_video';
 export const EVO_H3_CLIP_MIME = { video: /^video\/(?:mp4|quicktime|mov)$/i, audio: /^audio\/(?:mpeg|mp3|wav|wave|x-wav|vnd\.wave)$/i };

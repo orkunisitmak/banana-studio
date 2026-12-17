@@ -405,7 +405,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         {!references.length && <p className="px-1 text-xs text-gray-500">Add reference images for {isExpanding ? 'the new areas' : isWholeImage ? 'the whole image' : 'the selected area'}.</p>}
       </div>
       <div className={PROMPT_INPUT_CLASS}>
-        <button type="button" aria-label="Resize edit prompt field" title="Drag up or down to resize the prompt" disabled={busy} className={promptResizeClass(isResizingPrompt)} aria-valuemin={96} aria-valuemax={600} aria-valuenow={Math.round(promptHeight)}
+        <button type="button" role="separator" aria-label="Resize edit prompt field" title="Drag up or down to resize the prompt" disabled={busy} className={promptResizeClass(isResizingPrompt)} aria-valuemin={96} aria-valuemax={600} aria-valuenow={Math.round(promptHeight)}
           onPointerDown={event => {
             if (busyRef.current || (event.pointerType === 'mouse' && event.button !== 0)) return;
             event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId);

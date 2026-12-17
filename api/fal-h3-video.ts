@@ -222,7 +222,14 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
         return res.status(response.status).json({ error });
       }
       if (typeof data?.request_id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(data.request_id)) return res.status(502).json({ error: 'fal.ai response missing request_id' });
-      await registerProviderTask(registry, 'fal', data.request_id, user.id);
+      const usage = { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
+        prompt: typeof body.prompt === 'string' ? body.prompt : '', generationId: galleryClaim?.id, estimatedCostUsd };
+      try { await registerProviderTask(registry, 'fal', data.request_id, user.id); }
+      catch (error) {
+        // The task is billed even though it could not be registered, so its usage is still logged.
+        if (isH3) await recordH3Usage(registry, { ...usage, unregistered: true });
+        throw error;
+      }
       // The REST submit response is authoritative for lifecycle routing. Some
       // model IDs submit at a sub-route while fal serves status/result from the
       // parent queue app, so do not reconstruct this path from the model ID.
@@ -235,8 +242,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
           .eq('id', galleryClaim.id).eq('user_id', user.id).eq('type','video').eq('status','processing')
           .eq('metadata',JSON.stringify(galleryClaim.metadata)).select('id').maybeSingle();
         if (saveError || !saved) {
-          if (isH3) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
-            prompt: typeof body.prompt === 'string' ? body.prompt : '', generationId: galleryClaim.id, estimatedCostUsd });
+          if (isH3) await recordH3Usage(registry, usage);
           return res.status(503).json({
             error: `fal.ai accepted this video, but its saved task could not be updated (Task: ${data.request_id}). Do not submit again; check task history or contact an administrator.`,
             taskId: data.request_id, endpoint, queueEndpoint,
@@ -245,8 +251,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       }
       // Accepted provider requests are logged on the server, independently of
       // the browser receiving this acknowledgement or remaining open.
-      if (isH3) await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
-        prompt: typeof body.prompt === 'string' ? body.prompt : '', generationId: galleryClaim?.id, estimatedCostUsd });
+      if (isH3) await recordH3Usage(registry, usage);
       return res.status(200).json({
         taskId: data.request_id,
         endpoint,

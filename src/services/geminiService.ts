@@ -26,6 +26,8 @@ import { getOmniMode, normalizeOmniPrompt, OMNI_LIMITS, OMNI_MODEL } from '../li
 import { MAGI2_ENDPOINTS, MAGI2_LIMITS, MAGI2_MODEL, isMagi2Duration, validateMagi2MediaCounts, type Magi2Mode } from '../lib/video/magi2';
 import { getMagi2Images, getMagi2Prompt, isMagi2Caption } from '../lib/video/magi2Config';
 import { buildMagi2PromptGuide } from '../lib/video/magi2PromptGuide';
+import { getMuseVideo2AspectRatios, MUSE_VIDEO_2_MODEL, type MuseVideo2Mode } from '../lib/video/museVideo2';
+import { buildMuseVideo2PromptGuide, type MuseVideo2PromptConfig } from '../lib/video/museVideo2PromptGuide';
 import { getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, normalizeHappyWanPrompt } from '../lib/video/happyWan';
 import { buildHappyWanPromptGuide } from '../lib/video/happyWanPromptGuide';
 import { getEvoH3DraftMode, normalizeEvoH3Prompt, toEvoH3Mode } from '../lib/video/evoH3MaxConfig';
@@ -410,6 +412,39 @@ Return ONLY the enhanced prompt—no explanations, no markdown formatting.`;
   }
 };
 
+const runMuseVideo2PromptTask = async (
+  action: 'video_enhance' | 'brainstorm', config: MuseVideo2PromptConfig, taskOptions: TextTaskOptions,
+): Promise<string[]> => {
+  taskOptions.signal?.throwIfAborted();
+  const guide = buildMuseVideo2PromptGuide(action, config);
+  const options = await captureTextSettings(action, taskOptions);
+  options.onStage?.('preparing');
+  const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [];
+  for (const [index, image] of config.referenceImages.entries()) {
+    const data = await resolveReferenceImageData(image, options.signal);
+    if (!data) throw new Error(`Muse Video 2: could not read ${guide.imageLabels[index]}. Reattach the image and try again.`);
+    parts.push({ text: guide.imageLabels[index] }, { inlineData: { data, mimeType: 'image/jpeg' } });
+  }
+  parts.push({ text: guide.instructions });
+  const prompt = config.prompt.trim() ? config.prompt : '[Muse Video 2 brainstorm]';
+  const response = await generateTextContent(getGeminiClient(), parts, action, prompt, options, undefined, guide.brainstormCount);
+  await finishTextUsage(logUsage(action, response.model, prompt, 0, {
+    usageMetadata: response.usageMetadata, targetVideoModel: MUSE_VIDEO_2_MODEL,
+    referenceImageCount: config.referenceImages.length, referenceVideoCount: config.referenceVideos.length,
+    referenceAudioCount: config.referenceAudios.length,
+  }));
+  options.signal?.throwIfAborted();
+  return guide.parse(response.text);
+};
+
+export const brainstormMuseVideo2 = async (config: GenerationConfig, options: TextTaskOptions): Promise<string[]> => {
+  if (config.mode !== 'video' || config.videoModel !== MUSE_VIDEO_2_MODEL) throw new Error('Choose Muse Video 2 before brainstorming video prompts.');
+  const task = createTaskDeadline(330_000, options.signal, 'Muse Video 2 Brainstorm timed out. No request was retried.');
+  try {
+    return await waitForTask(runMuseVideo2PromptTask('brainstorm', config, { ...options, signal: task.signal }), task.signal);
+  } finally { task.dispose(); }
+};
+
 export const enhanceVideoPrompt = async (
   prompt: string,
   referenceImages: ReferenceImage[] = [],
@@ -422,7 +457,17 @@ export const enhanceVideoPrompt = async (
   h3Context?: H3MaxEnhancementContext,
   magi2Context?: { mode: Magi2Mode; audioEnabled?: boolean; aspectRatio?: GenerationConfig['videoAspectRatio'] },
   happyWanContext?: { audioEnabled?: boolean; aspectRatio?: VideoAspectRatio; quality?: VideoQuality },
+  museContext?: { mode: MuseVideo2Mode; aspectRatio?: VideoAspectRatio },
 ): Promise<string> => {
+  if (videoModel === MUSE_VIDEO_2_MODEL) {
+    const mode = museContext?.mode ?? 'text_to_video';
+    const [enhanced] = await runMuseVideo2PromptTask('video_enhance', {
+      prompt, referenceImages, referenceVideos, referenceAudios, videoOperation, museVideo2Mode: mode,
+      videoDuration: duration ?? 5, videoQuality: '720p',
+      videoAspectRatio: museContext?.aspectRatio ?? getMuseVideo2AspectRatios(mode)[0],
+    }, taskOptions);
+    return enhanced;
+  }
   duration ??= videoModel === MAGI2_MODEL || videoModel === HAPPY_WAN_MODEL ? 5 : 10;
   const assets = { referenceImages, referenceVideos, referenceAudios };
   const magi2Mode = videoModel === MAGI2_MODEL ? magi2Context?.mode ?? 'text_only' : undefined;

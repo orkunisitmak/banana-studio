@@ -22,6 +22,7 @@ import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
 import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, DEFAULT_IMAGE_MODEL, getActiveImageModel, getVideoModelLabel, TEXT_MODEL_OPTIONS, getImageModelLabel, IMAGE_COST_PER_GEN, estimateImageCost, type GenerationConfig, type TextModelId } from '../types';
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
+import { estimateMuseVideo2Cost, getMuseVideo2AspectRatios, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODE_LABELS, MUSE_VIDEO_2_MODEL, type MuseVideo2Mode } from '../lib/video/museVideo2';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
 import { GallerySearchDialog } from './GallerySearchDialog';
 import { ImageEditComparison } from './ImageEditComparison';
@@ -33,7 +34,7 @@ import { DetailImage } from './GalleryDetailImage';
 import { buildGalleryFolderStats } from './galleryFolderStats';
 import type { GallerySearchEntry } from './gallerySearch';
 import { getComparisonSelection, isComparableImage } from './imageComparison';
-import { canGenerateVariation } from '../lib/gallery/recreateDraft';
+import { canGenerateVariation, getVideoReferenceImages } from '../lib/gallery/recreateDraft';
 import { Toast } from './Toast';
 import { HelpCenter } from './HelpCenter';
 import { getCountLabel } from '../lib/gallery/countLabel';
@@ -60,6 +61,21 @@ const dialogLoading = <div role="status" className="fixed inset-0 z-[350] grid p
 // --- Constants ---
 const ITEMS_PER_PAGE = 48;
 const LOAD_MORE_THRESHOLD = 800; // pixels from bottom to trigger load more
+
+const museModes = Object.keys(MUSE_VIDEO_2_ENDPOINTS) as MuseVideo2Mode[];
+
+function getGalleryMuseMode(media: GeneratedMedia | null): MuseVideo2Mode | undefined {
+  if (media?.mediaType !== 'video' || media.videoModel !== MUSE_VIDEO_2_MODEL) return;
+  const endpoint = media.falEndpoint || media.providerModel;
+  return museModes.find(mode => MUSE_VIDEO_2_ENDPOINTS[mode] === endpoint) ?? media.museVideo2Mode ?? 'text_to_video';
+}
+
+function getGalleryMuseRatio(mode: MuseVideo2Mode, ratio: GeneratedMedia['videoAspectRatio']) {
+  const choices = getMuseVideo2AspectRatios(mode);
+  const selected = ratio && choices.includes(ratio) ? ratio : choices[0];
+  if (selected !== 'adaptive') return selected;
+  return mode === 'image_to_video' ? 'Auto (first frame)' : mode === 'video_to_video' ? 'Auto (first video)' : 'Auto (previous video)';
+}
 
 const getVideoPreviewSrc = (src: string): string => {
   if (!src || /#t=/i.test(src)) return src;
@@ -1179,10 +1195,18 @@ export const Gallery: React.FC<GalleryProps> = ({
   const { selectedMedia } = useGalleryMediaDetails(images, selectedMediaId, galleryOwner?.user_id, userProfile?.id);
   const isViewerOpen = Boolean(selectedMedia && !selectedMedia.isLoading && !isSelectionMode);
   isOverlayOpenRef.current = Boolean(isViewerOpen || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || previewRefImage || sharingFolder);
-  const selectedEditSourceReference = selectedMedia ? getRecordedEditSourceReference(selectedMedia) : undefined;
-  const selectedReferenceImages = (selectedMedia?.referenceImages || []).filter(reference =>
-    reference.data && (selectedMedia?.mediaType !== 'image' || reference !== selectedEditSourceReference)
-  );
+  const museMode = getGalleryMuseMode(selectedMedia);
+  const selectedProvider = selectedMedia?.generationProvider ?? (museMode ? 'fal' : undefined);
+  const selectedVideoCost = selectedMedia?.generationCost ?? (museMode && selectedMedia && selectedMedia.status !== 'failed'
+    ? estimateMuseVideo2Cost({ museVideo2Mode: museMode, videoDuration: selectedMedia.videoDuration ?? 5, referenceVideos: selectedMedia.referenceVideos || [] })
+    : null);
+  const imageGenerationPrompt = selectedMedia?.mediaType !== 'video' ? selectedMedia?.imageGenerationPrompt : undefined;
+  const selectedEditSourceReference = selectedMedia && !museMode ? getRecordedEditSourceReference(selectedMedia) : undefined;
+  // Muse prompt numbers refer to submitted slots, including any missing previews.
+  const selectedReferenceImages = museMode && selectedMedia ? getVideoReferenceImages(selectedMedia)
+    : (selectedMedia?.referenceImages || []).filter(reference =>
+      reference.data && (selectedMedia?.mediaType !== 'image' || reference !== selectedEditSourceReference)
+    );
   const selectedGenerationTime = selectedMedia ? getRecordedGenerationTime(selectedMedia) : undefined;
   const canEditSelectedMedia = Boolean(onEditGenerate && !isReadOnly && selectedMedia && isComparableImage(selectedMedia) && !brokenImageIds.has(selectedMedia.id));
   const isEditingSelectedMedia = canEditSelectedMedia && editingMediaId === selectedMediaId;
@@ -1204,15 +1228,15 @@ export const Gallery: React.FC<GalleryProps> = ({
   const previewImages = useMemo(() => allVisibleImages.filter(isComparableImage), [allVisibleImages]);
   const previewIndex = previewImages.findIndex(img => img.id === selectedMediaId);
   const selectedIndex = navigableImages.findIndex(img => img.id === selectedMediaId);
-  const selectedPersonGroups = useMemo(() => getPersonGroups(selectedMedia?.referenceImages || []), [selectedMedia]);
-  const selectedReferenceVideos = useMemo(
-    () => (selectedMedia?.referenceVideos || []).filter(ref => ref.url),
-    [selectedMedia]
-  );
-  const selectedReferenceAudios = useMemo(
-    () => (selectedMedia?.referenceAudios || []).filter(ref => ref.url),
-    [selectedMedia]
-  );
+  const selectedPersonGroups = useMemo(() => museMode ? [] : getPersonGroups(selectedMedia?.referenceImages || []), [museMode, selectedMedia?.referenceImages]);
+  const selectedReferenceVideos = useMemo(() => {
+    const videos = selectedMedia?.referenceVideos || [];
+    return museMode ? videos : videos.filter(ref => ref.url);
+  }, [museMode, selectedMedia?.referenceVideos]);
+  const selectedReferenceAudios = useMemo(() => {
+    const audios = selectedMedia?.referenceAudios || [];
+    return museMode ? audios : audios.filter(ref => ref.url);
+  }, [museMode, selectedMedia?.referenceAudios]);
 
   // --- Effects ---
   const folderRequestRef = useRef(0);
@@ -3568,10 +3592,10 @@ export const Gallery: React.FC<GalleryProps> = ({
               {/* Prompt */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider">{selectedMedia.imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</h4>
+                  <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider">{imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</h4>
                   <button
-                    onClick={() => handleCopyPrompt(selectedMedia.imageGenerationPrompt || selectedMedia.prompt || '')}
-                    disabled={!selectedMedia.imageGenerationPrompt && !selectedMedia.prompt}
+                    onClick={() => handleCopyPrompt(imageGenerationPrompt || selectedMedia.prompt || '')}
+                    disabled={!imageGenerationPrompt && !selectedMedia.prompt}
                     className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-semibold transition-colors ${
                       promptCopied
                         ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
@@ -3583,16 +3607,16 @@ export const Gallery: React.FC<GalleryProps> = ({
                     {promptCopied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <div className={`bg-gray-800/50 rounded-xl p-4 border border-gray-700/50 ${selectedMedia.imageGenerationPrompt ? 'max-h-80 overflow-y-auto' : ''}`}>
+                <div className={`bg-gray-800/50 rounded-xl p-4 border border-gray-700/50 ${imageGenerationPrompt ? 'max-h-80 overflow-y-auto' : ''}`}>
                   <div className="whitespace-pre-wrap break-words text-sm text-gray-300 leading-relaxed">
-                    {selectedMedia.imageGenerationPrompt || selectedMedia.prompt}
+                    {imageGenerationPrompt || selectedMedia.prompt}
                   </div>
                 </div>
               </div>
 
               <PromptPreparationDetails media={selectedMedia} />
 
-              {selectedMedia.providerExpandedPrompt && (
+              {!museMode && selectedMedia.providerExpandedPrompt && (
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <div>
@@ -3620,9 +3644,9 @@ export const Gallery: React.FC<GalleryProps> = ({
                 </div>
               )}
 
-              {selectedMedia.generationProvider && <div className="mb-4 rounded-xl border border-gray-700/50 bg-gray-800/30 p-3">
+              {selectedProvider && <div className="mb-4 rounded-xl border border-gray-700/50 bg-gray-800/30 p-3">
                 <p className="text-[10px] font-bold uppercase text-gray-500">Provider</p>
-                <p className="mt-1 text-sm text-white">{PROVIDER_LABELS[selectedMedia.generationProvider]}</p>
+                <p className="mt-1 text-sm text-white">{PROVIDER_LABELS[selectedProvider]}</p>
                 {selectedMedia.providerModel && <p className="mt-1 break-all text-xs text-gray-500">{selectedMedia.providerModel}</p>}
               </div>}
               {/* Metadata Grid */}
@@ -3634,7 +3658,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-[10px] font-bold text-gray-500 uppercase">Ratio</span>
                     </div>
                     <span className="text-sm font-semibold text-white">
-                      {selectedMedia.videoOperation === 'edit' || selectedMedia.videoOperation === 'extend' || selectedMedia.videoOperation === 'upscale'
+                      {museMode ? getGalleryMuseRatio(museMode, selectedMedia.videoAspectRatio)
+                        : selectedMedia.videoOperation === 'edit' || selectedMedia.videoOperation === 'extend' || selectedMedia.videoOperation === 'upscale'
                         ? 'Source'
                         : selectedMedia.videoAspectRatio || selectedMedia.aspectRatio || '—'}
                     </span>
@@ -3652,7 +3677,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-[10px] font-bold text-gray-500 uppercase">Duration</span>
                     </div>
                     <span className="text-sm font-semibold text-white">
-                      {selectedMedia.h3MaxMode && H3_MAX_CAPABILITIES[selectedMedia.h3MaxMode]?.duration === null
+                      {museMode ? `${selectedMedia.videoDuration ?? 5}s`
+                        : selectedMedia.h3MaxMode && H3_MAX_CAPABILITIES[selectedMedia.h3MaxMode]?.duration === null
                         ? selectedMedia.videoOutputDuration ? `${Number(selectedMedia.videoOutputDuration.toFixed(1))}s` : '—'
                         : selectedMedia.videoDuration === -1 ? 'Auto' : selectedMedia.videoDuration ? `${selectedMedia.videoDuration}s` : '—'}
                     </span>
@@ -3676,7 +3702,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                       <span className="text-[10px] font-bold text-gray-500 uppercase">Action</span>
                     </div>
                     <span className="text-sm font-semibold text-white">
-                      {selectedMedia.generationProvider === 'evolink' && selectedMedia.videoModel === 'minimax-h3'
+                      {museMode ? MUSE_VIDEO_2_MODE_LABELS[museMode]
+                        : selectedMedia.generationProvider === 'evolink' && selectedMedia.videoModel === 'minimax-h3'
                         ? selectedMedia.h3MaxMode === 'reference_to_video' ? 'Reference to Video' : selectedMedia.h3MaxMode === 'image_to_video' ? 'Image to Video' : 'Text to Video'
                         : selectedMedia.videoModel === 'magi-2'
                           ? selectedMedia.magi2Mode === 'image_to_video' ? 'First / last frames' : selectedMedia.magi2Mode === 'reference_to_video' ? 'Reference to Video' : 'Text to Video'
@@ -3708,10 +3735,10 @@ export const Gallery: React.FC<GalleryProps> = ({
                                       : 'Generate'}
                     </span>
                   </div>
-                  {(selectedMedia.videoModel === 'magi-2' || selectedMedia.videoModel === HAPPY_WAN_MODEL) && (
+                  {(museMode || selectedMedia.videoModel === 'magi-2' || selectedMedia.videoModel === HAPPY_WAN_MODEL) && (
                     <div className="bg-gray-800/30 rounded-lg p-3 border border-gray-700/30">
                       <div className="mb-1 text-[10px] font-bold text-gray-500 uppercase">Generated audio</div>
-                      <span className="text-sm font-semibold text-white">{selectedMedia.audioEnabled === false ? 'Off' : 'On'}</span>
+                      <span className="text-sm font-semibold text-white">{museMode ? 'On (synchronized)' : selectedMedia.audioEnabled === false ? 'Off' : 'On'}</span>
                     </div>
                   )}
                   {selectedMedia.generationProvider === 'fal' && isStoredFalSeedanceModel(selectedMedia.videoModel) && selectedMedia.falSeedanceOptions && (
@@ -3728,23 +3755,21 @@ export const Gallery: React.FC<GalleryProps> = ({
                       {selectedMedia.falSeedanceResult.lastFrameUrl && <LastFramePreview source={selectedMedia.falSeedanceResult.lastFrameUrl} />}
                     </div>
                   )}
-                  {selectedMedia.generationCost && (
+                  {(selectedVideoCost || museMode) && (
                     <div className="bg-gray-800/30 rounded-lg p-3 border border-gray-700/30">
                       <div className="flex items-center gap-2 mb-1">
                         <span className="text-[10px] font-bold text-gray-500 uppercase">
-                          {selectedMedia.generationCost.source === 'provider_actual' ? 'Actual Cost' : 'Est. Cost'}
+                          {selectedVideoCost?.source === 'provider_actual' ? 'Actual Cost' : 'Est. Cost'}
                         </span>
                       </div>
                       <div className="flex flex-col">
                         <span className="text-sm font-semibold text-green-400">
-                          ${selectedMedia.generationCost.usd.toFixed(
-                            selectedMedia.generationCost.source === 'provider_actual' || selectedMedia.videoModel === 'minimax-h3'
-                              ? 4
-                              : 3
-                          )}
+                          {selectedVideoCost ? `$${selectedVideoCost.usd.toFixed(
+                            selectedVideoCost.source === 'provider_actual' || selectedMedia.videoModel === 'minimax-h3' || museMode ? 4 : 3
+                          )}` : 'Unavailable'}
                         </span>
-                        {selectedMedia.generationCost.credits != null && (
-                          <span className="text-xs text-gray-500">{selectedMedia.generationCost.credits.toFixed(1)} credits</span>
+                        {selectedVideoCost?.credits != null && (
+                          <span className="text-xs text-gray-500">{selectedVideoCost.credits.toFixed(1)} credits</span>
                         )}
                       </div>
                     </div>
@@ -3870,12 +3895,18 @@ export const Gallery: React.FC<GalleryProps> = ({
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {selectedReferenceImages.map((ref, idx) => {
+                      const museLabel = museMode === 'image_to_video' ? 'First frame' : museMode ? `@Image${idx + 1}` : undefined;
+                      if (!ref.data) return (
+                        <div key={idx} className="grid aspect-square place-content-center rounded-lg border border-gray-700 bg-black/50 text-center text-xs text-gray-400">
+                          {museLabel}<br />Unavailable
+                        </div>
+                      );
                       const markerBadges: { label: string; className: string }[] = [];
                       const person = selectedPersonGroups.find(group => group.id === getPersonId(ref));
                       const isEditSource = ref === selectedEditSourceReference;
-                      markerBadges.push({ label: isEditSource ? 'Edit source' : person?.label || 'Ref', className: isEditSource ? 'bg-lime-400/90 text-black' : person ? 'text-black' : 'bg-gray-700 text-gray-100' });
+                      markerBadges.push({ label: museLabel || (isEditSource ? 'Edit source' : person?.label || 'Ref'), className: isEditSource ? 'bg-lime-400/90 text-black' : person ? 'text-black' : 'bg-gray-700 text-gray-100' });
 
-                      if (ref.isDraftImage) {
+                      if (!museMode && ref.isDraftImage) {
                         markerBadges.push({
                           label: 'Draft',
                           className: 'bg-violet-500 text-white'
@@ -3887,7 +3918,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           key={idx}
                           role="button"
                           tabIndex={0}
-                          aria-label={isEditSource ? 'Preview edit source reference' : `Preview reference photo ${idx + 1}`}
+                          aria-label={museLabel ? `Preview ${museLabel}` : isEditSource ? 'Preview edit source reference' : `Preview reference photo ${idx + 1}`}
                           className="aspect-square rounded-lg border border-gray-700 overflow-hidden bg-black/50 relative isolate group cursor-pointer"
                           onClick={e => openRefPreview(ref, e.currentTarget)}
                           onKeyDown={e => {
@@ -3896,7 +3927,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                             openRefPreview(ref, e.currentTarget);
                           }}
                         >
-                          <img src={ref.data} alt={isEditSource ? 'Edit source reference' : 'Reference image'} className="w-full h-full object-cover" />
+                          <img src={ref.data} alt={museLabel || (isEditSource ? 'Edit source reference' : 'Reference image')} className="w-full h-full object-cover" />
 
                           <div className="absolute top-1 left-1 right-1 flex flex-col items-start gap-1 z-20 pointer-events-none">
                             {markerBadges.map((badge, badgeIndex) => (
@@ -3926,26 +3957,28 @@ export const Gallery: React.FC<GalleryProps> = ({
                     <Video className="w-3.5 h-3.5 text-violet-400" />
                     <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Video References ({selectedReferenceVideos.length})</span>
                   </div>
+                  {museMode === 'continue_video' && <p className="mb-3 text-xs text-gray-400">Only the new clip is returned. The cost includes up to the last 30s of the previous video.</p>}
+                  {museMode === 'video_to_video' && <p className="mb-3 text-xs text-gray-400">The cost includes all source videos and the generated clip.</p>}
                   <div className="space-y-3">
-                    {selectedReferenceVideos.map((ref, idx) => (
-                      <div key={`${ref.id}-${idx}`} className="rounded-lg border border-gray-700 overflow-hidden bg-black/50">
-                        <div className="aspect-video bg-black">
-                          <video
-                            src={ref.url}
-                            controls
-                            muted
-                            preload="metadata"
-                            className="w-full h-full object-contain"
-                          />
+                    {selectedReferenceVideos.map((ref, idx) => {
+                      const label = museMode === 'continue_video' ? 'Previous video' : museMode === 'video_to_video' ? `@Video${idx + 1}`
+                        : ref.isContinuation ? 'Continuation' : 'Reference';
+                      return (
+                        <div key={`${ref.id}-${idx}`} className="rounded-lg border border-gray-700 overflow-hidden bg-black/50">
+                          {ref.url ? (
+                            <div className="aspect-video bg-black">
+                              <video src={ref.url} aria-label={label} controls muted preload="metadata" className="w-full h-full object-contain" />
+                            </div>
+                          ) : <p className="p-3 text-xs text-gray-400">Preview unavailable</p>}
+                          <div className="flex items-center justify-between px-3 py-2 bg-gray-900/80">
+                            <span className={`text-[10px] font-bold text-gray-400 ${museMode ? '' : 'uppercase'}`}>{label}</span>
+                            <span className="text-[10px] text-gray-500">
+                              {museMode && ref.duration != null && ref.duration > 0 && `${Number(ref.duration.toFixed(2))}s · `}{ref.mimeType || 'video/mp4'}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between px-3 py-2 bg-gray-900/80">
-                          <span className="text-[10px] font-bold text-gray-400 uppercase">
-                            {ref.isContinuation ? 'Continuation' : 'Reference'}
-                          </span>
-                          <span className="text-[10px] text-gray-500">{ref.mimeType || 'video/mp4'}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -3956,16 +3989,21 @@ export const Gallery: React.FC<GalleryProps> = ({
                     <Volume2 className="w-3.5 h-3.5 text-violet-400" />
                     <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Audio References ({selectedReferenceAudios.length})</span>
                   </div>
+                  {museMode && <p className="mb-3 text-xs text-gray-400">Only the first 30s of each audio reference are used.</p>}
                   <div className="space-y-2">
-                    {selectedReferenceAudios.map((ref, idx) => (
-                      <div key={`${ref.id}-${idx}`} className="rounded-lg border border-gray-700 bg-gray-900/50 p-3">
-                        <div className="flex items-center justify-between gap-3 mb-2">
-                          <span className="text-xs font-semibold text-gray-300 truncate">{ref.name || `Audio ${idx + 1}`}</span>
-                          <span className="text-[10px] text-gray-500 shrink-0">{ref.mimeType || 'audio'}</span>
+                    {selectedReferenceAudios.map((ref, idx) => {
+                      const label = museMode ? `@Audio${idx + 1}${ref.name ? ` · ${ref.name}` : ''}` : ref.name || `Audio ${idx + 1}`;
+                      return (
+                        <div key={`${ref.id}-${idx}`} className="rounded-lg border border-gray-700 bg-gray-900/50 p-3">
+                          <div className="flex items-center justify-between gap-3 mb-2">
+                            <span className="text-xs font-semibold text-gray-300 truncate">{label}</span>
+                            <span className="text-[10px] text-gray-500 shrink-0">{ref.mimeType || 'audio'}</span>
+                          </div>
+                          {ref.url ? <audio src={ref.url} aria-label={label} controls className="w-full h-8" />
+                            : <p className="text-xs text-gray-400">Preview unavailable</p>}
                         </div>
-                        <audio src={ref.url} controls className="w-full h-8" />
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

@@ -10,6 +10,7 @@ import { buildMagi2Input, isMagi2PublicUrl, MAGI2_MODEL, MAGI2_ENDPOINTS, MAGI2_
 import { getMagi2Error, getMagi2Images, getMagi2Prompt, isWorkspaceMediaUrl } from '../lib/video/magi2Config';
 import { buildOmniInput, estimateOmniCost, getOmniConfigError, getOmniFrames, getOmniMode, normalizeOmniPrompt, OMNI_MODEL, OMNI_QUEUE_APP, toOmniResolution, type OmniMode, type OmniRequestBody } from '../lib/video/omniFlash';
 import { buildHappyWanInput, DEFAULT_HAPPY_WAN_OPTIONS, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
+import { buildMuseVideo2Input, estimateMuseVideo2Cost, getMuseVideo2AspectRatios, getMuseVideo2ConfigError, getMuseVideo2DurationError, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODEL, MUSE_VIDEO_2_QUEUE_APP, normalizeMuseVideo2Prompt, type MuseVideo2Mode, type MuseVideo2RequestBody } from '../lib/video/museVideo2';
 import { getPersonGroups, buildPersonIdentityContract } from '../lib/references/personReferences';
 import { getMultilineQuotedPromptPattern } from '../lib/references/referenceTokens';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, DEFAULT_VIDEO_MODEL, VideoAspectRatio, VideoQuality, VideoCost, VideoModelId, VideoOperation, H3GenerationMode, estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../types';
@@ -39,7 +40,7 @@ const VIDEO_QUALITY_PIXEL_BUDGET: Record<SeedanceVideoQuality, number> = {
   '4K': 3840 * 2160,
 };
 
-type EvoMode = H3GenerationMode | H3MaxMode | OmniMode | HappyWanMode | SeedanceMode;
+type EvoMode = H3GenerationMode | H3MaxMode | OmniMode | HappyWanMode | MuseVideo2Mode | SeedanceMode;
 
 class TerminalVideoTaskError extends Error {
   constructor(message: string) {
@@ -941,7 +942,7 @@ const createOmniVideoTask = async (config: GenerationConfig, initiatingUserId?: 
 const mediaExtension = (mime: string, kind: 'video' | 'audio') => kind === 'video'
   ? /quicktime|mov/i.test(mime) ? 'mov' : 'mp4'
   : /mpeg|mp3/i.test(mime) ? 'mp3' : 'wav';
-type PreparedHappyWanClipInput<T extends ReferenceVideo | ReferenceAudio> = {
+type PreparedFalClip<T extends ReferenceVideo | ReferenceAudio> = {
   ref: T;
   label: string;
   url: string;
@@ -951,10 +952,9 @@ type PreparedHappyWanClipInput<T extends ReferenceVideo | ReferenceAudio> = {
   blob?: Blob;
 };
 
-const inspectHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
-  ref: T, index: number, kind: 'video' | 'audio',
-): Promise<PreparedHappyWanClipInput<T>> => {
-  const label = `Happy Wan ${kind} ${index + 1}`;
+const inspectFalClip = async <T extends ReferenceVideo | ReferenceAudio>(
+  ref: T, kind: 'video' | 'audio', label: string, maxMB: number, allowedMime: RegExp,
+): Promise<PreparedFalClip<T>> => {
   let { url, size, mimeType } = ref;
   mimeType = (mimeType || '').split(';')[0].trim().toLowerCase();
   let blob: Blob | undefined;
@@ -967,29 +967,37 @@ const inspectHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
     if (!response.ok) throw new Error(`Could not read ${label}.`);
     blob = await response.blob();
     size = blob.size;
-    const maxMB = kind === 'video' ? HAPPY_WAN_LIMITS.videoMaxMB : HAPPY_WAN_LIMITS.audioMaxMB;
     if (!size || size > maxMB * 1024 * 1024) throw new Error(`${label} must be nonempty and no larger than ${maxMB} MB.`);
     if (blob.type && blob.type !== 'application/octet-stream') mimeType = blob.type.split(';')[0].trim().toLowerCase();
-    if (!HAPPY_WAN_CLIP_MIME[kind].test(mimeType)) throw new Error(`Unsupported ${label} format: ${mimeType}.`);
+    if (!allowedMime.test(mimeType)) throw new Error(`Unsupported ${label} format: ${mimeType}.`);
   }
   const storedDuration = getKnownVideoDuration(ref.duration) ?? null;
   const duration = storedDuration ?? await getMediaDuration(url, kind);
   if (duration == null || !Number.isFinite(duration) || duration <= 0) {
     throw new Error(`Could not measure ${label}. Reattach it before generating.`);
   }
-  if (duration < HAPPY_WAN_LIMITS.clipMinSeconds || duration > HAPPY_WAN_LIMITS.clipMaxSeconds) {
-    throw new Error(`Each reference ${kind === 'video' ? 'video' : 'audio clip'} must be ${HAPPY_WAN_LIMITS.clipMinSeconds}–${HAPPY_WAN_LIMITS.clipMaxSeconds} seconds.`);
-  }
   return { ref, label, url, mimeType, duration, size, blob };
 };
 
-const uploadHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
-  clip: PreparedHappyWanClipInput<T>, kind: 'video' | 'audio', expectedUserId: string,
+const inspectHappyWanClip = async <T extends ReferenceVideo | ReferenceAudio>(
+  ref: T, index: number, kind: 'video' | 'audio',
+) => {
+  const maxMB = kind === 'video' ? HAPPY_WAN_LIMITS.videoMaxMB : HAPPY_WAN_LIMITS.audioMaxMB;
+  const clip = await inspectFalClip(ref, kind, `Happy Wan ${kind} ${index + 1}`, maxMB, HAPPY_WAN_CLIP_MIME[kind]);
+  if (clip.duration < HAPPY_WAN_LIMITS.clipMinSeconds || clip.duration > HAPPY_WAN_LIMITS.clipMaxSeconds) {
+    throw new Error(`Each reference ${kind === 'video' ? 'video' : 'audio clip'} must be ${HAPPY_WAN_LIMITS.clipMinSeconds}–${HAPPY_WAN_LIMITS.clipMaxSeconds} seconds.`);
+  }
+  return clip;
+};
+
+const uploadFalClip = async <T extends ReferenceVideo | ReferenceAudio>(
+  clip: PreparedFalClip<T>, kind: 'video' | 'audio', expectedUserId: string, prefix: string,
 ): Promise<T & { url: string; mimeType: string; duration: number; size?: number }> => {
   let { url } = clip;
   if (clip.blob) {
     const upload = kind === 'video' ? uploadVideoBlobToPublicUrl : uploadBlobToPublicUrl;
-    url = await upload(clip.blob, clip.mimeType, `happy_wan_${kind}`, mediaExtension(clip.mimeType, kind), { expectedUserId }) || '';
+    const extension = /^audio\/(?:x-)?(flac|aiff?)$/.exec(clip.mimeType)?.[1] ?? mediaExtension(clip.mimeType, kind);
+    url = await upload(clip.blob, clip.mimeType, `${prefix}_${kind}`, extension, { expectedUserId }) || '';
   }
   if (!url || !isHttpUrl(url)) throw new Error(`Restore ${clip.label} before generating.`);
   return { ...clip.ref, url, mimeType: clip.mimeType, duration: clip.duration, size: clip.size };
@@ -1027,8 +1035,8 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
       if (!url || !isHttpUrl(url)) throw new Error(`Happy Wan reference image ${index + 1} could not be loaded. Attach it again.`);
       return { ...image, data: url };
     })),
-    Promise.all(inspectedVideos.map(clip => uploadHappyWanClip(clip, 'video', initiatingUserId))),
-    Promise.all(inspectedAudios.map(clip => uploadHappyWanClip(clip, 'audio', initiatingUserId))),
+    Promise.all(inspectedVideos.map(clip => uploadFalClip(clip, 'video', initiatingUserId, 'happy_wan'))),
+    Promise.all(inspectedAudios.map(clip => uploadFalClip(clip, 'audio', initiatingUserId, 'happy_wan'))),
   ]);
   const resolved = { ...config, referenceImages, referenceVideos, referenceAudios };
   const frames = getHappyWanFrames(referenceImages);
@@ -1074,6 +1082,56 @@ const createHappyWanVideoTask = async (config: GenerationConfig, initiatingUserI
   };
 };
 
+
+/** Muse conditions on the original clips, including the tail of a continuation.
+ * Keep source lengths for billing; never extract frames or trim the saved media. */
+const createMuseVideo2Task = async (config: GenerationConfig, owner?: string, context?: VideoSubmissionContext) => {
+  assertVideoOwner(owner);
+  const error = getMuseVideo2ConfigError(config);
+  if (error) throw new Error(error);
+  const { museVideo2Mode: mode = 'text_to_video', referenceImages: images, referenceVideos: videos = [], referenceAudios: audios = [] } = config;
+  const prompt = normalizeMuseVideo2Prompt(config.prompt, mode, images, videos, audios);
+  const [videoClips, audioClips] = await Promise.all([
+    Promise.all(videos.map((ref, i) => inspectFalClip(ref, 'video', `Muse Video 2 video ${i + 1}`, MAX_VIDEO_UPLOAD_MB, /^video\/[\w.+-]+$/))),
+    Promise.all(audios.map((ref, i) => inspectFalClip(ref, 'audio', `Muse Video 2 audio ${i + 1}`, MAX_VIDEO_UPLOAD_MB, /^audio\/[\w.+-]+$/))),
+  ]);
+  const videoDurations = videoClips.length ? videoClips.map(clip => clip.duration) : undefined;
+  if (videoDurations) {
+    const durationError = getMuseVideo2DurationError(mode, videoDurations);
+    if (durationError) throw new Error(durationError);
+  }
+
+  const [referenceImages, referenceVideos, referenceAudios] = await Promise.all([
+    Promise.all(images.map(async (image, i) => {
+      const encodedType = /^data:(image\/[\w.+-]+);base64,/i.exec(image.data)?.[1];
+      if (/^data:/i.test(image.data) && !encodedType) throw new Error(`Muse Video 2 image ${i + 1} must be an encoded image.`);
+      const source = encodedType && encodedType !== image.mimeType ? { ...image, mimeType: encodedType } : image;
+      const data = await resolveImageUrl(source, owner);
+      if (!data || !isHttpUrl(data)) throw new Error(`Restore Muse Video 2 image ${i + 1} before generating.`);
+      return { ...source, data };
+    })),
+    Promise.all(videoClips.map(clip => uploadFalClip(clip, 'video', owner, 'muse_video_2'))),
+    Promise.all(audioClips.map(clip => uploadFalClip(clip, 'audio', owner, 'muse_video_2'))),
+  ]);
+  const refs = { referenceImages, referenceVideos, referenceAudios };
+  const duration = config.videoDuration ?? 5;
+  const body: MuseVideo2RequestBody = {
+    videoModel: MUSE_VIDEO_2_MODEL, mode, prompt, duration, resolution: config.videoQuality ?? '720p',
+    aspectRatio: config.videoAspectRatio ?? getMuseVideo2AspectRatios(mode)[0],
+    ...(referenceImages.length ? { imageUrls: referenceImages.map(image => image.data) } : {}),
+    ...(videoDurations ? { videoUrls: referenceVideos.map(video => video.url), videoDurations } : {}),
+    ...(referenceAudios.length ? { audioUrls: referenceAudios.map(audio => audio.url) } : {}),
+  };
+  // Desktop replaces its private workspace URLs before running this validator.
+  if (!usesDesktopMedia(refs)) buildMuseVideo2Input(body);
+  const cost = estimateMuseVideo2Cost({ museVideo2Mode: mode, videoDuration: duration, referenceVideos });
+  const accepted = await submitVideo('/api/fal-h3-video', body, refs, owner, context);
+  return {
+    ...accepted, provider: 'fal' as const, mode, cost: cost ?? undefined, ...refs,
+    endpoint: accepted.endpoint || MUSE_VIDEO_2_ENDPOINTS[mode],
+    queueEndpoint: accepted.queueEndpoint || MUSE_VIDEO_2_QUEUE_APP,
+  };
+};
 
 /** Both owned EvoLink routes upload native clips without rewriting their content. */
 async function prepareEvoClip<T extends ReferenceVideo | ReferenceAudio>(
@@ -1343,6 +1401,10 @@ export const createVideoTask = async (
   if (videoModel === OMNI_MODEL) return createOmniVideoTask(config, initiatingUserId, context);
   if (videoModel === MAGI2_MODEL) return createMagi2VideoTask(config, initiatingUserId, context);
   if (videoModel === HAPPY_WAN_MODEL) return createHappyWanVideoTask(config, initiatingUserId, context);
+  if (videoModel === MUSE_VIDEO_2_MODEL) {
+    if (selectedProvider !== 'fal') throw new Error('Muse Video 2 requires fal.');
+    return createMuseVideo2Task(config, initiatingUserId, context);
+  }
   if (!isSeedanceModel(videoModel)) throw new Error('Unsupported video model.');
   if (selectedProvider === 'fal') return createFalSeedanceTask(config, videoModel, initiatingUserId, context);
   if (selectedProvider === 'evolink') {
@@ -1554,13 +1616,14 @@ export const pollVideoTask = async (
   expectedUserId?: string,
 ): Promise<VideoTaskResult> => {
   let initiatingUserId = expectedUserId;
-  const isFalVideo = provider ? provider === 'fal' : !endpoint?.startsWith('evolink/') && (videoModel === 'minimax-h3' || videoModel === OMNI_MODEL || videoModel === HAPPY_WAN_MODEL);
-  const effectiveQueueEndpoint = queueEndpoint || endpoint || (videoModel === OMNI_MODEL ? OMNI_QUEUE_APP : videoModel === HAPPY_WAN_MODEL ? HAPPY_WAN_QUEUE_APP : undefined);
+  const isMuse = videoModel === MUSE_VIDEO_2_MODEL;
+  const isFalVideo = isMuse || (provider ? provider === 'fal' : !endpoint?.startsWith('evolink/') && (videoModel === 'minimax-h3' || videoModel === OMNI_MODEL || videoModel === HAPPY_WAN_MODEL));
+  const effectiveQueueEndpoint = queueEndpoint || endpoint || (isMuse ? MUSE_VIDEO_2_QUEUE_APP : videoModel === OMNI_MODEL ? OMNI_QUEUE_APP : videoModel === HAPPY_WAN_MODEL ? HAPPY_WAN_QUEUE_APP : undefined);
   const isH3Max = isFalVideo && (
     endpoint?.startsWith('minimax/h3-max/') === true
     || effectiveQueueEndpoint === 'minimax/h3-max'
   );
-  const routed = taskId.startsWith('bs_fal_') || taskId.startsWith('bs_openrouter_');
+  const routed = !isMuse && (taskId.startsWith('bs_fal_') || taskId.startsWith('bs_openrouter_'));
   const providerName = videoProviderName(taskId, isFalVideo, provider);
   const statusUrl = routed ? `/api/seedance-video?taskId=${encodeURIComponent(taskId)}` : isFalVideo
     ? `/api/fal-h3-video?requestId=${encodeURIComponent(taskId)}${effectiveQueueEndpoint ? `&endpoint=${encodeURIComponent(effectiveQueueEndpoint)}` : ''}`
@@ -1611,7 +1674,7 @@ export const pollVideoTask = async (
           throw new Error('Video generation completed without a usable output URL');
         }
         const actualCostUsd = parseVideoActualCostUsd(data.actualCostUsd);
-        const expandedPrompt = typeof data.expandedPrompt === 'string' && data.expandedPrompt.trim().length > 0
+        const expandedPrompt = !isMuse && typeof data.expandedPrompt === 'string' && data.expandedPrompt.trim().length > 0
           ? data.expandedPrompt.trim()
           : undefined;
         let duration = typeof data.duration === 'number' && Number.isFinite(data.duration) && data.duration > 0 ? data.duration : undefined;
@@ -1624,7 +1687,7 @@ export const pollVideoTask = async (
           urls: output,
           actualCostUsd,
           ...(!routed && !isFalVideo ? { reservedCost: readEvoReservation(data.usage?.credits_reserved) } : {}),
-          ...(taskId.startsWith('bs_fal_') ? { falSeedanceResult: {
+          ...(routed && taskId.startsWith('bs_fal_') ? { falSeedanceResult: {
             seed: Number.isSafeInteger(data.seed) ? data.seed : undefined, draftId: typeof data.draftId === 'string' ? data.draftId : undefined,
             lastFrameUrl: typeof data.lastFrameUrl === 'string' && /^https:\/\//i.test(data.lastFrameUrl) ? data.lastFrameUrl : undefined,
           } } : {}),
@@ -1679,6 +1742,7 @@ export const logVideoUsage = (prompt: string, count: number, config: GenerationC
     0,
   );
   const evoH3 = videoModel === EVO_H3_MODEL && config.videoProvider === 'evolink';
+  const isMuse = videoModel === MUSE_VIDEO_2_MODEL;
   const usageModel = videoModel === MAGI2_MODEL && (mode === 'text_only' || mode === 'image_to_video' || mode === 'reference_to_video')
     ? MAGI2_ENDPOINTS[mode]
     : evoH3 && (mode === 'text_to_video' || mode === 'image_to_video' || mode === 'reference_to_video')
@@ -1687,11 +1751,12 @@ export const logVideoUsage = (prompt: string, count: number, config: GenerationC
         ? `${HAPPY_WAN_MODEL}-prime-${mode.replace(/_/g, '-')}`
         : videoModel + '-' + mode.replace(/_/g, '-');
   logUsage('video_generate', usageModel, prompt, count, {
-    videoProvider: config.videoProvider,
+    videoProvider: isMuse ? 'fal' : config.videoProvider,
     estimatedCost: cost?.usd ?? null,
-    videoQuality: config.videoQuality,
-    videoDuration: config.videoDuration,
-    audioEnabled: evoH3 ? undefined : config.audioEnabled !== false,
+    videoQuality: isMuse ? '720p' : config.videoQuality,
+    videoDuration: isMuse ? config.videoDuration ?? 5 : config.videoDuration,
+    audioEnabled: evoH3 ? undefined : isMuse || config.audioEnabled !== false,
+    ...(isMuse ? { museVideo2Mode: mode } : {}),
     referenceImageCount: config.referenceImages.length,
     referenceVideoCount: (config.referenceVideos || []).length,
     referenceVideoDuration,

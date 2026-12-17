@@ -7,6 +7,7 @@ import { SEEDREAM_ENDPOINTS } from '../src/lib/images/seedream55.js';
 import { NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/images/nanoBanana3.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
+import { MUSE_VIDEO_2_ENDPOINTS } from '../src/lib/video/museVideo2.js';
 import { FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
 
 const EVOLINK_BASE = 'https://api.evolink.ai';
@@ -37,6 +38,7 @@ const FAL_VIDEO_ENDPOINTS = new Set([
   ...Object.values(H3_MAX_ENDPOINTS),
   ...Object.values(OMNI_ENDPOINTS),
   ...HAPPY_WAN_ALL_ENDPOINTS,
+  ...Object.values(MUSE_VIDEO_2_ENDPOINTS),
   // Historical billing reconciliation for retired Seedance 2.0 routes.
   'bytedance/seedance-2.0/text-to-video',
   'bytedance/seedance-2.0/image-to-video',

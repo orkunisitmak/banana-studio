@@ -27,7 +27,7 @@ Mevcut sürüm **v0.1.2**, gereken sistem **macOS 13.5 veya sonrası**. Çalış
 3. Anahtarı ilgili kutuya yapıştır ve **Save** seç. Anahtarı üretim promptuna yazma.
 4. **AI settings → Provider routing** içinde kullanacağın her model için anahtarını kaydettiğin sağlayıcıyı seç. Görsel ve metin modellerinin rotaları ayrıdır.
 
-[Güncel model listesini](models.md) içeren paketlerde tek bir fal.ai anahtarı, varsayılan rotalarda görsel ve yaratıcı metin üretimine yeter. MAGI-2 için EvoLink gerekir. Kurduğun pakette modeller farklıysa o sürümün yayın notlarını kontrol et.
+[Güncel model listesini](models.md) içeren paketlerde tek bir fal.ai anahtarı, MAGI-2 dışındaki varsayılan görsel, yaratıcı metin ve video rotalarına yeter. MAGI-2 için EvoLink gerekir. **Muse Video 2** yalnızca fal.ai üzerinden çalışır. Kurduğun pakette modeller farklıysa o sürümün yayın notlarını kontrol et.
 
 Görsel **Enhance** (galeri dahil), video **Enhance** ve **Brainstorm** varsayılan olarak **GPT-6.3 Astra / High** kullanır. Yalnızca OpenAI ile görsel üretip bu araçları kullanacaksan Sunburst ve Astra için OpenAI rotasını ayrı ayrı seç. GPT-6.2 Sol gibi başka bir metin modeli kullanmak istersen onun rotasını ayarla ve **AI Text Model** bölümünde ilgili araç için o modeli seç. Promptu doğrudan da yazabilirsin.
 

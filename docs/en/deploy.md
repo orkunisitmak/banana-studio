@@ -36,7 +36,7 @@ Use an empty project reserved for this application. The baseline creates tables 
 
 1. Open [the baseline SQL file](../../supabase/migrations/20261019123903_banana_studio_baseline.sql). On GitHub, use **Raw** or the copy button to copy the **entire file**.
 2. In your new Supabase project, open **SQL Editor → New query**.
-3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order, including the GPT-6.3 Astra migration for text model and provider preferences. For an existing installation, apply only the migrations not already installed.
+3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order. Include the [GPT-6.3 Astra migration](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) for text model and provider preferences and the [Muse Video 2 migration](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) for saving its provider preference. For an existing installation, apply only the migrations not already installed.
 4. In **Table Editor**, check for tables such as `profiles`, `generations`, `folders` and `authorized_emails`.
 5. In **Storage**, confirm the `media` bucket is **private**. The [image output access migration](../../supabase/migrations/20261128121000_image_output_access.sql) grants access to server-saved results, including GIF/SVG and Seedream outputs; do not make the bucket public to work around a missing migration. Serve user media from a separate storage origin that does not receive application cookies.
 
@@ -67,7 +67,7 @@ An environment variable is a named setting supplied to the application by Vercel
 | `SUPABASE_PUBLISHABLE_KEY` | Your project's publishable key; a legacy `anon` key is also accepted | Yes |
 | `SUPABASE_SERVICE_ROLE_KEY` | Your Supabase backend credential: a server secret key or legacy `service_role` key; this is the app's existing variable name | Yes, for server-owned jobs and tasks |
 | `CRON_SECRET` | A fresh random secret, preferably at least 32 characters, generated with your password manager | Yes |
-| `FAL_KEY` | fal.ai key | Default image, creative text and video routes except MAGI-2; some video preprocessing |
+| `FAL_KEY` | fal.ai key | Required for Muse Video 2 (fal.ai only); covers default image, creative text and video routes (except MAGI-2) and some video preprocessing |
 | `EVOLINK_API_KEY` | EvoLink key | Required for MAGI-2; alternative for Seedance, H3 Max and creative text |
 | `OPENAI_API_KEY` | OpenAI key | Direct route for Sunburst images, GPT-6.3 Astra and GPT-6.2 Sol |
 | `OPENROUTER_API_KEY` | OpenRouter key | Alternative for supported images, creative text and Seedance modes |

@@ -6,6 +6,9 @@ import { NANO_BANANA_3_MODEL, type NanoBanana3Options, type NanoBanana3Result } 
 import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.js';
 export { MAGI2_MODEL, type Magi2Mode };
 export { MAGI2_ENDPOINTS } from './lib/video/magi2.js';
+import { getMuseVideo2AspectRatios, MUSE_VIDEO_2_MODEL, type MuseVideo2Mode } from './lib/video/museVideo2.js';
+export { MUSE_VIDEO_2_MODEL, type MuseVideo2Mode };
+export { MUSE_VIDEO_2_ENDPOINTS } from './lib/video/museVideo2.js';
 import { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier } from './lib/video/happyWan.js';
 export { HAPPY_WAN_MODEL, type HappyWanOptions, type HappyWanTier };
 export { HAPPY_WAN_ALL_ENDPOINTS, HAPPY_WAN_ENDPOINTS, HAPPY_WAN_PRIME_ENDPOINTS } from './lib/video/happyWan.js';
@@ -40,7 +43,7 @@ export type GenerationMode = 'image' | 'video';
 export type MediaType = 'image' | 'video';
 export type SeedanceVideoModelId = 'seedance-2.5';
 /** Retired model IDs remain readable in historical gallery rows. */
-export type VideoModelId = SeedanceVideoModelId | typeof RETIRED_SEEDANCE_20_MODEL | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL;
+export type VideoModelId = SeedanceVideoModelId | typeof RETIRED_SEEDANCE_20_MODEL | 'minimax-h3' | 'gemini-omni-1.2-flash' | typeof MAGI2_MODEL | typeof HAPPY_WAN_MODEL | typeof MUSE_VIDEO_2_MODEL;
 export interface FalSeedanceOptions {
   draft?: boolean;
   bitrateMode?: 'standard' | 'high';
@@ -102,6 +105,7 @@ export const VIDEO_MODEL_OPTIONS: { label: string; value: VideoModelId }[] = [
   { label: 'Gemini Omni 1.2 Flash', value: 'gemini-omni-1.2-flash' },
   { label: 'MAGI-2', value: MAGI2_MODEL },
   { label: 'Happy Wan', value: HAPPY_WAN_MODEL },
+  { label: 'Muse Video 2', value: MUSE_VIDEO_2_MODEL },
 ];
 
 /** Resolve new drafts without relabeling or rewriting saved generations. */
@@ -543,6 +547,7 @@ export interface GenerationConfig {
   videoModel: VideoModelId;
   falSeedanceOptions?: FalSeedanceOptions;
   magi2Mode?: Magi2Mode;
+  museVideo2Mode?: MuseVideo2Mode;
   happyWanOptions?: Partial<HappyWanOptions>;
   h3MaxMode?: H3MaxSelection;
   h3MaxOptions?: Partial<H3MaxOptions>;
@@ -561,12 +566,16 @@ export const getVideoPromptIntent = (
   : config.videoOperation || 'generate';
 
 export const getVideoEnhancementReferenceKey = (
-  config: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoDuration'> & Partial<Pick<GenerationConfig, 'videoModel' | 'magi2Mode' | 'audioEnabled' | 'videoProvider' | 'videoAspectRatio'>>,
+  config: Pick<GenerationConfig, 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoDuration'> & Partial<Pick<GenerationConfig, 'videoModel' | 'magi2Mode' | 'museVideo2Mode' | 'audioEnabled' | 'videoProvider' | 'videoAspectRatio'>>,
 ): string => JSON.stringify({
   duration: config.videoDuration,
   ...(config.videoModel === MAGI2_MODEL ? {
     magi2Mode: config.magi2Mode ?? 'text_only', generateAudio: config.audioEnabled !== false,
     aspectRatio: config.videoAspectRatio ?? getMagi2AspectRatios(config.magi2Mode ?? 'text_only')[0],
+  } : {}),
+  ...(config.videoModel === MUSE_VIDEO_2_MODEL ? {
+    museVideo2Mode: config.museVideo2Mode ?? 'text_to_video',
+    aspectRatio: config.videoAspectRatio ?? getMuseVideo2AspectRatios(config.museVideo2Mode ?? 'text_to_video')[0],
   } : {}),
   ...(config.videoModel === HAPPY_WAN_MODEL ? { audioEnabled: config.audioEnabled !== false, aspectRatio: config.videoAspectRatio } : {}),
   ...(config.videoModel === 'minimax-h3' && config.videoProvider === 'evolink' ? { provider: 'evolink' } : {}),
@@ -671,6 +680,7 @@ export interface GeneratedMedia {
   falSeedanceOptions?: FalSeedanceOptions;
   falSeedanceResult?: { seed?: number; draftId?: string; lastFrameUrl?: string };
   magi2Mode?: Magi2Mode;
+  museVideo2Mode?: MuseVideo2Mode;
   happyWanOptions?: Partial<HappyWanOptions>;
   videoOperation?: VideoOperation;
   videoAspectRatio?: VideoAspectRatio;

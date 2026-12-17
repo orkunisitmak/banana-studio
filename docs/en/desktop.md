@@ -27,7 +27,7 @@ The current release is **v0.1.2** and requires **macOS 13.5 or later**. It inclu
 3. Paste it into the matching field and select **Save**. Do not paste API keys into the generation prompt.
 4. In **AI settings → Provider routing**, match each model you use to a saved provider, including any text models for Enhance or Brainstorm.
 
-On builds with the [current catalog](models.md), one fal.ai key covers image generation and creative text on their default routes. MAGI-2 requires EvoLink. **Image Enhance**, **Video Enhance** and **Brainstorm** default to **GPT-6.3 Astra / High**. You can choose a different model for each or skip these tools and write prompts directly.
+On builds with the [current catalog](models.md), one fal.ai key covers the default image, creative text and video routes except MAGI-2, which requires EvoLink. **Muse Video 2** works only through fal.ai. **Image Enhance**, **Video Enhance** and **Brainstorm** default to **GPT-6.3 Astra / High**. You can choose a different model for each or skip these tools and write prompts directly.
 
 To use OpenAI alone for images and text, select OpenAI for Sunburst and Astra, then choose Astra as the global text model. GPT-6.2 Sol is also available through OpenAI with its own routing setting. Check your release notes if your installed version has different model choices.
 

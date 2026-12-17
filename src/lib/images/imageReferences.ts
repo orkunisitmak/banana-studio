@@ -11,6 +11,7 @@ import { MAGI2_MODEL } from '../video/magi2';
 import { getMagi2Limits } from '../video/magi2Config';
 import { OMNI_MODEL, OMNI_LIMITS } from '../video/omniFlash';
 import { getHappyWanLimits, HAPPY_WAN_MODEL } from '../video/happyWan';
+import { getMuseVideo2Limits, MUSE_VIDEO_2_MODEL } from '../video/museVideo2';
 import { EVO_H3_CAPABILITIES } from '../video/evoH3Max';
 import { isFalSeedanceModel, falSeedanceLimits } from '../video/falSeedance25';
 
@@ -58,6 +59,7 @@ export const getReferenceImageLimit = (config: GenerationConfig): number => {
   if (config.mode === 'video' && config.videoModel === MAGI2_MODEL) return getMagi2Limits(config.magi2Mode).images;
   if (config.mode === 'video' && config.videoModel === OMNI_MODEL) return config.videoOperation === 'generate' ? OMNI_LIMITS.referenceImages : 0;
   if (config.mode === 'video' && config.videoModel === HAPPY_WAN_MODEL) return getHappyWanLimits(config.videoOperation).images;
+  if (config.mode === 'video' && config.videoModel === MUSE_VIDEO_2_MODEL) return getMuseVideo2Limits(config.museVideo2Mode).images;
   if (config.mode === 'video' && config.videoModel === 'minimax-h3' && config.videoProvider === 'evolink') {
     return config.h3MaxMode === 'reference_to_video' ? Math.max(0, Math.min(EVO_H3_CAPABILITIES.maxImages,
       EVO_H3_CAPABILITIES.maxReferences - (config.referenceVideos?.length || 0) - (config.referenceAudios?.length || 0))) : config.h3MaxMode === 'image_to_video' ? 2 : 0;

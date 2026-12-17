@@ -41,7 +41,7 @@ const render = (Controls, config) => {
   const dd = globalThis.__dd;
   return { dd, select: (label, value) => { next = null; dd[label].onSelect(value); return next; } };
 };
-const invalid = (dd) => Object.entries(dd).filter(([l, p]) => ['Tier', 'Ratio', 'Quality', 'Duration', 'Added duration', 'Action', 'Model', 'Resolution', 'Aspect Ratio'].includes(l) && p.options && !p.options.some(o => o.value === p.value)).map(([l, p]) => `${l}=${p.value} not in [${p.options.map(o => o.value)}]`);
+const invalid = (dd) => Object.entries(dd).filter(([l, p]) => ['Tier', 'Ratio', 'Quality', 'Duration', 'Added duration', 'Action', 'Muse Video 2 action', 'Model', 'Resolution', 'Aspect Ratio'].includes(l) && p.options && !p.options.some(o => o.value === p.value)).map(([l, p]) => `${l}=${p.value} not in [${p.options.map(o => o.value)}]`);
 
 test('video model/action walks never leave a dropdown holding a value it does not offer', async () => {
   const Controls = await load();
@@ -51,11 +51,11 @@ test('video model/action walks never leave a dropdown holding a value it does no
     const inv = invalid(dd);
     if (inv.length) bad.push(path.join(' > ') + ' => ' + inv.join('; '));
     if (depth === 0) return;
-    for (const [label, vals] of [['Model', ['seedance-2.5', 'minimax-h3', 'happy-wan']], ['Action', ['generate', 'edit', 'extend']], ['Ratio', ['adaptive', '21:9']], ['Quality', ['1080p', '480p']], ['Duration', ['-1', '30']]]) {
+    for (const [label, vals] of [['Model', ['seedance-2.5', 'minimax-h3', 'happy-wan', 'muse-video-2']], ['Action', ['generate', 'edit', 'extend']], ['Muse Video 2 action', ['image_to_video', 'reference_to_video', 'video_to_video', 'continue_video']], ['Ratio', ['adaptive', '21:9']], ['Quality', ['1080p', '480p']], ['Duration', ['-1', '30']]]) {
       for (const v of vals) {
         if (!dd[label] || !dd[label].options.some(o => o.value === v)) continue;
         const n = select(label, v); if (!n) continue;
-        const key = JSON.stringify([n.videoModel, n.videoOperation, n.videoAspectRatio, n.videoQuality, n.videoDuration]);
+        const key = JSON.stringify([n.videoModel, n.videoOperation, n.museVideo2Mode, n.videoAspectRatio, n.videoQuality, n.videoDuration]);
         if (seen.has(key)) continue; seen.add(key);
         walk(n, [...path, `${label}:${v}`], depth - 1);
       }
@@ -66,20 +66,56 @@ test('video model/action walks never leave a dropdown holding a value it does no
 });
 
 
-test('the five logical video models appear only once and controls follow the selected provider', async () => {
+test('Muse switches reset source-only framing and keep all five actions on synchronized 720p generation', async () => {
+  const Controls = await load();
+  const fromEdit = { ...base, videoModel: 'happy-wan', videoProvider: 'fal', videoOperation: 'edit', videoQuality: '1080p', videoDuration: -1, videoAspectRatio: 'adaptive', audioEnabled: false };
+  let config = render(Controls, fromEdit).select('Model', 'muse-video-2');
+  assert.equal(config.videoProvider, 'fal');
+  assert.equal(config.museVideo2Mode, 'text_to_video');
+  assert.equal(config.videoDuration, 5);
+  const action = 'Muse Video 2 action';
+  const modes = ['text_to_video', 'image_to_video', 'reference_to_video', 'video_to_video', 'continue_video'];
+  const fixedRatios = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+  const durations = Array.from({ length: 27 }, (_, i) => String(i + 4));
+  for (const mode of [...modes, 'text_to_video']) {
+    if (config.museVideo2Mode !== mode) config = render(Controls, config).select(action, mode);
+    const { dd, select } = render(Controls, config);
+    const matchesSource = ['image_to_video', 'video_to_video', 'continue_video'].includes(mode);
+    assert.equal(config.videoOperation, 'generate');
+    assert.equal(config.videoQuality, '720p');
+    assert.equal(config.audioEnabled, true);
+    assert.equal(dd.Action, undefined);
+    assert.equal(dd.Audio, undefined);
+    assert.equal(dd.Quality, undefined);
+    assert.deepEqual(dd[action].options.map(option => option.value), modes);
+    assert.equal(dd[action].value, mode);
+    assert.equal(dd.Ratio.value, matchesSource ? 'adaptive' : '16:9');
+    assert.deepEqual(new Set(dd.Ratio.options.map(option => option.value)), new Set(matchesSource ? ['adaptive', ...fixedRatios] : fixedRatios));
+    assert.deepEqual(dd.Duration.options.map(option => option.value), durations);
+    const duration = matchesSource ? 30 : 4;
+    config = select('Duration', String(duration));
+    assert.equal(config.videoDuration, duration);
+    config = render(Controls, config).select('Ratio', '21:9');
+    assert.equal(config.videoAspectRatio, '21:9');
+    assert.equal(config.videoDuration, duration);
+  }
+});
+
+test('logical video models appear only once and controls follow the selected provider', async () => {
   const fal = await load({ 'seedance-2.5': 'fal' });
   const usa = render(fal, {...base, videoProvider:'fal'}).dd;
-  assert.deepEqual(new Set(usa.Model.options.map(option=>option.value)), new Set(['seedance-2.5','minimax-h3','gemini-omni-1.2-flash','magi-2','happy-wan']));
-  assert.equal(usa.Model.options.length, 5);
+  assert.deepEqual(usa.Model.options.map(option => option.value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'muse-video-2', 'seedance-2.5']);
+  assert.equal(usa.Model.options.find(option => option.value === 'muse-video-2').label, 'Muse Video 2');
   assert.equal(usa.Model.options.find(option => option.value === 'seedance-2.5').label, 'Seedance 2.5 US');
   assert.equal(usa.Model.options.find(option => option.value === 'happy-wan').label, 'Happy Wan');
   assert.ok(usa['Draft preview']);
   assert.ok(usa.Quality.options.some(option=>option.value === '4K'));
   assert.ok(usa.Duration.options.some(option=>option.value === '30'));
-  const evo = await load({ 'minimax-h3':'evolink', 'happy-wan':'off' });
+  const evo = await load({ 'minimax-h3':'evolink', 'happy-wan':'off', 'muse-video-2':'off' });
   const recast = render(evo, {...base, videoModel:'minimax-h3',videoProvider:'evolink',h3MaxMode:'reference_to_video'}).dd;
   assert.deepEqual(recast['H3 Max action'].options.map(option=>option.value), ['text_to_video','image_to_video','reference_to_video']);
   assert.ok(!recast.Model.options.some(option=>option.value==='happy-wan'));
+  assert.ok(!recast.Model.options.some(option=>option.value==='muse-video-2'));
   assert.equal(recast.Model.options.find(option => option.value === 'seedance-2.5').label, 'Seedance 2.5 Relaxed');
   const magi = render(evo,{...base, videoModel:'magi-2',videoProvider:'evolink',magi2Mode:'image_to_video',videoQuality:'1080p'}).dd;
   assert.equal(magi['MAGI-2 action'].value,'image_to_video');

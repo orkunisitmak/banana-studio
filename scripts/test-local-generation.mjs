@@ -59,9 +59,14 @@ try {
   for(let i=0;i<100;i++){const status=await(await fetch(origin+'/api/gemini-status',{headers:{Cookie:cookie}})).json();if(Object.entries(status.providers).every(([provider,enabled])=>enabled===providers.includes(provider)))return;await new Promise(resolve=>setTimeout(resolve,10));}
   throw new Error('Provider key update did not become ready.');
  };
+ const getGeneration=async id=>{
+  const result=await post('/local/query',{table:'generations',operation:'select',columns:'*',filters:[{column:'id',operator:'eq',value:id}],single:true});
+  assert.equal(result.body.error,null,JSON.stringify(result.body.error));
+  return result.body.data;
+ };
  const readRow=async id=>{
   const until=Date.now()+30_000;
-  while(Date.now()<until){const result=await post('/local/query',{table:'generations',operation:'select',columns:'*',filters:[{column:'id',operator:'eq',value:id}],single:true});const row=result.body.data;if(['completed','failed'].includes(row?.status))return row;await new Promise(resolve=>setTimeout(resolve,100));}
+  while(Date.now()<until){const row=await getGeneration(id);if(['completed','failed'].includes(row?.status))return row;await new Promise(resolve=>setTimeout(resolve,100));}
   throw new Error('The local image job did not complete.');
  };
  // A missing default fal key must not spend the configured OpenAI key.
@@ -136,15 +141,34 @@ try {
  await setKeys('fal');
  const retiredVideo=await post('/api/seedance-video',{videoModel:'seedance-2.0',provider:'fal',mode:'text_only',prompt:'Retired model request.',duration:5,quality:'720p',aspectRatio:'16:9'});
  assert.equal(retiredVideo.status,400,JSON.stringify(retiredVideo.body));
+ const museModel='muse-video-2',museQueue='meta/muse-video-2';
+ const imageUrls=['https://example.invalid/street.png','https://example.invalid/cafe.png'];
+ const audioUrls=['https://example.invalid/voice.wav','https://example.invalid/ambience.mp3'];
+ const videoUrls=['https://example.invalid/walk.mp4','https://example.invalid/arrival.mp4'];
+ const museReferences={reference_image_urls:imageUrls,reference_audio_urls:audioUrls};
+ // Mode, local request settings, and the exact media/ratio fields allowed upstream.
+ const museCases=[
+  ['text_to_video',{duration:4,aspectRatio:'21:9',prompt:'A train crosses the snowy pass.'},{aspect_ratio:'21:9'}],
+  ['image_to_video',{duration:5,aspectRatio:'adaptive',prompt:'The streetlights turn on.',imageUrls:[imageUrls[0]]},{image_url:imageUrls[0]}],
+  ['reference_to_video',{duration:30,aspectRatio:'9:16',prompt:'At @Image2, she says "Merhaba!" in @Audio1 over @Audio2. Cut to @Image1.',imageUrls,audioUrls},{aspect_ratio:'9:16',...museReferences}],
+  ['video_to_video',{duration:10,aspectRatio:null,prompt:'Restyle @Video1 and @Video2 using @Image1 and @Image2 with @Audio2.',imageUrls,audioUrls,videoUrls,videoDurations:[4.5,25.5]},{video_urls:videoUrls,...museReferences}],
+  ['continue_video',{duration:8,aspectRatio:'4:3',prompt:'Hard cut to @Image2 with @Audio1 playing.',imageUrls,audioUrls,videoUrls:[videoUrls[0]],videoDurations:[47]},{video_url:videoUrls[0],aspect_ratio:'4:3',...museReferences}],
+ ];
+ const museEndpoint=mode=>`${museQueue}/${mode.replaceAll('_','-')}`;
  for(const [model,provider,endpoint,mode,settings,idSuffix] of [
   ['gemini-omni-1.2-flash','fal','fal-h3-video','text_to_video',{resolution:'720p',duration:5,aspectRatio:'16:9'}],
   ['happy-wan','fal','fal-h3-video','text_to_video',{resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false}],
   ['happy-wan','fal','fal-h3-video','text_to_video',{tier:'prime',resolution:'1080p',duration:5,aspectRatio:'16:9',audio:true,enableSafetyChecker:false},'prime'],
+  ...museCases.map(([mode,settings])=>[museModel,'fal','fal-h3-video',mode,{resolution:'720p',...settings},mode]),
   ['minimax-h3','evolink','evolink-generate','text_only',{quality:'768p'}],
   ['magi-2','evolink','evolink-generate','text_only',{quality:'1080p'}],
  ]){
   await setKeys(provider);await setRoute(model,provider);
   const request={videoModel:model,mode,prompt:'Synthetic video scene.',...settings};
+  if(model===museModel&&settings.videoUrls){
+   const unmeasured=await post('/api/'+endpoint,{...request,videoDurations:undefined});
+   assert.equal(unmeasured.status,400,JSON.stringify(unmeasured.body));
+  }
   if(provider==='fal'){
    request.generationId='lost-ack-'+model.replace(/[^A-Za-z0-9_-]/g,'-')+(idSuffix?'-'+idSuffix:'');
    const saved=await post('/local/query',{table:'generations',operation:'insert',value:{id:request.generationId,type:'video',status:'pending',metadata:{videoModel:model,generationProvider:provider}}});
@@ -152,6 +176,13 @@ try {
   }
   const submission=await post('/api/'+endpoint,request);
   assert.equal(submission.status,200,JSON.stringify(submission.body));
+  if(model===museModel){
+   const submitted=museEndpoint(mode),queue=mode==='continue_video'?submitted:museQueue;
+   assert.equal(submission.body.endpoint,submitted);assert.equal(submission.body.queueEndpoint,queue);
+   const saved=await getGeneration(request.generationId);
+   assert.equal(saved.task_id,submission.body.taskId);assert.equal(saved.metadata.museVideo2Mode,mode);
+   assert.equal(saved.metadata.falEndpoint,submitted);assert.equal(saved.metadata.falQueueEndpoint,queue);
+  }
   await setRoute(model,'off');
   if(provider==='fal'){
    // Simulate a lost acknowledgement, a removed key and an unavailable original local reference.
@@ -168,6 +199,7 @@ try {
   const poll=provider==='evolink'?'/api/evolink-status?taskId='+encodeURIComponent(submission.body.taskId)
    :'/api/fal-h3-video?'+new URLSearchParams({requestId:submission.body.taskId,endpoint:submission.body.queueEndpoint});
   const status=await(await fetch(origin+poll,{headers:{Cookie:cookie}})).json();assert.equal(status.status,'SUCCEEDED',JSON.stringify(status));
+  if(model===museModel)assert.deepEqual(status.output,[`https://example.invalid/${submission.body.taskId}.mp4`]);
  }
  const calls=fs.readFileSync(path.join(root,'provider-calls.jsonl'),'utf8').trim().split('\n').map(JSON.parse),imageCalls=calls.filter(call=>call.kind==='image');
  assert.equal(imageCalls.length,combinations.length*2+1,'A repeated generation ID must not submit a second image request.');
@@ -181,7 +213,11 @@ try {
  assert.ok(textCalls.every(call=>call.input.provider.allow_fallbacks===false));
  const footageCalls=calls.filter(call=>call.kind==='footage');assert.equal(footageCalls.length,1);
  assert.equal(footageCalls[0].input.contents[0].parts[0].fileData.fileUri,footage);
- const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,7);
+ const videos=calls.filter(call=>call.kind==='video'&&call.method==='POST');assert.equal(videos.length,7+museCases.length);
+ const museSubmits=videos.filter(call=>call.target.startsWith(`https://queue.fal.run/${museQueue}/`));
+ assert.deepEqual(museSubmits.map(({target,input})=>({target,input})),museCases.map(([mode,{prompt,duration},fields])=>({
+  target:`https://queue.fal.run/${museEndpoint(mode)}`,input:{prompt,duration,resolution:'720p',...fields},
+ })));
  assert.ok(videos.some(call=>call.target==='https://queue.fal.run/alibaba/happy-wan/prime/text-to-video'&&!Object.hasOwn(call.input,'tier')));
  assert.deepEqual(videos.filter(call=>new URL(call.target).hostname==='api.evolink.ai').map(call=>call.input.model),['minimax-h3-max-text-to-video','magi-2-text-to-video']);
  console.log('Local model defaults, explicit provider choices, exact brainstorm batches, native footage analysis, owned recovery and no paid fallback passed.');

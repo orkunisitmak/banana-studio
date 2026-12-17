@@ -6,6 +6,7 @@ import { SEEDREAM_ENDPOINTS, isSeedreamEndpoint } from '../src/lib/images/seedre
 import { isNanoBanana3Endpoint, NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/images/nanoBanana3.js';
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
+import { MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_QUEUE_APP } from '../src/lib/video/museVideo2.js';
 import { readFalImageStatus } from './_lib/falImageStatus.js';
 
 export const config = { maxDuration: 300 };
@@ -23,9 +24,10 @@ const ALLOWED_ENDPOINTS = new Set([
   // Historical Nano Banana 2 jobs/billing remain available.
   'fal-ai/nano-banana-2',
   'fal-ai/nano-banana-2/edit',
-  // Gemini Omni 1.2 Flash and Happy Wan video routes (normally polled via /api/fal-h3-video).
+  // Video routes are normally polled via /api/fal-h3-video.
   ...Object.values(OMNI_ENDPOINTS),
   ...HAPPY_WAN_ALL_ENDPOINTS,
+  MUSE_VIDEO_2_QUEUE_APP, ...Object.values(MUSE_VIDEO_2_ENDPOINTS),
 ]);
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

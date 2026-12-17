@@ -37,7 +37,7 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 ![Gerçek kapakların üzerinde Brainstorm paneli](../assets/brainstorm-real.jpg)
 
-**Brainstorm** içinde genel görsel fikirleri için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, araç çubuğundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder.
+Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, araç çubuğundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
@@ -96,8 +96,33 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 | Gemini Omni 1.2 Flash | fal.ai üzerinden metin, kare veya referanslarla üret; kaynak videoyu düzenle, uzat veya çözünürlüğünü yükselt. |
 | MAGI-2 | EvoLink üzerinden metin, ilk/son kare veya referanslarla üret. Referans modu tek başına ses de kabul eder. |
 | Happy Wan | fal.ai üzerinde (**Standard** ve **Prime** katmanlarıyla) metin, ilk/son kare veya en fazla 70 referansla 45 saniyeye kadar doğal sesli video üret; kaynak videoyu düzenle veya uzat. |
+| [Muse Video 2](#muse-video-2) | fal.ai üzerinde beş moddan biriyle 720p, 4–30 saniyelik, senkronize sesli klip üret. |
 
-**MAGI-2 prompt örnekleri**
+### Muse Video 2
+
+**Video → Muse Video 2** seç. Video üretimi yalnızca fal.ai üzerinden çalışır. Masaüstünde fal.ai anahtarını **Provider keys** bölümüne ekle. Webde kurulum sahibi `FAL_KEY` değişkenini tarayıcıda değil, sunucuda tanımlar.
+
+1. **Önce aksiyonu seç**, sonra o moda uygun dosyaları ekle. Görsel ilk kare olacaksa **Image to Video**, yalnızca kişiyi veya nesneyi gösterecekse **Reference to Video** seç.
+2. **Çıktı süresini** 4–30 saniye arasında tam sayı olarak seç (varsayılan 5). Çözünürlük 720p’dir. Text ve Reference modlarında varsayılan oran 16:9’dur. Diğer üç modda **Auto**, ilk görsele veya videoya en yakın desteklenen oranı seçer. İstersen sabit oran da seçebilirsin.
+3. **Tek bir hareketi ve duyulacak sesi anlat.** Ses otomatik olarak görüntüyle eşleşir. Her repliği tırnak içinde bir kez yaz ve konuşanı belirt. Gerekiyorsa `no music` (müzik olmasın) veya `no speech` (konuşma olmasın) ekle.
+4. **Fikir al veya taslağını geliştir.** Muse seçiliyken **Brainstorm** üç metin fikri önerir. Birini seçerek prompt alanına aktar ve düzenle. **Enhance** mevcut taslağı moda, süreye ve kadraja uyarlar. İsteğe bağlı bu metin istekleri ücretli olabilir ama hiçbiri video isteği göndermez.
+5. Dosyaları, promptu ve tahmini ücreti kontrol edip **Generate** düğmesine bas. fal’ın liste fiyatı çıktı saniyesi başına 0,08 $ (5 sn için 0,40 $). Video to Video ve Continue Video’da işlenen kaynak saniyesi başına 0,08 $ daha eklenir: 5 sn kaynak + 5 sn çıktı için tahmin 0,80 $. Gerçek tutarı fal’ın faturalama ekranından kontrol et.
+
+**[Meta’nın önerilerine](https://dev.meta.ai/docs/skills/muse-video-2-guide.md) göre bir prompt dene.** Önce dosyaları ekle. Etiketler büyük/küçük harfe duyarlıdır ve her medya türünde ekleme sırasına göre 1’den başlar.
+
+| Aksiyon | Eklenecek dosyalar | Örnek prompt |
+| --- | --- | --- |
+| Text to Video | Yok | `Güneş alan ahşap masada kırmızı bir elma yuvarlanıp fincana çarpar. Kamera elmayı masa hizasından takip eder.` |
+| Image to Video | Yalnızca ilk kare için tek görsel | `Ressam yavaşça pencereye dönüp gülümser. Kamera yaklaşır.` |
+| Reference to Video | İsteğe bağlı görsel ve ses; video yok | `@Image1 görselindeki Ece, @Image2 görselindeki kafeye girer. @Audio1 kaydındaki sesle "Günaydın." der.` |
+| Video to Video | Her biri en az 4 sn, toplamı en fazla 30 sn olan 1–5 klip | `@Video1 klibini karlı bir geceye dönüştür. Kamera hareketini @Video2 klibinden al.` |
+| Continue Video | En az 4 sn uzunluğunda tek kaynak klip | `Continue seamlessly from the previous video. The cyclist rounds the bend and the sea comes into view.` |
+
+Son üç modda ayrıca en fazla 20 görsel ve 5 ses klibi (her birinin ilk 30 saniyesi) kullanabilirsin. `@Video1` yalnızca **Video to Video** içindir. [Continue Video](https://fal.ai/models/meta/muse-video-2/continue-video/api) uzun kaynağın **son 30 saniyesini** kullanır ve **yalnızca yeni klibi** verir. Sadece sıradaki olayı anlat veya `Hard cut to` ile başlayıp yeni mekânı belirt. Tek dosya istiyorsan klipleri kendin birleştir.
+
+[Muse Video 2 ayarları, sınırları ve ücret örneklerine bak](models.md#muse-video-2).
+
+### MAGI-2 prompt örnekleri
 
 MAGI-2 seçiliyken **Enhance**, taslağını ve seçtiğin moda özel yönergeleri seçili metin modeline gönderir. Modelden, [Sand.ai’nin metin ve görsel kılavuzlarını](https://github.com/SandAI-org/MAGI-2-Preview/tree/main/inference/prompt_enhancement/prompts) temel alan bir JSON çekim planı ister. Yönergeler [MAGI-2’nin tam sürümüne](https://sand.ai/blog/magi-2/) ve seçtiğin süreye, görüntü oranına ve ses ayarına uyarlanır. Görsel modunda ilk kare ve varsa son kare metin modeline de gönderilir. Referans modunda numaralı girdiler ilk veya son kare sayılmaz. Üretmeden önce planı okuyup düzenleyebilir veya Enhance kullanmadan devam edebilirsin.
 

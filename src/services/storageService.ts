@@ -13,6 +13,8 @@ import { normalizeH3MaxMode, H3_MAX_ENDPOINTS } from '../lib/video/h3Max';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
 import { isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from '../lib/images/openaiImage';
 import { MAGI2_ENDPOINTS, type Magi2Mode } from '../lib/video/magi2';
+import { estimateMuseVideo2Cost, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODEL, MUSE_VIDEO_2_QUEUE_APP } from '../lib/video/museVideo2';
+import { getSavedMuseVideo2Settings } from '../lib/gallery/recreateDraft';
 import { videoTaskProvider } from '../lib/video/videoProviderName';
 import { resolveHappyWanTier } from '../lib/video/happyWan';
 import { NANO_BANANA_3_MODEL } from '../lib/images/nanoBanana3Model';
@@ -867,10 +869,13 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
   const thumbnailPath = resolveThumbnailPath(row);
   const meta = row.metadata || {};
   const savedModel = meta.videoModel || row.image_model;
+  const muse = isVideo ? getSavedMuseVideo2Settings(meta, row.image_model, row.aspect_ratio) : undefined;
+  const museEndpoint = muse && (row.task_id || meta.falEndpoint || meta.providerModel || meta.falQueueEndpoint || savedModel === MUSE_VIDEO_2_ENDPOINTS[muse.museVideo2Mode])
+    ? MUSE_VIDEO_2_ENDPOINTS[muse.museVideo2Mode] : undefined;
   const magiEndpointMode = isVideo ? magiModeByEndpoint.get(savedModel) ?? magiModeByEndpoint.get(meta.providerModel) : undefined;
-  const videoModel = !isVideo ? undefined : magiEndpointMode ? 'magi-2' : resolveVideoModel(savedModel);
+  const videoModel = !isVideo ? undefined : muse?.videoModel ?? (magiEndpointMode ? 'magi-2' : resolveVideoModel(savedModel));
   const magi2Mode = videoModel === 'magi-2' ? magiEndpointMode ?? meta.magi2Mode ?? 'text_only' : undefined;
-  const generationProvider = isVideo ? videoTaskProvider(row.task_id, meta.generationProvider, videoModel === 'minimax-h3' || videoModel === 'gemini-omni-1.2-flash' || videoModel === HAPPY_WAN_MODEL) : meta.generationProvider;
+  const generationProvider = muse ? 'fal' : isVideo ? videoTaskProvider(row.task_id, meta.generationProvider, videoModel === 'minimax-h3' || videoModel === 'gemini-omni-1.2-flash' || videoModel === HAPPY_WAN_MODEL) : meta.generationProvider;
   const evoH3 = videoModel === 'minimax-h3' && generationProvider === 'evolink';
   const referenceVideos = sanitizePublicMediaRefs(meta.referenceVideos)
     .map(ref => ({ ...ref, url: resolveMediaReference(ref.url) || '' })) as ReferenceVideo[];
@@ -914,7 +919,7 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     : undefined;
   return {
     id: row.id,
-    generationProvider, providerModel: meta.providerModel,
+    generationProvider, providerModel: museEndpoint ?? meta.providerModel,
     url: resolveOriginalUrl(row),
     // Images can use the legacy derived thumbnail convention. Historical
     // video rows never created that file, so deriving one gives mobile Safari
@@ -929,7 +934,7 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
       : undefined,
     promptPreparation: normalizePromptPreparation(meta.promptPreparation),
     youtubeSource: normalizeYouTubeSource(meta.youtubeSource),
-    providerExpandedPrompt: typeof meta.providerExpandedPrompt === 'string' && meta.providerExpandedPrompt.length > 0
+    providerExpandedPrompt: !muse && typeof meta.providerExpandedPrompt === 'string' && meta.providerExpandedPrompt.length > 0
       ? meta.providerExpandedPrompt
       : undefined,
     aspectRatio: row.aspect_ratio || '1:1',
@@ -981,9 +986,10 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     videoQuality: meta.videoQuality || (videoModel === 'magi-2' || videoModel === HAPPY_WAN_MODEL ? '1080p' : evoH3 ? '768p' : isVideo ? row.resolution || '720p' : undefined),
     videoDuration: meta.videoDuration ?? (videoModel === HAPPY_WAN_MODEL ? 5 : undefined),
     audioEnabled: meta.audioEnabled ?? (videoModel === HAPPY_WAN_MODEL ? true : undefined),
-    videoPromptExpansionMode: meta.videoPromptExpansionMode,
-    h3MaxMode: modernH3Mode,
-    h3MaxOptions: meta.h3MaxOptions,
+    videoPromptExpansionMode: muse ? undefined : meta.videoPromptExpansionMode,
+    ...muse,
+    h3MaxMode: muse ? undefined : modernH3Mode,
+    h3MaxOptions: muse ? undefined : meta.h3MaxOptions,
     videoOutputDuration: meta.videoOutputDuration,
     generationCost,
     generationTime: timestampGenerationTime ?? meta.generationTime,
@@ -1001,8 +1007,8 @@ const mapRowToMedia = (row: any): GeneratedMedia => {
     status: row.status || 'completed',
     isLoading: row.status === 'pending' || row.status === 'processing',
     falRequestId: meta.falRequestId,
-    falEndpoint: meta.falEndpoint,
-    falQueueEndpoint: meta.falQueueEndpoint,
+    falEndpoint: museEndpoint ?? meta.falEndpoint,
+    falQueueEndpoint: museEndpoint && meta.falQueueEndpoint !== museEndpoint ? MUSE_VIDEO_2_QUEUE_APP : meta.falQueueEndpoint,
   };
 };
 
@@ -1403,7 +1409,11 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
 };
 
 const mergeVideoMetadata = (existing: Record<string, any>, incoming: Record<string, any>): Record<string, any> => {
-  const merged = { ...existing, ...incoming };
+  const merged = { ...existing };
+  // An incomplete receipt or poll must not erase a saved endpoint, duration or quote.
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value !== undefined) merged[key] = value;
+  }
   // A resumed/stale client can still hold the admission estimate after the
   // server reconciles billing. Keep that measured cost, including an actual
   // zero charge, while allowing subsequent provider corrections to replace it.
@@ -1640,8 +1650,10 @@ const saveVideoWithoutQueue = async (
     const safeReferenceAudios = sanitizePublicMediaRefs(media.referenceAudios);
     const existingReferenceVideos = sanitizePublicMediaRefs(existingMeta.referenceVideos);
     const existingReferenceAudios = sanitizePublicMediaRefs(existingMeta.referenceAudios);
-    const finalReferenceVideos = safeReferenceVideos.length > 0 ? safeReferenceVideos : existingReferenceVideos;
-    const finalReferenceAudios = safeReferenceAudios.length > 0 ? safeReferenceAudios : existingReferenceAudios;
+    // A failed link renewal must not shift @VideoN or @AudioN onto a
+    // different clip when a resumed job saves its final gallery row.
+    const finalReferenceVideos = safeReferenceVideos.length < existingReferenceVideos.length ? existingReferenceVideos : safeReferenceVideos;
+    const finalReferenceAudios = safeReferenceAudios.length < existingReferenceAudios.length ? existingReferenceAudios : safeReferenceAudios;
 
     let falSeedanceResult = media.falSeedanceResult;
     if (falSeedanceResult?.lastFrameUrl) {
@@ -1659,8 +1671,9 @@ const saveVideoWithoutQueue = async (
     }
     const signedLastFrame = falSeedanceResult?.lastFrameUrl ? await refreshMediaAccessUrl(falSeedanceResult.lastFrameUrl, false) : undefined;
     const newMeta: Record<string, any> = {
-      videoModel: media.videoModel || DEFAULT_VIDEO_MODEL,
+      videoModel: media.videoModel,
       magi2Mode: media.magi2Mode,
+      museVideo2Mode: media.museVideo2Mode,
       happyWanOptions: media.videoModel === HAPPY_WAN_MODEL ? media.happyWanOptions : undefined,
       videoReferenceImageIds: media.videoReferenceImageIds ?? existingMeta.videoReferenceImageIds ?? media.referenceImages?.map(ref => ref.id),
       falSeedanceOptions: media.falSeedanceOptions,
@@ -1688,12 +1701,14 @@ const saveVideoWithoutQueue = async (
       falEndpoint: media.falEndpoint,
       falQueueEndpoint: media.falQueueEndpoint,
     };
-    // Only include defined values so existing fields aren't clobbered with undefined.
-    const definedNewMeta: Record<string, any> = {};
-    for (const [k, v] of Object.entries(newMeta)) {
-      if (v !== undefined) definedNewMeta[k] = v;
+    const mergedMetadata = mergeVideoMetadata(existingMeta, newMeta);
+    const muse = getSavedMuseVideo2Settings(mergedMetadata);
+    if (muse) {
+      Object.assign(mergedMetadata, muse, { generationProvider: 'fal' });
+      delete mergedMetadata.videoPromptExpansionMode;
+      delete mergedMetadata.providerExpandedPrompt;
     }
-    const mergedMetadata = mergeVideoMetadata(existingMeta, definedNewMeta);
+    mergedMetadata.videoModel ??= DEFAULT_VIDEO_MODEL;
 
     // Grid cards omit reference_images. A resumed video still owns copies
     // of the provider-uploaded inputs in the saved pending row. Legacy empty
@@ -1715,8 +1730,8 @@ const saveVideoWithoutQueue = async (
       prompt: media.prompt,
       url: uploadedStoragePath ? getStorageReferenceUrl(uploadedStoragePath) : publicUrl,
       type: 'video',
-      aspect_ratio: media.videoAspectRatio || media.aspectRatio,
-      resolution: media.videoQuality || media.resolution,
+      aspect_ratio: mergedMetadata.videoAspectRatio || media.aspectRatio,
+      resolution: mergedMetadata.videoQuality || media.resolution,
       created_at: media.createdAt,
       reference_images: finalReferenceImages.map(ref => withoutLegacyMask({ ...ref, data: persistMediaReference(ref.data) })),
       folder_id: media.folderId,
@@ -1724,7 +1739,7 @@ const saveVideoWithoutQueue = async (
       storage_path: uploadedStoragePath,
       thumbnail_path: uploadedThumbnailPath,
       thumbnail_url: uploadedThumbnailPath ? getStorageReferenceUrl(uploadedThumbnailPath) : thumbnailUrl || null,
-      image_model: media.videoModel || DEFAULT_VIDEO_MODEL,
+      image_model: mergedMetadata.videoModel,
       metadata: mergedMetadata,
     };
 
@@ -1796,7 +1811,7 @@ export const createPendingVideo = async (
   id: string,
   taskId: string,
   prompt: string,
-  config: Partial<Pick<GeneratedMedia, 'generationProvider' | 'providerModel' | 'videoModel' | 'videoOperation' | 'videoAspectRatio' | 'videoQuality' | 'videoDuration' | 'audioEnabled' | 'videoPromptExpansionMode' | 'h3MaxMode' | 'h3MaxOptions' | 'falSeedanceOptions' | 'magi2Mode' | 'happyWanOptions' | 'folderId' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'generationCost' | 'generationStartedAt' | 'originalPrompt' | 'promptPreparation'>>,
+  config: Partial<Pick<GeneratedMedia, 'generationProvider' | 'providerModel' | 'falEndpoint' | 'falQueueEndpoint' | 'videoModel' | 'videoOperation' | 'videoAspectRatio' | 'videoQuality' | 'videoDuration' | 'audioEnabled' | 'videoPromptExpansionMode' | 'h3MaxMode' | 'h3MaxOptions' | 'falSeedanceOptions' | 'magi2Mode' | 'museVideo2Mode' | 'happyWanOptions' | 'folderId' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'generationCost' | 'generationStartedAt' | 'originalPrompt' | 'promptPreparation'>>,
 ): Promise<boolean> => {
   if (!supabase) return false;
   try {
@@ -1805,6 +1820,8 @@ export const createPendingVideo = async (
     if (!userId) return false;
 
     const safeRefs = pendingReferences(config.referenceImages);
+    const muse = getSavedMuseVideo2Settings(config);
+    if (muse) config = { ...config, ...muse, generationProvider: 'fal', videoPromptExpansionMode: undefined };
 
     const { error } = await supabase.from('generations').insert({
       id,
@@ -1828,7 +1845,9 @@ export const createPendingVideo = async (
         videoQuality: config.videoQuality,
         videoDuration: config.videoDuration,
         generationProvider: config.generationProvider, providerModel: config.providerModel,
+        falEndpoint: config.falEndpoint, falQueueEndpoint: config.falQueueEndpoint,
         falSeedanceOptions: config.falSeedanceOptions, magi2Mode: config.magi2Mode,
+        museVideo2Mode: muse?.museVideo2Mode,
         happyWanOptions: config.videoModel === HAPPY_WAN_MODEL ? config.happyWanOptions : undefined,
         videoReferenceImageIds: config.referenceImages?.map(ref => ref.id),
         audioEnabled: config.audioEnabled,
@@ -1877,6 +1896,12 @@ export async function savePreparedVideoReferences(
     const previous = current.metadata?.submissionHeartbeatAt;
     const metadata = { ...current.metadata, referenceVideos, referenceAudios,
       submissionHeartbeatAt: Math.max(Date.now(), Number(previous || 0) + 1) };
+    // Source durations may only become known during upload. Keep the quote
+    // with the prepared inputs even if the acceptance reply never arrives.
+    if (metadata.videoModel === MUSE_VIDEO_2_MODEL && !metadata.generationCost) {
+      metadata.generationCost = estimateMuseVideo2Cost({ museVideo2Mode: metadata.museVideo2Mode,
+        videoDuration: metadata.videoDuration, referenceVideos: videos }) ?? undefined;
+    }
     let update = supabase.from('generations').update({ reference_images, metadata })
       .eq('user_id', expectedUserId).eq('id', id).eq('type', 'video').eq('status', 'pending').eq('task_id', '');
     update = previous == null ? update.is('metadata->submissionHeartbeatAt', null)
@@ -2052,6 +2077,10 @@ export const updateVideoStatus = async (
         console.warn('updateVideoStatus: saved video details could not be read; keeping them unchanged:', error.message);
       } else {
         const merged = mergeVideoMetadata(existing?.metadata || {}, updates.metadata);
+        if (updates.metadata.referenceVideos) merged.referenceVideos = sanitizePublicMediaRefs(updates.metadata.referenceVideos)
+          .map(ref => ({ ...ref, url: persistMediaReference(ref.url) }));
+        if (updates.metadata.referenceAudios) merged.referenceAudios = sanitizePublicMediaRefs(updates.metadata.referenceAudios)
+          .map(ref => ({ ...ref, url: persistMediaReference(ref.url) }));
         if (merged.falSeedanceResult?.lastFrameUrl) merged.falSeedanceResult = { ...merged.falSeedanceResult,
           lastFrameUrl: persistMediaReference(merged.falSeedanceResult.lastFrameUrl) };
         if (status === 'completed') {
@@ -2731,8 +2760,23 @@ export const moveFolderToFolder = async (folderId: string, targetParentId: strin
 
 // --- Template Methods ---
 
+const templateConfig = (config: Template['config'], link: typeof persistMediaReference): Template['config'] => {
+  const muse = getSavedMuseVideo2Settings(config);
+  return {
+    ...config,
+    referenceImages: config.referenceImages?.map(ref => {
+      const image = withoutLegacyMask(ref);
+      if (isPublicHttpUrl(image.data)) image.data = link(image.data) ?? image.data;
+      return image;
+    }),
+    ...(config.referenceVideos && { referenceVideos: config.referenceVideos.map(ref => ({ ...ref, url: link(ref.url) ?? ref.url })) }),
+    ...(muse && { ...muse, videoProvider: 'fal', videoPromptExpansionMode: 'disabled' }),
+  };
+};
+
 export const saveTemplate = async (template: Template): Promise<Template> => {
-  template = { ...template, config: { ...template.config, referenceImages: template.config.referenceImages?.map(withoutLegacyMask) } };
+  const live = template.config;
+  template = { ...template, config: templateConfig(live, persistMediaReference) };
   const operationUserId = await bindMediaSession();
   if (supabase && !operationUserId) throw new Error('Sign in to save a reference.');
   const uploadPaths: string[] = [];
@@ -2741,7 +2785,10 @@ export const saveTemplate = async (template: Template): Promise<Template> => {
     // Prepare sequentially so rollback never races a still-running upload.
     const referenceAudios: ReferenceAudio[] = [];
     for (const reference of template.config.referenceAudios || []) {
-      if (!reference.url.startsWith('blob:')) { referenceAudios.push(reference); continue; }
+      if (!reference.url.startsWith('blob:')) {
+        referenceAudios.push({ ...reference, url: persistMediaReference(reference.url) ?? reference.url });
+        continue;
+      }
       const response = await fetch(reference.url);
       if (!response.ok) throw new Error('Template audio could not be read. Attach the clip again.');
       const blob = await response.blob();
@@ -2780,7 +2827,11 @@ export const saveTemplate = async (template: Template): Promise<Template> => {
       const tx = db.transaction(TEMPLATE_STORE_NAME, 'readwrite');
       tx.objectStore(TEMPLATE_STORE_NAME).put(template);
     } catch (error) { }
-    return template;
+    // Only the in-memory picker retains playable preview URLs.
+    return { ...template, config: {
+      ...template.config, referenceImages: live.referenceImages?.map(withoutLegacyMask),
+      ...(live.referenceVideos && { referenceVideos: live.referenceVideos }),
+    } };
   } catch (error) {
     if (!templateWriteStarted && uploadPaths.length) {
       try {
@@ -2805,8 +2856,20 @@ export const getTemplates = async (): Promise<Template[]> => {
       // A failed read is not "no templates".
       if (error) throw new Error(`Templates could not be loaded: ${error.message}`);
       if (data) {
-        return data.map((row: any) => ({
-          id: row.id, name: row.name, config: { ...row.config, referenceImages: row.config?.referenceImages?.map(withoutLegacyMask) }, createdAt: row.created_at
+        // Image and video tiles render URLs directly, unlike audio which is
+        // renewed at submission. Batch-sign their private previews on reload.
+        const rows: Array<Pick<Template, 'id' | 'name' | 'config'> & { created_at: number }> = data;
+        const paths: Array<string | undefined> = [];
+        for (const { config } of rows) {
+          for (const ref of config.referenceImages || []) if (isPublicHttpUrl(ref.data)) paths.push(extractStoragePathFromUrl(ref.data));
+          for (const ref of config.referenceVideos || []) paths.push(extractStoragePathFromUrl(ref.url));
+        }
+        if (paths.some(Boolean)) {
+          await signMediaPaths(paths, userId);
+          if (await bindMediaSession() !== userId) throw new Error('The template account changed.');
+        }
+        return rows.map(row => ({
+          id: row.id, name: row.name, config: templateConfig(row.config, resolveMediaReference), createdAt: row.created_at
         }));
       }
       return [];

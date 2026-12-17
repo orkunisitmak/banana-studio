@@ -36,7 +36,7 @@ Bu uygulamaya ayrılmış boş bir proje kullan. Başlangıç SQL'i sabit adlarl
 
 1. [Başlangıç SQL dosyasını](../../supabase/migrations/20261019123903_banana_studio_baseline.sql) aç. GitHub'daki **Raw** veya kopyalama düğmesiyle **dosyanın tamamını** kopyala.
 2. Yeni Supabase projen içinde **SQL Editor → New query** aç.
-3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. [GPT-6.3 Astra migration’ı](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) kayıtlı seçimleri değiştirmeden model ve sağlayıcı tercihlerine Astra desteği ekler. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
+3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. [GPT-6.3 Astra migration’ı](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) kayıtlı seçimleri değiştirmeden model ve sağlayıcı tercihlerine Astra desteği ekler. [Muse Video 2 migration’ı](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) bu modelin sağlayıcı tercihini kaydetmeni sağlar. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
 4. **Table Editor** bölümünde `profiles`, `generations`, `folders`, `authorized_emails` gibi tabloları kontrol et.
 5. **Storage** bölümünde `media` alanının **private / özel** olduğunu doğrula. [Görsel çıktı erişim kuralı](../../supabase/migrations/20261128121000_image_output_access.sql), sunucunun kaydettiği GIF/SVG ve Seedream çıktıları dahil sonuçlara erişimi düzenler. Eksik migration'ı telafi etmek için alanı herkese açma. Kullanıcı medyasını uygulama çerezlerini almayan ayrı bir depolama adresinden sun.
 
@@ -67,7 +67,7 @@ Ortam değişkeni, Vercel'in uygulamaya verdiği isimli bir ayardır. Kurulum ek
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable anahtar; eski `anon` anahtarı da kabul edilir | Evet |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase sunucu kimlik bilgisi: server secret veya eski `service_role` anahtarı; uygulamadaki değişken adı budur | Sunucunun iş ve görevleri için evet |
 | `CRON_SECRET` | Parola yöneticinle ürettiğin yeni rastgele sır; tercihen en az 32 karakter | Evet |
-| `FAL_KEY` | fal.ai anahtarı | MAGI-2 dışındaki varsayılan görsel, yaratıcı metin ve video rotaları; bazı video ön işlemleri |
+| `FAL_KEY` | fal.ai anahtarı | Muse Video 2 için gerekli (yalnızca fal.ai); MAGI-2 dışındaki varsayılan görsel, yaratıcı metin ve video rotaları ile bazı video ön işlemlerini kapsar. |
 | `EVOLINK_API_KEY` | EvoLink anahtarı | MAGI-2 için gerekli; Seedance, H3 Max ve yaratıcı metin için alternatif |
 | `OPENAI_API_KEY` | OpenAI anahtarı | Sunburst görselleri, GPT-6.3 Astra ve GPT-6.2 Sol için doğrudan rota |
 | `OPENROUTER_API_KEY` | OpenRouter anahtarı | Desteklenen görsel, yaratıcı metin ve Seedance modları için alternatif |

@@ -32,6 +32,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | Gemini Omni 1.2 Flash | fal.ai |
 | Video | MAGI-2 | EvoLink |
 | Video | Happy Wan | fal.ai |
+| Video | [Muse Video 2](#muse-video-2) | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
@@ -74,6 +75,55 @@ Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliği
 | **Gemini Omni 1.2 Flash** | Yalnızca fal.ai. Metinden, karelerden veya referanslardan üretir. Edit, Extend ve Upscale kaynak video üzerinde çalışır; Upscale prompt almadan çözünürlüğü artırır. |
 | **MAGI-2** | Yalnızca EvoLink. 1080p, 4–30 saniye üretir. Görsel modu ilk kareyi ve isteğe bağlı son kareyi alır. Referans modu en fazla on görsel, beş video ve beş ses klibi kabul eder; yalnızca ses de kullanılabilir. |
 | **Happy Wan** | Yalnızca fal.ai. Alibaba Wan 4.0 (**Standard** ve **Prime** katmanları): 30'dan fazla dil ve lehçede doğal sesle 45 saniyeye kadar video, çoklu çekim sürekliliği, en fazla 70 referans (50 görsel, 10 video, 10 ses klibi) ve kaynak video üzerinde Edit ile Extend. |
+| **[Muse Video 2](#muse-video-2)** | Yalnızca fal.ai. Beş ayrı modda senkronize sesle 720p, 4–30 saniyelik video üretir. Mevcut görüntüyü değiştirmek için Video to Video, sonrasını üretmek için Continue Video seç. |
+
+### Muse Video 2
+
+Meta’nın Muse Video 2 modeli **yalnızca fal.ai** üzerinden çalışır. Masaüstünde fal.ai anahtarını **Provider keys** bölümüne kaydet (macOS Anahtar Zinciri veya Windows Credential Manager). Webde kurulum sahibi `FAL_KEY` değişkenini yalnızca **sunucuda** tanımlar; anahtarı tarayıcı koduna veya `VITE_*` değişkenine koyma. Ayrıca Meta anahtarı gerekmez.
+
+Dosyaları eklemeden önce aksiyonu seç. Aşağıdaki bağlantılar `meta/muse-video-2` altındaki her modun resmî fal API sayfasını açar.
+
+| Aksiyon | Gerekli medya | İsteğe bağlı medya | Varsayılan oran |
+| --- | --- | --- | --- |
+| [Text to Video](https://fal.ai/models/meta/muse-video-2/text-to-video/api) (varsayılan) | Yok; sahneyi metinle anlat | Yok | 16:9 |
+| [Image to Video](https://fal.ai/models/meta/muse-video-2/image-to-video/api) | İlk kare olarak tek görsel (`image_url`) | Yok; son kare eklenmez | Auto |
+| [Reference to Video](https://fal.ai/models/meta/muse-video-2/reference-to-video/api) | Yok | Görsel ve/veya ses; video kabul etmez | 16:9 |
+| [Video to Video](https://fal.ai/models/meta/muse-video-2/video-to-video/api) | Düzenleme, hareket veya kamera referansı için sıralı 1–5 klip (`video_urls`); **her biri en az 4 sn, toplam en fazla 30 sn** | Görsel ve/veya ses | Auto |
+| [Continue Video](https://fal.ai/models/meta/muse-video-2/continue-video/api) | **En az 4 sn** uzunluğunda tek kaynak klip (`video_url`). Daha uzun klipler de kabul edilir; fal yalnızca **son 30 saniyeyi** işler. | Görsel ve/veya ses | Auto |
+
+**Ayarlar ve referanslar**
+
+- `prompt` zorunludur; yalnızca boşluk olamaz. Etiketler dönüştürüldükten sonra sınır 1–10.000 Unicode karakter, Image to Video’da **1–9.964** karakterdir.
+- `duration`, Video to Video dahil tüm modlarda **4–30 tam saniye** olarak seçilen çıktı süresidir (varsayılan **5**). Continue Video son kareden devam eder ve kaynakla birleştirilmiş video yerine **yalnızca yeni bölümü** verir.
+- `resolution` yalnızca **720p** olabilir. Senkronize ses otomatik üretilir; ayrı bir ses düğmesi yoktur. Duyulmasını istediğin sesleri anlat. Gerekiyorsa `no speech` (konuşma olmasın) veya `no music` (müzik olmasın) yaz; sessizlik önemliyse sonucu kontrol et.
+- `aspect_ratio` için `16:9`, `9:16`, `1:1`, `4:3`, `3:4` veya `21:9` seçebilirsin. **Auto** yalnızca Image to Video, Video to Video ve Continue Video’da bulunur. Bu seçimde `aspect_ratio` gönderilmez; fal ilk görsele veya ilk videoya en yakın desteklenen oranı seçer. Video to Video’da fal kaynakları çıktı boyutuna ve 24 fps’ye dönüştürür.
+- İsteğe bağlı medya kabul eden modlarda kişi, ürün, mekân veya stil için **en fazla 20 görsel** (`reference_image_urls`), konuşma veya müzik için **en fazla 5 ses klibi** (`reference_audio_urls`) ekleyebilirsin. fal her ses klibini WAV’a dönüştürür ve **ilk 30 saniyesini** kullanır. Bunlar ek video kaynağı değil, referanstır.
+
+**Prompt yazımı**
+
+[Meta’nın Muse Video 2 rehberi](https://dev.meta.ai/docs/skills/muse-video-2-guide.md) her klipte tek bir belirgin harekete odaklanmayı önerir. Kurgu notları yerine izleyicinin ne görüp duyacağını anlat. Ayrıntılı sahneleri yaklaşık 10 saniyelik parçalar hâlinde deneyebilirsin. Konuşanı belirt ve her repliği konuşulacağı dilde, tırnak içinde bir kez yaz.
+
+Önce dosyaları ekle. Editör, alıntılanan diyalog dışındaki `@REF_IMAGE_1`, `@AUDIO_1` ve `@VIDEO_1` gibi etiketleri Muse’un büyük/küçük harfe duyarlı etiketlerine dönüştürür. Numaralandırma her medya türünde ekleme sırasına göre 1’den başlar: `@Image1`–`@Image20`, `@Audio1`–`@Audio5` ve **yalnızca Video to Video’da** `@Video1`–`@Video5`. Sadece eklediğin dosyaları numaralarıyla an ve her birinin görevini belirt.
+
+- **Text to Video:** `A red apple rolls across a sunlit wooden table and taps a cup. The camera follows at table height.` Tek hareketi, sesi ve kamerayı tarif et.
+- **Image to Video:** `From the first frame, the painter slowly turns toward the window and smiles. The camera moves closer.` İkinci bir fotoğrafı değil, ilk kareden sonraki hareketi anlat.
+- **Reference to Video:** `Ece from @Image1 enters the café from @Image2. In the voice of @Audio1 she says, "Günaydın."` Kişi, mekân ve sesi ayrı ayrı tanımla.
+- **Video to Video:** `Restyle @Video1 as a snowy night. Use the camera movement from @Video2.` İstediğin değişikliği doğrudan söyle.
+- **Continue Video:** `Continue seamlessly from the previous video. The cyclist rounds the bend and the sea comes into view.` Yalnızca sıradaki olayı anlat. Kaynağa `@Video1` **değil**, `the previous video` de. Sahne değişecekse `Hard cut to` ile başla ve yeni mekânı belirt.
+
+**Brainstorm** seçili mod için üç metin fikri sunar. Birini seçerek düzenlenebilir prompt alanına aktar. **Enhance** mevcut taslağı moda, süreye ve kadraja göre geliştirir. İkisi de **AI settings → AI Text Model** içindeki kendi seçimini kullanır; metin istekleri ayrıca ücretlendirilebilir. İkisi de video isteği göndermez. Promptu kontrol edip hazır olduğunda **Generate** düğmesine bas.
+
+**Ücret önizlemesi**
+
+fal’ın liste fiyatı **üretilen saniye başına 0,08 $**. Video to Video ve Continue Video’da ayrıca **işlenen kaynak video saniyesi başına 0,08 $** alınır. Görsel ve ses referansları bu süreye eklenmez.
+
+| Örnek | Tahmini ücret |
+| --- | --- |
+| Text, Image veya Reference: 5 / 10 / 30 sn çıktı | 0,40 $ / 0,80 $ / 2,40 $ |
+| Video to Video: iki kaynak (4 + 6 sn) ve 5 sn çıktı | (4 + 6 + 5) × 0,08 $ = **1,20 $** |
+| Continue Video: 45 sn kaynak ve 5 sn yeni bölüm | (30 + 5) × 0,08 $ = **2,80 $** |
+
+Kaynak süresi bilinmiyorsa toplam ücret tahmini gösterilemez. Tahminin görünmemesi üretimin ücretsiz olduğu anlamına gelmez. İş tamamlandığında gerçek tutarı fal’ın faturalama ekranından kontrol et. fal tarifeleri: [çıktı](https://fal.ai/models/meta/muse-video-2/text-to-video/llms.txt), [birden fazla video](https://fal.ai/models/meta/muse-video-2/video-to-video/llms.txt), [devam klibi](https://fal.ai/models/meta/muse-video-2/continue-video/llms.txt).
 
 ### Happy Wan
 

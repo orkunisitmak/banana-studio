@@ -25,6 +25,7 @@ import { createVideoTask, pollVideoTask, logVideoUsage, RecoverableVideoTaskErro
 import { videoDraftError } from './lib/video/videoDraftValidation';
 import { isFalSeedanceModel, falSeedanceLimits } from './lib/video/falSeedance25';
 import { getMagi2Limits } from './lib/video/magi2Config';
+import { estimateMuseVideo2Cost, getMuseVideo2DurationError, getMuseVideo2Limits, MUSE_VIDEO_2_MODEL } from './lib/video/museVideo2';
 import { OMNI_MODEL, OMNI_LIMITS } from './lib/video/omniFlash';
 import { DEFAULT_HAPPY_WAN_OPTIONS, getHappyWanLimits, getHappyWanTier, HAPPY_WAN_MODEL } from './lib/video/happyWan';
 import { EVO_H3_CAPABILITIES } from './lib/video/evoH3Max';
@@ -91,7 +92,8 @@ const normalizeStoredMedia = (media: GeneratedMedia): GeneratedMedia => {
     referenceAudios: media.referenceAudios || [],
     mediaType: media.mediaType || 'image',
     videoOperation: media.mediaType === 'video' ? (media.videoOperation || 'generate') : undefined,
-    videoPromptExpansionMode: media.mediaType === 'video' && media.videoModel !== HAPPY_WAN_MODEL ? (media.videoPromptExpansionMode || 'balanced') : undefined,
+    videoPromptExpansionMode: media.mediaType === 'video' && media.videoModel !== HAPPY_WAN_MODEL && media.videoModel !== MUSE_VIDEO_2_MODEL
+      ? (media.videoPromptExpansionMode || 'balanced') : undefined,
   };
 };
 
@@ -291,6 +293,16 @@ const AuthorizedWorkspace: React.FC<{
     audioEnabled: true,
     videoPromptExpansionMode: 'balanced',
   });
+  // Let ordinary edits and other attachments proceed, but retire in-flight
+  // gallery reads on every action change, even if the user switches back.
+  const galleryAttachment = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    galleryAttachment.current = controller;
+    return () => controller.abort();
+  }, [promptLoadVersion, config.mode, config.imageModel, config.imageOperation, config.videoModel,
+    config.videoProvider, config.videoOperation, config.magi2Mode, config.h3MaxMode, config.museVideo2Mode]);
+
   const brainstormDraftRef = useRef(config);
   useLayoutEffect(() => {
     brainstormDraftRef.current = config;
@@ -726,9 +738,10 @@ const AuthorizedWorkspace: React.FC<{
 
       if (videoResult.urls.length > 0) {
         const videoUrl = videoResult.urls[0];
-        const providerExpandedPrompt = videoResult.expandedPrompt;
+        const providerExpandedPrompt = baseMedia?.museVideo2Mode ? undefined : videoResult.expandedPrompt;
         const finalCost = videoResult.actualCostUsd != null
           ? { usd: videoResult.actualCostUsd, source: 'provider_actual' as const }
+          : baseMedia?.generationCost?.source === 'provider_actual' ? baseMedia.generationCost
           : videoResult.reservedCost || baseMedia?.generationCost;
         const generationCompletedAt = Date.now();
         const generationTime = Math.max(1, Math.round((generationCompletedAt - generationStartedAt) / 1000));
@@ -937,12 +950,18 @@ const AuthorizedWorkspace: React.FC<{
       const isFalSeedance = config.videoProvider === 'fal' && isFalSeedanceModel(config.videoModel);
       const isHappyWan = config.videoModel === HAPPY_WAN_MODEL;
       const magi2Mode = config.videoModel === 'magi-2' ? config.magi2Mode || 'text_only' : undefined;
+      const museVideo2Mode = config.videoModel === 'muse-video-2' ? config.museVideo2Mode ?? 'text_to_video' : undefined;
+      if (museVideo2Mode) {
+        config.museVideo2Mode = museVideo2Mode;
+        config.audioEnabled = true;
+        config.videoPromptExpansionMode = 'disabled';
+      }
       const h3MaxMode = isEvoH3 ? getEvoH3DraftMode(config) : isH3 ? getH3MaxMode(config) : undefined;
       const h3MaxOptions = isH3 && !isEvoH3 ? config.h3MaxOptions : undefined;
       const falSeedanceOptions = isFalSeedance ? sanitizeFalSeedanceOptions(config.falSeedanceOptions) : undefined;
       const happyWanOptions = isHappyWan ? { ...DEFAULT_HAPPY_WAN_OPTIONS, ...config.happyWanOptions, enableSafetyChecker: false, tier: getHappyWanTier(config.happyWanOptions) } : undefined;
       const requestedVideoDuration = !isH3 && (config.videoOperation === 'edit' || config.videoOperation === 'upscale') ? -1 : config.videoDuration;
-      const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
+      const effectiveVideoPromptExpansionMode = isH3 && !isEvoH3 ? h3MaxOptions?.promptExpansionMode || config.videoPromptExpansionMode || 'balanced' : isEvoH3 || isFalSeedance || magi2Mode || museVideo2Mode || isHappyWan ? undefined : config.videoPromptExpansionMode;
       const requestedVideoAspectRatio = isEvoH3 ? h3MaxMode === 'image_to_video' ? 'adaptive' : config.videoAspectRatio : h3MaxMode
         ? H3_MAX_CAPABILITIES[h3MaxMode].aspectRatios.length ? config.videoAspectRatio : 'adaptive'
         : config.videoOperation === 'edit' || config.videoOperation === 'extend' || config.videoOperation === 'upscale' ? 'adaptive' : config.videoAspectRatio;
@@ -971,9 +990,10 @@ const AuthorizedWorkspace: React.FC<{
         videoAspectRatio: requestedVideoAspectRatio,
         videoQuality: config.videoQuality,
         videoDuration: requestedVideoDuration,
-        audioEnabled: isFalSeedance ? true : isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
+        audioEnabled: isFalSeedance || museVideo2Mode ? true : isHappyWan ? config.audioEnabled !== false : config.audioEnabled,
         videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
+        h3MaxMode, h3MaxOptions, magi2Mode, museVideo2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
+        generationCost: museVideo2Mode ? estimateMuseVideo2Cost(config) ?? undefined : undefined,
         generationStartedAt: genStart,
         videoProgress: 0,
         videoStage: 'sending',
@@ -984,23 +1004,7 @@ const AuthorizedWorkspace: React.FC<{
       setActiveRequests(prev => prev + 1);
 
       // Save to DB immediately so it survives refresh even before we get a task ID
-      const pendingSaved=await createPendingVideo(videoId, '', config.prompt, {
-        videoModel: config.videoModel || DEFAULT_VIDEO_MODEL,
-        videoOperation: config.videoOperation || 'generate',
-        videoAspectRatio: requestedVideoAspectRatio,
-        videoQuality: config.videoQuality,
-        videoDuration: requestedVideoDuration,
-        audioEnabled: placeholder.audioEnabled,
-        videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-        h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions, generationProvider: config.videoProvider,
-        folderId: currentFolderId,
-        referenceImages: config.referenceImages,
-        referenceVideos: config.referenceVideos,
-        referenceAudios: config.referenceAudios,
-        generationStartedAt: genStart,
-        originalPrompt: config.originalPrompt,
-        promptPreparation: config.promptPreparation,
-      });
+      const pendingSaved=await createPendingVideo(videoId, '', config.prompt, placeholder);
 
       if(!pendingSaved){
         const message='Could not save this video job. No generation request was sent. Try again shortly.';
@@ -1033,7 +1037,7 @@ const AuthorizedWorkspace: React.FC<{
         const assertActive = () => {
           if (deletedMediaIdsRef.current.has(videoId)) throw new DeletedVideoError();
         };
-        const { taskId, provider, endpoint, queueEndpoint, cost, mode, referenceImages, referenceVideos, referenceAudios } = await createVideoTask(config, {
+        const { taskId, provider, endpoint, queueEndpoint, cost = placeholder.generationCost, mode, referenceImages, referenceVideos, referenceAudios } = await createVideoTask(config, {
           id: videoId, userId, assertActive,
           savePreparedReferences: async refs => {
             assertActive();
@@ -1053,7 +1057,7 @@ const AuthorizedWorkspace: React.FC<{
             falQueueEndpoint: queueEndpoint,
             videoOperation: config.videoOperation || 'generate',
             videoPromptExpansionMode: effectiveVideoPromptExpansionMode,
-            h3MaxMode, h3MaxOptions, magi2Mode, falSeedanceOptions, happyWanOptions,
+            h3MaxMode, h3MaxOptions, magi2Mode, museVideo2Mode, falSeedanceOptions, happyWanOptions,
           },
         });
         // Also store task_id. Until the row holds it, a reload cannot resume
@@ -1064,7 +1068,9 @@ const AuthorizedWorkspace: React.FC<{
         // Record acceptance, not just successful renders. The fal H3 and Seedance
         // handlers already record this server-side; do not count them twice.
         await assertWorkspaceSession();
-        if (!(provider === 'fal' && (isH3 || isFalSeedance))) logVideoUsage(config.prompt, 1, config, mode, cost);
+        if (!(provider === 'fal' && (isH3 || isFalSeedance))) {
+          logVideoUsage(config.prompt, 1, museVideo2Mode ? { ...config, referenceVideos } : config, mode, cost);
+        }
 
         setGeneratedMedia(prev => prev.map(item =>
           item.id === videoId ? { ...item, status: 'processing', videoStage: 'generating', taskId, taskIdUnsaved: !taskIdSaved || undefined, generationProvider: provider, providerModel: endpoint, falEndpoint: endpoint, falQueueEndpoint: queueEndpoint, generationCost: cost, referenceImages: referenceImages || item.referenceImages, referenceVideos, referenceAudios } : item
@@ -1079,7 +1085,7 @@ const AuthorizedWorkspace: React.FC<{
 
         if (videoResult.urls.length > 0) {
           const videoUrl = videoResult.urls[0];
-          const providerExpandedPrompt = videoResult.expandedPrompt;
+          const providerExpandedPrompt = museVideo2Mode ? undefined : videoResult.expandedPrompt;
           const finalCost = videoResult.actualCostUsd != null
             ? { usd: videoResult.actualCostUsd, source: 'provider_actual' as const }
             : videoResult.reservedCost || cost;
@@ -1796,9 +1802,9 @@ const AuthorizedWorkspace: React.FC<{
 
   // The limit is checked against the latest config inside the updater. flushSync
   // runs that pure updater now, so exactly one toast reports what happened.
-  const handleUseAsReference = async (media: GeneratedMedia) => {
+  const handleUseAsReference = async (media: GeneratedMedia, signal?: AbortSignal) => {
     const loadId = recreateLoadIdRef.current;
-    const isCurrent = () => loadId === recreateLoadIdRef.current;
+    const isCurrent = () => !signal?.aborted && loadId === recreateLoadIdRef.current;
     try {
       const url = await workspaceStorage.refreshMediaAccessUrl(media.url, false).catch(() => media.url);
       if (!isCurrent()) return;
@@ -1806,8 +1812,10 @@ const AuthorizedWorkspace: React.FC<{
         const duration = await galleryVideoDuration({ url, videoOutputDuration: media.videoOutputDuration, videoDuration: media.videoDuration });
         if (!isCurrent()) return;
         let limit: number | null = null;
+        let durationError: string | null = null;
         flushSync(() => setConfig(prev => {
-          const MAX_VIDEOS = prev.videoModel === 'magi-2' ? getMagi2Limits(prev.magi2Mode).videos
+          const MAX_VIDEOS = prev.videoModel === 'muse-video-2' ? getMuseVideo2Limits(prev.museVideo2Mode).videos
+            : prev.videoModel === 'magi-2' ? getMagi2Limits(prev.magi2Mode).videos
             : prev.videoModel === OMNI_MODEL ? prev.videoOperation === 'generate' ? OMNI_LIMITS.referenceVideos : 1
             : prev.videoModel === HAPPY_WAN_MODEL ? getHappyWanLimits(prev.videoOperation).videos
             : prev.videoModel === 'minimax-h3' && prev.videoProvider === 'evolink' ? prev.h3MaxMode === 'reference_to_video' ? Math.max(0, Math.min(EVO_H3_CAPABILITIES.maxVideos, EVO_H3_CAPABILITIES.maxReferences - prev.referenceImages.length - (prev.referenceAudios?.length || 0))) : 0
@@ -1819,6 +1827,11 @@ const AuthorizedWorkspace: React.FC<{
             : 3;
           // A zero limit (e.g. Text to Video Max) is full too.
           if ((prev.referenceVideos?.length || 0) >= MAX_VIDEOS) { limit = MAX_VIDEOS; return prev; }
+          if (prev.videoModel === 'muse-video-2') {
+            durationError = getMuseVideo2DurationError(prev.museVideo2Mode ?? 'text_to_video',
+              [...(prev.referenceVideos || []).map(video => video.duration), duration]);
+            if (durationError) return prev;
+          }
           return {
             ...prev,
             referenceVideos: [
@@ -1835,11 +1848,12 @@ const AuthorizedWorkspace: React.FC<{
           };
         }));
         if (limit !== null) toast.warning('Limit Reached', `Maximum of ${limit} ${limit === 1 ? 'reference video' : 'reference videos'} allowed for this operation.`);
+        else if (durationError) toast.warning('Video inputs', durationError);
         else toast.success('Video Reference Added', 'Video added as reference. Switched to video mode.');
         return;
       }
 
-      const response = await fetch(url);
+      const response = await fetch(url, { signal });
       if (!isCurrent()) return;
       // An expired link returns an error page; never add that as an image.
       if (!response.ok) throw new Error(`Reference download failed (${response.status})`);
@@ -1996,7 +2010,7 @@ const AuthorizedWorkspace: React.FC<{
         onImageSelect={setSelectedImageId}
         onClear={handleClearHistory}
         onToggleHistory={() => setIsHistoryOpen(!isHistoryOpen)}
-        onUseAsReference={handleUseAsReference}
+        onUseAsReference={media => handleUseAsReference(media, galleryAttachment.current?.signal)}
         onRecreate={handleRecreate}
         onRecoverVideo={handleRecoverVideo}
         onRecoverImage={handleRecoverImage}

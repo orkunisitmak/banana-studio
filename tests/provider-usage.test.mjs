@@ -416,6 +416,7 @@ test('public historical and current image, video and shared text endpoints each 
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit', 'extend', 'upscale'].map(mode => `google/gemini-omni-flash/v1.2/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(mode => `alibaba/happy-wan/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video', 'edit-video', 'extend-video'].map(mode => `alibaba/happy-wan/prime/${mode}`),
+    ...['text-to-video', 'image-to-video', 'reference-to-video', 'video-to-video', 'continue-video'].map(mode => `meta/muse-video-2/${mode}`),
     ...['text-to-video', 'image-to-video', 'reference-to-video'].map(mode => `bytedance/seedance-2.5/${mode}`),
   ];
   const text = 'openrouter/router/openai/v1/chat/completions';

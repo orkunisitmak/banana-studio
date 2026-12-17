@@ -17,7 +17,7 @@ INSERT INTO public.generations(id,user_id,prompt,created_at) VALUES ('owner-imag
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
 SELECT set_config('request.jwt.claims','{"email":"member@example.invalid"}',false);
-DO $$ DECLARE prefs jsonb; BEGIN
+DO $$ DECLARE prefs jsonb; route text; BEGIN
  IF NOT public.is_authorized() THEN RAISE EXCEPTION 'Invited user denied';END IF;
  IF public.is_admin() THEN RAISE EXCEPTION 'Member has admin rights';END IF;
  IF (SELECT count(*) FROM public.generations)<>1 THEN RAISE EXCEPTION 'Cross-owner gallery access';END IF;
@@ -50,6 +50,16 @@ DO $$ DECLARE prefs jsonb; BEGIN
  BEGIN
   PERFORM public.save_provider_preference(auth.uid(),'happy-wan','evolink'); RAISE EXCEPTION 'Foreign provider saved for Happy Wan';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ FOREACH route IN ARRAY ARRAY['fal','off','auto'] LOOP
+  PERFORM public.save_provider_preference(auth.uid(),'muse-video-2',route);
+  IF public.get_provider_preferences()->>'muse-video-2' IS DISTINCT FROM route THEN RAISE EXCEPTION 'Muse Video 2 route % not saved',route; END IF;
+ END LOOP;
+ BEGIN
+  PERFORM public.save_provider_preference(auth.uid(),'muse-video-2','evolink'); RAISE EXCEPTION 'Foreign provider saved for Muse Video 2';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'muse-video-2','off'); RAISE EXCEPTION 'Member edited Muse Video 2 workspace policy';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','fal');
  PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','auto');
  PERFORM public.save_provider_preference(auth.uid(),'gemini-nano-banana-3','off');
@@ -91,6 +101,15 @@ DO $$ BEGIN
   PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan','auto'); RAISE EXCEPTION 'Auto accepted as Happy Wan workspace policy';
  EXCEPTION WHEN check_violation THEN NULL; END;
  PERFORM public.save_workspace_provider_policy(auth.uid(),'happy-wan',NULL);
+ PERFORM public.save_workspace_provider_policy(auth.uid(),'muse-video-2','fal');
+ IF public.get_provider_preferences()->>'muse-video-2' IS DISTINCT FROM 'fal' THEN RAISE EXCEPTION 'Muse Video 2 workspace pin not applied'; END IF;
+ PERFORM public.save_workspace_provider_policy(auth.uid(),'muse-video-2','off');
+ BEGIN
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'muse-video-2','openrouter'); RAISE EXCEPTION 'Workspace pinned unsupported provider for Muse Video 2';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  PERFORM public.save_workspace_provider_policy(auth.uid(),'muse-video-2','auto'); RAISE EXCEPTION 'Auto accepted as Muse Video 2 workspace policy';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN
   PERFORM public.save_workspace_provider_policy(auth.uid(),'minimax-h3','auto'); RAISE EXCEPTION 'Auto accepted as a pinned workspace policy';
  EXCEPTION WHEN check_violation THEN NULL; END;
@@ -102,7 +121,9 @@ SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002'
 DO $$ DECLARE snapshot jsonb; BEGIN
  PERFORM public.save_provider_preference(auth.uid(),'magi-2','evolink');
  snapshot := public.get_provider_preferences(auth.uid(),true);
- IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off","happy-wan":"off","gemini-nano-banana-3":"off"}'::jsonb
+ IF snapshot->'preferences' IS DISTINCT FROM '{"minimax-h3":"fal","seedance-2.5":"off","magi-2":"off","happy-wan":"off","muse-video-2":"off","gemini-nano-banana-3":"off"}'::jsonb
+    OR snapshot->'personal'->>'muse-video-2' IS DISTINCT FROM 'auto'
+    OR snapshot->'policy'->>'muse-video-2' IS DISTINCT FROM 'off'
     OR snapshot->'personal'->>'minimax-h3' IS DISTINCT FROM 'evolink'
     OR snapshot->'policy'->>'seedance-2.5' IS DISTINCT FROM 'fal'
     OR public.get_provider_preferences() IS DISTINCT FROM snapshot->'preferences' THEN RAISE EXCEPTION 'Effective workspace policy is inconsistent'; END IF;
@@ -113,9 +134,10 @@ END $$;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
 SELECT public.save_workspace_provider_policy(auth.uid(),'minimax-h3',NULL);
 SELECT public.save_workspace_provider_policy(auth.uid(),'magi-2',NULL);
+SELECT public.save_workspace_provider_policy(auth.uid(),'muse-video-2',NULL);
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
 DO $$ BEGIN
- IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off","gemini-nano-banana-3":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
+ IF public.get_provider_preferences() IS DISTINCT FROM '{"minimax-h3":"evolink","magi-2":"evolink","seedance-2.5":"off","happy-wan":"off","muse-video-2":"auto","gemini-nano-banana-3":"off"}'::jsonb THEN RAISE EXCEPTION 'Clearing workspace policy did not restore personal choices'; END IF;
 END $$;
 
 -- Exercise explicit Astra choices without changing the rest of the fresh-install fixtures.

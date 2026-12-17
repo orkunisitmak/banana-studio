@@ -65,6 +65,9 @@ import { EVO_H3_ACTIONS, EvoH3MaxSettings, getEvoH3Limits, selectEvoH3Max } from
 import { MAGI2_LIMITS, MAGI2_MODEL } from '../lib/video/magi2';
 import { MAGI2_CLIP_MIME, getMagi2Images, getMagi2Limits } from '../lib/video/magi2Config';
 import { MAGI2_ACTIONS, Magi2Settings, selectMagi2 } from './Magi2Settings';
+import { estimateMuseVideo2Cost, getMuseVideo2Limits, MUSE_VIDEO_2_MODEL, MUSE_VIDEO_2_MODE_LABELS } from '../lib/video/museVideo2';
+import { getMuseVideo2Hint, MuseVideo2Settings, selectMuseVideo2 } from './MuseVideo2Settings';
+import { MuseVideo2Brainstorm } from './MuseVideo2Brainstorm';
 import { estimateOmniCost, getOmniDurationOptions, getOmniFrames, getOmniMode, normalizeOmniDuration, OMNI_ASPECT_RATIOS, OMNI_LIMITS, OMNI_MODEL, OMNI_OPERATIONS, OMNI_QUALITIES, OMNI_UPSCALE_QUALITIES } from '../lib/video/omniFlash';
 import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, getHappyWanTier, HAPPY_WAN_ASPECT_RATIOS, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, HAPPY_WAN_OPERATIONS, normalizeHappyWanDuration, type HappyWanAspectRatio } from '../lib/video/happyWan';
 import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
@@ -111,6 +114,8 @@ const seedreamActions = [
 const nanoBanana3Actions = NANO_BANANA_3_MODES.map(value => ({ label: NANO_BANANA_3_MODE_LABELS[value], value }));
 const STANDARD_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
 const STANDARD_RESOLUTIONS = ['1K', '2K', '4K'] as const;
+const nativeVideoAccept = 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm';
+const nativeAudioAccept = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aif,.aiff';
 
 // fal's 12-file pool excludes keyframes and a target soundtrack. Pending reads
 // and Undo must use the same capacity, including when one finishes after the other.
@@ -472,13 +477,13 @@ export const Controls: React.FC<ControlsProps> = ({
   const [enhanceModelLabel, setEnhanceModelLabel] = useState('');
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
-  const [readingMagi2References, setReadingMagi2References] = useState(0);
+  const [referenceReads, setReferenceReads] = useState<{ draft: object; count: number } | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  useEffect(() => { setAttachmentError(null); }, [config.mode, config.imageModel, config.videoModel, config.videoOperation, config.h3MaxMode]);
+  useEffect(() => { setAttachmentError(null); }, [config.mode, config.imageModel, config.videoModel, config.videoOperation, config.h3MaxMode, config.museVideo2Mode]);
   const [sizeAdjustment, setSizeAdjustment] = useState<{ size: string; text: string } | null>(null);
   useEffect(() => {
     setGenerationError(null);
-  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.nanoBanana3Options, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.happyWanOptions]);
+  }, [config.prompt, config.originalPrompt, config.referenceImages, config.imageModel, config.seedreamOptions, config.nanoBanana3Options, config.mode, config.videoModel, config.videoProvider, config.videoOperation, config.h3MaxMode, config.magi2Mode, config.museVideo2Mode, config.happyWanOptions]);
   const latestConfigRef = useRef(config);
   useLayoutEffect(() => { latestConfigRef.current = config; }, [config]);
   const selectedVideoModel = config.videoModel || DEFAULT_VIDEO_MODEL;
@@ -533,7 +538,7 @@ export const Controls: React.FC<ControlsProps> = ({
   }, [promptLoadVersion, isMinimized]);
   const [isDragging, setIsDragging] = useState(false);
   const insertSourceUploadRef = useRef<{ draft: object } | null>(null);
-  const insertDraftKeyFor = (draftConfig: GenerationConfig) => JSON.stringify([promptLoadVersion, draftConfig.mode, draftConfig.videoModel, draftConfig.videoProvider, draftConfig.magi2Mode, draftConfig.videoOperation, draftConfig.h3MaxMode]);
+  const insertDraftKeyFor = (draftConfig: GenerationConfig) => JSON.stringify([promptLoadVersion, draftConfig.mode, draftConfig.videoModel, draftConfig.videoProvider, draftConfig.magi2Mode, draftConfig.museVideo2Mode, draftConfig.videoOperation, draftConfig.h3MaxMode]);
   const insertDraftKey = insertDraftKeyFor(config);
   const insertUploadDraftRef = useRef({ key: insertDraftKey, token: {} });
   const videoUploadDraft = insertUploadDraftRef.current.key === insertDraftKey ? insertUploadDraftRef.current.token : {};
@@ -711,12 +716,21 @@ export const Controls: React.FC<ControlsProps> = ({
   const isMagi2 = config.mode === 'video' && config.videoModel === MAGI2_MODEL;
   const magi2Mode = config.magi2Mode ?? 'text_only';
   const magi2Limits = isMagi2 ? getMagi2Limits(magi2Mode) : undefined;
+  const isMuseVideo2 = config.mode === 'video' && config.videoModel === MUSE_VIDEO_2_MODEL;
+  const museVideo2Mode = config.museVideo2Mode ?? 'text_to_video';
+  const museLimits = isMuseVideo2 ? getMuseVideo2Limits(museVideo2Mode) : undefined;
+  const museImageReferences = museVideo2Mode !== 'text_to_video' && museVideo2Mode !== 'image_to_video';
+  const museVideoLabel = (index: number) => museVideo2Mode === 'continue_video' && index === 0 ? 'Previous video'
+    : museLimits && index < museLimits.videos ? `@Video${index + 1}` : 'Extra video';
+  const museAudioLabel = (index: number) => museLimits && index < museLimits.audios ? `@Audio${index + 1}` : 'Extra audio';
   const displayedImages = isMagi2 ? getMagi2Images(config) : config.referenceImages;
   const evoH3Mode = config.h3MaxMode === 'image_to_video' || config.h3MaxMode === 'reference_to_video' ? config.h3MaxMode : 'text_to_video';
   const evoLimits = isEvoH3 ? getEvoH3Limits(config) : undefined;
-  const orderedMedia = isEvoH3 || isMagi2;
+  const orderedMedia = isEvoH3 || isMagi2 || isMuseVideo2;
   const orderedFrames = isEvoH3 && evoH3Mode === 'image_to_video' || isMagi2 && magi2Mode === 'image_to_video';
-  const orderedImageLabel = (index: number) => orderedFrames && index < 2
+  const orderedImageLabel = (index: number) => isMuseVideo2
+    ? museImageReferences && museLimits && index < museLimits.images ? `@Image${index + 1}` : museVideo2Mode === 'image_to_video' && index === 0 ? 'First frame' : 'Extra image'
+    : orderedFrames && index < 2
     ? index === 0 ? 'First frame' : 'Last frame' : `Image ${index + 1}`;
   const h3State = getH3MaxUIState(config);
   const h3Limits = isH3VideoConfig ? getH3ReferenceLimits(config, h3State) : undefined;
@@ -788,27 +802,37 @@ export const Controls: React.FC<ControlsProps> = ({
   const openRouterVideo = config.mode === 'video' && isSeedanceModel(config.videoModel) && providerRoute.provider === 'openrouter';
   const maxReferenceVideos = openRouterVideo ? 0 : h3Limits ? h3Limits.videos
     : magi2Limits ? magi2Limits.videos
+    : museLimits ? museLimits.videos
     : happyWanLimits ? happyWanLimits.videos
     : evoLimits ? evoLimits.videos
     : isOmniVideoConfig ? omniGenerates ? OMNI_LIMITS.referenceVideos : 1
     : falMode === 'image_to_video' ? 0
     : (config.videoOperation === 'edit' || config.videoOperation === 'extend') && !isFalSeedance ? 1 : seedanceLimits?.videos ?? 3;
-  const maxReferenceAudios = openRouterVideo ? 0 : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : h3Limits ? h3Limits.audios : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
+  const maxReferenceAudios = openRouterVideo ? 0 : museLimits ? museLimits.audios : magi2Limits ? magi2Limits.audios : happyWanLimits ? happyWanLimits.audios : evoLimits ? evoLimits.audios : h3Limits ? h3Limits.audios : isOmniVideoConfig || falMode === 'image_to_video' ? 0 : seedanceLimits?.audios ?? 3;
   const isSeedream = config.mode === 'image' && config.imageModel === SEEDREAM_MODEL;
   const seedream = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
   const isLayerize = isSeedream && seedream.mode === 'layerize';
   const isNanoBanana3 = config.mode === 'image' && config.imageModel === NANO_BANANA_3_MODEL;
   const nb3 = normalizeNanoBanana3Options(config.nanoBanana3Options, config);
   const nb3PromptOptional = isNanoBanana3 && ['layer-decomposition', 'dense-perception', 'segment'].includes(nb3.mode);
-  const maxReferenceImages = h3Limits?.images ?? evoLimits?.images ?? getReferenceImageLimit({ ...config, videoProvider: config.mode === 'video' ? providerRoute.provider : config.videoProvider });
+  const maxReferenceImages = museLimits?.images ?? h3Limits?.images ?? evoLimits?.images ?? getReferenceImageLimit({ ...config, videoProvider: config.mode === 'video' ? providerRoute.provider : config.videoProvider });
 
   // Limits follow committed edits; Clear invalidates reads immediately, even before a render.
   const attachLimits = {
     images: maxReferenceImages, audios: maxReferenceAudios, videos: maxReferenceVideos,
+    museVideo2Mode: isMuseVideo2 ? museVideo2Mode : undefined,
     get epoch() { return galleryDropEpochRef.current; },
   };
   const attachLimitsRef = useRef(attachLimits);
-  useLayoutEffect(() => { attachLimitsRef.current = attachLimits; });
+  useLayoutEffect(() => {
+    // A different Muse action can give the same file a different meaning.
+    if (attachLimitsRef.current.museVideo2Mode !== attachLimits.museVideo2Mode) {
+      galleryDropEpochRef.current += 1;
+      galleryDropChainRef.current = Promise.resolve();
+    }
+    attachLimitsRef.current = attachLimits;
+  });
+  const readingReferences = referenceReads?.draft === videoUploadDraft && referenceReads.count > 0;
   const hasStaleEnhancedPrompt = h3PromptSupported && isEnhancedPromptStale(config);
 
   const formatVideoModel = (model?: VideoModelId) => model ? getVideoModelLabel(model) : 'Video';
@@ -823,7 +847,8 @@ export const Controls: React.FC<ControlsProps> = ({
   const enhancedPromptTargetLabel = config.enhancedForMode === 'video'
     ? config.enhancedForVideoModel === 'minimax-h3' && config.enhancedForH3MaxMode ? H3_MAX_MODE_OPTIONS.find(option => option.value === config.enhancedForH3MaxMode)?.label || 'MiniMax H3 Max' : `${formatVideoModel(config.enhancedForVideoModel)} · ${formatVideoOperation(config.enhancedForVideoOperation)}`
     : config.enhancedForImageModel ? getImageModelLabel(config.enhancedForImageModel) : 'Image';
-  const currentPromptTargetLabel = config.mode === 'video'
+  const currentPromptTargetLabel = isMuseVideo2 ? `Muse Video 2 · ${MUSE_VIDEO_2_MODE_LABELS[museVideo2Mode]}`
+    : config.mode === 'video'
     ? isMagi2 ? `MAGI-2 · ${MAGI2_ACTIONS.find(option => option.value === magi2Mode)?.label}` : isEvoH3 ? `EvoLink · ${EVO_H3_ACTIONS.find(option => option.value === evoH3Mode)?.label}` : isH3VideoConfig ? H3_MAX_MODE_OPTIONS.find(option => option.value === h3State.mode)?.label || 'MiniMax H3 Max' : `${formatVideoModel(config.videoModel)} · ${formatVideoOperation(getVideoPromptIntent(config))}`
     : getImageModelLabel(config.imageModel);
   const hasEnhanceInput = h3PromptSupported && (config.prompt.trim().length > 0
@@ -835,7 +860,7 @@ export const Controls: React.FC<ControlsProps> = ({
     if (!enabled(videoModel)) return;
     let videoProvider;
     try { videoProvider = resolveProvider(videoModel, settings.preferences[videoModel], providerRoute.available); } catch { /* Keep enabled models selectable even before their key is added. */ }
-    const config = { ...latestConfigRef.current, videoProvider };
+    const config = { ...latestConfigRef.current, videoProvider, museVideo2Mode: undefined };
     if (videoProvider === 'openrouter' && isSeedanceModel(videoModel)) {
       onChange({ ...config, videoModel, videoOperation: 'generate', happyWanOptions: undefined, videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
         videoQuality: config.videoQuality === '480p' ? config.videoQuality : '720p',
@@ -865,6 +890,11 @@ export const Controls: React.FC<ControlsProps> = ({
       }
       for (const url of trimmedBlobs) URL.revokeObjectURL(url);
       onChange(next);
+      return;
+    }
+    if (videoModel === MUSE_VIDEO_2_MODEL) {
+      if (config.videoModel !== videoModel) onChange(selectMuseVideo2(config));
+      else if (videoProvider !== latestConfigRef.current.videoProvider) onChange({ ...latestConfigRef.current, videoProvider });
       return;
     }
     if (videoModel === EVO_H3_MODEL && videoProvider === 'evolink') {
@@ -996,14 +1026,18 @@ export const Controls: React.FC<ControlsProps> = ({
   };
 
   const readAttachments = async (read: () => Promise<void>) => {
-    if (!isMagi2) return read();
-    const epoch = galleryDropEpochRef.current;
-    setReadingMagi2References(count => count + 1);
+    if (!isMagi2 && !attachLimitsRef.current.museVideo2Mode) return read();
+    const draft = videoUploadDraft;
+    const updateReads = (delta: number) => setReferenceReads(previous => {
+      if (draft !== insertUploadDraftRef.current.token) return previous;
+      return { draft, count: (previous?.draft === draft ? previous.count : 0) + delta };
+    });
+    updateReads(1);
     try { await read(); }
     catch (error) {
-      if (epoch === galleryDropEpochRef.current) addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.');
+      if (draft === insertUploadDraftRef.current.token) addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.');
     }
-    finally { setReadingMagi2References(count => count - 1); }
+    finally { updateReads(-1); }
   };
 
   const processImageFiles = (files: (File | Blob)[]) => readAttachments(async () => {
@@ -1159,7 +1193,16 @@ export const Controls: React.FC<ControlsProps> = ({
         }
         results.push(...source);
       }
-      results.push(...await Promise.allSettled(files.slice(needsSource ? 1 : 0).map(file => uploadReferenceVideo(file, isH3VideoConfig))));
+      const clips = needsSource ? files.slice(1) : files;
+      const muse = attachLimitsRef.current.museVideo2Mode;
+      const uploads = Promise.allSettled(clips.map(file => uploadReferenceVideo(file, isH3VideoConfig || !!muse)));
+      if (muse) {
+        // Keep @Video1 first even if a later selection or gallery drop finishes
+        // sooner. Only draft commits wait their turn, not the uploads.
+        const turn = galleryDropChainRef.current.then(() => uploads);
+        galleryDropChainRef.current = turn.then(() => undefined);
+        results.push(...await turn);
+      } else results.push(...await uploads);
       if (draft !== insertUploadDraftRef.current.token) return;
       const newRefs = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
       const failures = results.flatMap(result =>
@@ -1191,9 +1234,7 @@ export const Controls: React.FC<ControlsProps> = ({
           return next;
         }));
       }
-      if (failures.length > 0) {
-        setAttachmentError(failures.join('\n'));
-      }
+      failures.forEach(addAttachmentError);
       if (sourceChanged) addAttachmentError('The Insert source video changed while uploading. Add the clips again for the current source.');
       if (dropped) addAttachmentError(`Limit reached: ${attachLimitsRef.current.videos} ${attachLimitsRef.current.videos === 1 ? 'video' : 'videos'} max.`);
     } finally {
@@ -1291,9 +1332,50 @@ export const Controls: React.FC<ControlsProps> = ({
     await processAudioFiles(files);
   };
 
+  const processMuseFiles = async (files: File[]) => {
+    if (videoUploadDraft !== insertUploadDraftRef.current.token || !files.length) return;
+    const images: File[] = [], videos: File[] = [], audios: File[] = [];
+    for (const file of files) {
+      const mime = getMimeType(file, file.name);
+      if (!file.size) {
+        setAttachmentError(`${file.name} is empty or could not be read.`);
+        return;
+      }
+      if (mime.startsWith('image/')) images.push(file);
+      else if (/^video\/(?:mp4|mov|quicktime|webm)$/i.test(mime)) videos.push(file);
+      else if (mime.startsWith('audio/')) audios.push(file);
+      else {
+        setAttachmentError(`Unsupported Muse Video 2 attachment: ${file.name}. Choose an image, MP4, MOV, WebM or audio file.`);
+        return;
+      }
+    }
+    // Reject an overfull selection as a unit, before uploading anything or
+    // changing the numbering used by the prompt.
+    if (images.length + config.referenceImages.length > maxReferenceImages ||
+        videos.length + currentReferenceVideos.length + uploadingReferenceVideos > maxReferenceVideos ||
+        audios.length + currentReferenceAudios.length > maxReferenceAudios) {
+      setAttachmentError(`${MUSE_VIDEO_2_MODE_LABELS[museVideo2Mode]} limits: ${maxReferenceImages} ${maxReferenceImages === 1 ? 'image' : 'images'}, ${maxReferenceVideos} ${maxReferenceVideos === 1 ? 'video' : 'videos'}, ${maxReferenceAudios} audio clips. Remove attachments or choose another action.`);
+      return;
+    }
+    setAttachmentError(null);
+    // Start video uploads in the picker event, without waiting for image reads.
+    await Promise.all([
+      images.length && processImageFiles(images),
+      videos.length && processVideoFiles(videos),
+      audios.length && processAudioFiles(audios),
+    ]);
+  };
+
+  const handleMuseFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from<File>(event.target.files || []);
+    event.target.value = '';
+    await processMuseFiles(files);
+  };
+
+  const museTextBusy = isMuseVideo2 && (uploadingReferenceVideos > 0 || config.videoProvider !== providerRoute.provider);
+  const canEnhance = modelAvailable && textAvailable && !isDraftLoading && !isEnhancing && !hasStaleEnhancedPrompt && hasEnhanceInput && !readingReferences && !museTextBusy;
   const handleEnhance = async () => {
-    if (isDraftLoading) return;
-    if (!modelAvailable || !textAvailable || isEnhancing || hasStaleEnhancedPrompt || !hasEnhanceInput || readingMagi2References) return;
+    if (!canEnhance) return;
     const originalPrompt = preEnhancePrompt ?? config.prompt;
     const enhancementTarget = getPromptEnhancementTarget(config);
     setEnhanceError(null);
@@ -1327,6 +1409,7 @@ export const Controls: React.FC<ControlsProps> = ({
           isEvoH3 ? { mode: evoH3Mode } : isH3VideoConfig ? { mode: h3State.mode, options: config.h3MaxOptions } : undefined,
           isMagi2 ? { mode: magi2Mode, audioEnabled: config.audioEnabled, aspectRatio: config.videoAspectRatio } : undefined,
           isHappyWan ? { audioEnabled: config.audioEnabled, aspectRatio: config.videoAspectRatio, quality: config.videoQuality } : undefined,
+          isMuseVideo2 ? { mode: museVideo2Mode, aspectRatio: config.videoAspectRatio } : undefined,
         );
       } else {
         enhanced = await enhancePrompt(config.prompt, config.referenceImages, config, textOptions);
@@ -1335,6 +1418,7 @@ export const Controls: React.FC<ControlsProps> = ({
       // reference-role choice. Dimension-only price updates are safe, and
       // their decoded metadata must survive the enhanced prompt update.
       const enhancementDraft = latestConfigRef.current;
+      if (isMuseVideo2 && (videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading || latestSubmission.current.preferences !== settings.preferences)) return;
       if (enhancementDraft !== config && !(isH3VideoConfig && isH3MetadataOnlyUpdate(config, enhancementDraft))) {
         setEnhanceError('Enhance sırasında prompt veya ayarlar değişti. Güncel seçimler için yeniden Enhance yap.');
         return;
@@ -1383,6 +1467,12 @@ export const Controls: React.FC<ControlsProps> = ({
     insertSourceUploadRef.current = null;
     galleryDropEpochRef.current += 1;
     galleryDropChainRef.current = Promise.resolve();
+    if (attachLimitsRef.current.museVideo2Mode) {
+      setReferenceReads(null);
+      setVideoUploads(null);
+      setAttachmentError(null);
+      setMentionState(prev => prev.active ? { ...prev, active: false } : prev);
+    }
     if (config.prompt || config.referenceImages.length > 0 || config.personGroups?.length || (config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0) {
         setUndoStack(prev => [...prev.slice(-9), { images: [...config.referenceImages], prompt: config.prompt, imagePromptCategory: config.imagePromptCategory, promptPreparation: config.promptPreparation, youtubeSource: config.youtubeSource, personGroups: getPersonDefinitions(config), h3MaxOptions: config.h3MaxOptions, clearedConfig: config }]);
         const h3MaxOptions = config.h3MaxOptions && { ...config.h3MaxOptions };
@@ -1771,7 +1861,11 @@ export const Controls: React.FC<ControlsProps> = ({
   const handleDragStart = (e: React.DragEvent, refImage: ReferenceImage, index: number) => {
     setDraggedRefId(refImage.id);
     e.dataTransfer.effectAllowed = 'copy';
-    e.dataTransfer.setData('text/plain', config.mode === 'image' ? displayPrompt(getPersonId(refImage) != null ? getPersonTag(getPersonId(refImage)!) : getStableImageTag(refImage.id)) : getPersonId(refImage) && config.videoModel !== 'minimax-h3' ? getPersonTag(getPersonId(refImage)!) : `@REF_IMAGE_${index + 1}`);
+    if (isMuseVideo2) {
+      if (museImageReferences && index < maxReferenceImages) e.dataTransfer.setData('text/plain', orderedImageLabel(index));
+    } else {
+      e.dataTransfer.setData('text/plain', config.mode === 'image' ? displayPrompt(getPersonId(refImage) != null ? getPersonTag(getPersonId(refImage)!) : getStableImageTag(refImage.id)) : getPersonId(refImage) && config.videoModel !== 'minimax-h3' ? getPersonTag(getPersonId(refImage)!) : `@REF_IMAGE_${index + 1}`);
+    }
     e.dataTransfer.setData('application/nanogen-ref-id', refImage.id);
   };
 
@@ -1973,8 +2067,13 @@ export const Controls: React.FC<ControlsProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isRefGalleryOpen]);
 
-  // Handle clipboard paste for images
   const handlePaste = async (e: React.ClipboardEvent) => {
+    if (isMuseVideo2 && e.clipboardData.files?.length) {
+      e.preventDefault();
+      const files = Array.from<File>(e.clipboardData.files);
+      await readAttachments(() => processMuseFiles(files));
+      return;
+    }
     const imageFiles = getClipboardImages(e.clipboardData);
     
     if (imageFiles.length > 0) {
@@ -2054,6 +2153,10 @@ export const Controls: React.FC<ControlsProps> = ({
     // 1. Handle Desktop Files
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         const allFiles = Array.from(e.dataTransfer.files) as File[];
+        if (attachLimitsRef.current.museVideo2Mode) {
+            await processMuseFiles(allFiles);
+            return;
+        }
         const imageFiles = allFiles.filter(f => (isMagi2 || isHappyWan ? getMimeType(f, f.name) : f.type).startsWith('image/'));
         const videoFiles = allFiles.filter(f => f.type.startsWith('video/') || (!f.type && /\.(mp4|mov|webm)$/i.test(f.name)));
         const audioFiles = allFiles.filter(f => f.type.startsWith('audio/')
@@ -2107,6 +2210,16 @@ export const Controls: React.FC<ControlsProps> = ({
         try {
             const media = JSON.parse(rawData);
             const epoch = galleryDropEpochRef.current;
+            if (attachLimitsRef.current.museVideo2Mode) {
+              const isVideo = media.mediaType === 'video';
+              const full = isVideo ? currentReferenceVideos.length + uploadingReferenceVideos >= maxReferenceVideos
+                : config.referenceImages.length >= maxReferenceImages;
+              if (full) {
+                setAttachmentError(`No room for another ${isVideo ? 'video' : 'image'} in this action. Remove media or choose another action.`);
+                return;
+              }
+              setAttachmentError(null);
+            }
             if (media.mediaType === 'video' && media.url) {
               if (isH3VideoConfig && maxReferenceVideos === 0) {
                 setAttachmentError('Choose an H3 Max action that accepts videos before adding a video.');
@@ -2157,6 +2270,10 @@ export const Controls: React.FC<ControlsProps> = ({
             if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Gallery image download did not return an image.');
             await processImageFiles([blob]);
         } catch (error) {
+            if (attachLimitsRef.current.museVideo2Mode && videoUploadDraft === insertUploadDraftRef.current.token) {
+              addAttachmentError(error instanceof Error ? error.message : 'Could not add this gallery item.');
+              return;
+            }
             console.error("Failed to process dropped gallery item", error);
         }
     }
@@ -2379,29 +2496,29 @@ export const Controls: React.FC<ControlsProps> = ({
     }
   };
 
-  const insertMention = (img: ReferenceImage, index: number) => {
-    if (!h3PromptSupported) return;
-    const tag = config.mode === 'image' ? getPersonId(img) != null ? getPersonTag(getPersonId(img)!) : getStableImageTag(img.id) : `@REF_IMAGE_${index + 1}`;
-    const mentionText = `${displayPrompt(tag)} `;
-    const currentPrompt = displayPrompt(config.prompt);
-    const newPrompt = 
-        currentPrompt.substring(0, mentionState.startIndex) + 
-        mentionText + 
-        currentPrompt.substring(textareaRef.current?.selectionStart || 0);
-    
-    updateConfig('prompt', storePrompt(newPrompt));
-    setMentionState({ active: false, query: '', startIndex: -1, position: null });
-    
-    setTimeout(() => {
-        if (textareaRef.current) {
-            textareaRef.current.focus();
-            const newPos = mentionState.startIndex + mentionText.length;
-            textareaRef.current.setSelectionRange(newPos, newPos);
-        }
-    }, 0);
+  // The menu and its keyboard handler must filter and insert exactly the same
+  // tokens. Muse numbers each media kind separately, in attachment order.
+  const getMentionOptions = () => {
+    const query = mentionState.query.toLowerCase();
+    const groupItems = isMuseVideo2 ? [] : findPersonMentions(config.referenceImages, mentionState.query);
+    const filteredRefs = config.referenceImages.map((img, index) => {
+      const label = isMuseVideo2 ? orderedImageLabel(index) : `REF_IMAGE_${index + 1}`;
+      const tag = isMuseVideo2 ? label : config.mode === 'video' ? `@${label}`
+        : getPersonId(img) != null ? getPersonTag(getPersonId(img)!) : getStableImageTag(img.id);
+      return { img, index, label, tag };
+    }).filter(({ index, label }) => (!isMuseVideo2 || museImageReferences && index < maxReferenceImages) && label.toLowerCase().includes(query));
+    const filteredVideos = currentReferenceVideos.map((vid, index) => {
+      const label = isMuseVideo2 ? museVideo2Mode === 'continue_video' ? 'the previous video' : museVideoLabel(index) : `VIDEO_${index + 1}`;
+      return { vid, index, label, tag: isMuseVideo2 ? label : `@${label}` };
+    }).filter(({ index, label }) => (!isMuseVideo2 || index < maxReferenceVideos) && label.toLowerCase().includes(query));
+    const filteredAudios = currentReferenceAudios.map((aud, index) => {
+      const label = isMuseVideo2 ? museAudioLabel(index) : `AUDIO_${index + 1}`;
+      return { aud, index, label, tag: isMuseVideo2 ? label : `@${label}` };
+    }).filter(({ index, label }) => (!isMuseVideo2 || index < maxReferenceAudios) && label.toLowerCase().includes(query));
+    return { groupItems, filteredRefs, filteredVideos, filteredAudios };
   };
 
-  const insertGroupMention = (tag: string) => {
+  const insertMention = (tag: string) => {
     if (!h3PromptSupported) return;
     const mentionText = `${displayPrompt(tag)} `;
     const currentPrompt = displayPrompt(config.prompt);
@@ -2433,21 +2550,9 @@ export const Controls: React.FC<ControlsProps> = ({
       return;
     }
     if (!h3PromptSupported) return;
-    if (mentionState.active && (config.referenceImages.length > 0 || (config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0)) {
-        const groupMentions = findPersonMentions(config.referenceImages, mentionState.query).map(group => ({ ...group, type: 'group' as const, count: group.images.length }));
-        const filteredRefs = config.referenceImages
-            .map((img, index) => ({ img, index }))
-            .filter(({ index }) => `REF_IMAGE_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
-        const filteredVideos = (config.referenceVideos || [])
-            .map((vid, index) => ({ vid, index }))
-            .filter(({ index }) => `VIDEO_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
-        const filteredAudios = (config.referenceAudios || [])
-            .map((aud, index) => ({ aud, index }))
-            .filter(({ index }) => `AUDIO_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
-        const totalItems = groupMentions.length + filteredRefs.length + filteredVideos.length + filteredAudios.length;
+    if (mentionState.active && !isKeyframeMode && (config.referenceImages.length > 0 || currentReferenceVideos.length > 0 || currentReferenceAudios.length > 0)) {
+        const { groupItems, filteredRefs, filteredVideos, filteredAudios } = getMentionOptions();
+        const totalItems = groupItems.length + filteredRefs.length + filteredVideos.length + filteredAudios.length;
         if (totalItems > 0) {
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -2461,17 +2566,13 @@ export const Controls: React.FC<ControlsProps> = ({
             }
             if (e.key === 'Enter' || e.key === 'Tab') {
                 e.preventDefault();
-                if (mentionIndex < groupMentions.length) {
-                    insertGroupMention(groupMentions[mentionIndex].tag);
-                } else if (mentionIndex < groupMentions.length + filteredRefs.length) {
-                    const refIdx = mentionIndex - groupMentions.length;
-                    insertMention(filteredRefs[refIdx].img, filteredRefs[refIdx].index);
-                } else if (mentionIndex < groupMentions.length + filteredRefs.length + filteredVideos.length) {
-                    const vidIdx = mentionIndex - groupMentions.length - filteredRefs.length;
-                    insertGroupMention(`@VIDEO_${filteredVideos[vidIdx].index + 1}`);
-                } else {
-                    const audIdx = mentionIndex - groupMentions.length - filteredRefs.length - filteredVideos.length;
-                    insertGroupMention(`@AUDIO_${filteredAudios[audIdx].index + 1}`);
+                let index = mentionIndex % totalItems;
+                for (const items of [groupItems, filteredRefs, filteredVideos, filteredAudios]) {
+                    if (index < items.length) {
+                        insertMention(items[index].tag);
+                        break;
+                    }
+                    index -= items.length;
                 }
                 return;
             }
@@ -2595,7 +2696,7 @@ export const Controls: React.FC<ControlsProps> = ({
       if (!isVideoMode && imageModelOptions.length) updateImageModel(imageModelOptions[0].value);
     } else if (isVideoMode && providerRoute.provider && !providerRoute.error && config.videoProvider !== providerRoute.provider) {
       // Binding a legacy or restored draft to its first route must not clear its mode, frames, or options.
-      if (!config.videoProvider && (config.videoModel === MAGI2_MODEL || config.videoModel === OMNI_MODEL || config.videoModel === HAPPY_WAN_MODEL || !videoDraftError({ ...config, videoProvider: providerRoute.provider })))
+      if (!config.videoProvider && (isMuseVideo2 || config.videoModel === MAGI2_MODEL || config.videoModel === OMNI_MODEL || config.videoModel === HAPPY_WAN_MODEL || !videoDraftError({ ...config, videoProvider: providerRoute.provider })))
         onChange(current => ({ ...current, videoProvider: providerRoute.provider }));
       else updateVideoModel(selectedVideoModel);
     }
@@ -2606,7 +2707,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const videoInputError = isVideoMode ? videoDraftError({ ...config, videoProvider: providerRoute.provider }) : null;
   const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && hasBrainstormInput);
   const canGenerate = !routeInputError && !isDraftLoading && !uploadingReferenceVideos && !hasStaleEnhancedPrompt && (isVideoMode
-    ? !videoInputError && !readingMagi2References
+    ? !videoInputError && !readingReferences
     : !isBrainstormActive && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || nb3PromptOptional || (!isSunburst && !isNanoBanana3 && config.referenceImages.length > 0)));
 
   if (isMinimized) {
@@ -2645,6 +2746,7 @@ export const Controls: React.FC<ControlsProps> = ({
         'dense-perception': `Generates ${nb3.perceptionTask.replace('_', ' ')} map from 1 source image. Prompt optional steering instruction.`,
         'video-to-image': 'Synthesizes a still image from a video URL (YouTube or MP4 <=15 MB) plus optional reference images.',
       })[nb3.mode]
+    : isMuseVideo2 ? getMuseVideo2Hint(museVideo2Mode)
     : isMagi2 ? magi2Mode === 'reference_to_video'
       ? 'Add up to 10 images, 5 MP4/MOV videos and 5 MP3/WAV clips. Any one type is enough. Each clip must be 2–30s; video and audio each have a 30s total.'
       : magi2Mode === 'image_to_video' ? 'Add a first frame and, optionally, a last frame. Auto matches the first frame; other ratios center-crop it.'
@@ -2703,13 +2805,15 @@ export const Controls: React.FC<ControlsProps> = ({
   const busySpinnerClass = canGenerate ? 'text-black/60' : 'text-violet-400';
   const busyProgressFillClass = canGenerate ? 'bg-black/10' : 'bg-violet-600/20';
   const hasContentToClear = config.prompt.trim() !== ''
+    || (isMuseVideo2 && (readingReferences || uploadingReferenceVideos > 0))
     || config.referenceImages.length > 0
     || (config.referenceVideos?.length || 0) > 0
     || (config.referenceAudios?.length || 0) > 0;
   const personGroups = getPersonGroups(config.referenceImages, config.personGroups);
   const brainstormInputImages = isOpenAIImageModel(config.imageModel) ? getSunburstReferences(config.referenceImages) : config.referenceImages;
   const isKeyframeMode = isVideoMode && (
-    isH3VideoConfig ? h3UsesImageFrames && config.referenceImages.length > 0
+    isMuseVideo2 ? !museImageReferences
+    : isH3VideoConfig ? h3UsesImageFrames && config.referenceImages.length > 0
     : config.referenceImages.some(img => img.isFirstFrame || img.isLastFrame)
   );
 
@@ -2720,7 +2824,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const primaryVideoDuration = config.referenceVideos?.[0]?.duration != null && config.referenceVideos[0].duration! > 0
     ? config.referenceVideos[0].duration!
     : 0;
-  const videoCost = isVideoMode
+  const videoCost = isMuseVideo2 ? estimateMuseVideo2Cost(config) : isVideoMode
     ? isOmniVideoConfig ? estimateOmniCost(config) : isHappyWan ? estimateHappyWanCost(config) : isH3VideoConfig ? estimateH3MaxCost(config) : (selectedVideoModel !== MAGI2_MODEL && !isSeedanceModel(selectedVideoModel)) || providerRoute.provider !== 'evolink' || isEvoH3 ? null : estimateVideoCost(
         selectedVideoModel,
         config.videoQuality,
@@ -2741,7 +2845,10 @@ export const Controls: React.FC<ControlsProps> = ({
     : falSeedanceRange
       ? `$${falSeedanceRange.min.toFixed(2)}–$${falSeedanceRange.max.toFixed(2)}`
       : null;
-  const videoActionLabel = isH3VideoConfig
+  // The video workflow submits one clip; config.count belongs to image batches.
+  const videoPrice = videoCostLabel ? `${activeRequests > 0 ? '+' : '~'}${videoCostLabel}${isMuseVideo2 ? ' · 1 video' : ''}`
+    : isHappyWan || isMuseVideo2 ? 'Price unavailable' : 'Provider usage-based';
+  const videoActionLabel = isMuseVideo2 ? museVideo2Mode === 'continue_video' ? 'Continue' : 'Generate' : isH3VideoConfig
     ? h3State.mode === 'lip_sync' ? 'Lip Sync' : h3State.mode === 'recast' ? 'Recast' : h3State.mode === 'relight' ? 'Relight' : h3State.mode === 'extend_video' ? 'Extend' : h3State.mode === 'insert_video' ? 'Insert' : 'Generate'
     : selectedVideoOperation === 'edit'
     ? 'Edit'
@@ -2755,7 +2862,7 @@ export const Controls: React.FC<ControlsProps> = ({
         className="fixed bottom-0 left-1/2 z-[120] w-full max-w-[1400px] -translate-x-1/2 px-0 sm:bottom-4 sm:px-4"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
+        onDrop={isMuseVideo2 ? event => readAttachments(() => handleDrop(event)) : handleDrop}
         onPaste={handlePaste}
     >
       {!isVideoMode && editAreaSourceId && config.referenceImages.find(ref => ref.id === editAreaSourceId) && <ImageEditArea
@@ -2794,7 +2901,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 <div className="flex flex-col items-center gap-3 text-white animate-bounce">
                     <ImagePlus className="w-10 h-10 text-violet-400" />
                     <span className="text-lg font-bold">
-                        {isDraggingSavedRef ? 'Drop to Add Saved Reference' : 'Drop Image to Add Reference'}
+                        {isDraggingSavedRef ? 'Drop to Add Saved Reference' : isMuseVideo2 ? 'Drop to add media' : 'Drop Image to Add Reference'}
                     </span>
                 </div>
             </div>
@@ -2817,7 +2924,7 @@ export const Controls: React.FC<ControlsProps> = ({
            <button 
                 onClick={handleClearAll}
                 className="absolute right-3 top-3 z-20 grid h-8 w-8 place-items-center rounded-lg border border-transparent text-gray-600 transition-all hover:border-red-400/15 hover:bg-red-500/[0.08] hover:text-red-300"
-                title="Clear Prompt & Images"
+                title={isMuseVideo2 ? 'Clear prompt and media' : 'Clear Prompt & Images'}
             >
                 <Eraser className="w-4 h-4" />
            </button>
@@ -2893,24 +3000,32 @@ export const Controls: React.FC<ControlsProps> = ({
                     )}
                 </div>
 
-                <input ref={refInputRef} type="file" className="hidden" accept={isFalSeedance ? '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif' : isEvoH3 ? 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif' : 'image/*'} multiple={!isLayerize} onChange={handleRefImageUpload} />
-                <button onClick={() => refInputRef.current?.click()} aria-label="Add reference images" disabled={maxReferenceImages === 0} title={maxReferenceImages === 0 ? 'This action does not accept image inputs' : `Add images (max ${maxReferenceImages})`} className="w-12 h-12 rounded-lg border border-dashed border-gray-700 bg-gray-800/30 hover:bg-gray-800 hover:border-gray-500 text-gray-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-30 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0">
+                {isMuseVideo2 && museImageReferences && (
+                  <label className="relative flex h-12 w-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-violet-700 bg-violet-900/10 text-violet-300 hover:bg-violet-900/30 focus-within:ring-2 focus-within:ring-violet-400" title="Add multiple media types together">
+                    <input type="file" className="sr-only" aria-label="Add mixed media" multiple
+                      accept={`image/*,${nativeAudioAccept}${maxReferenceVideos ? `,${nativeVideoAccept}` : ''}`} onChange={handleMuseFileUpload} />
+                    <Plus className="h-4 w-4" />
+                    <span className="text-[9px] font-bold uppercase">Media</span>
+                  </label>
+                )}
+                <input ref={refInputRef} type="file" className="hidden" accept={isFalSeedance ? '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif' : isEvoH3 ? 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif' : 'image/*'} multiple={isMuseVideo2 ? maxReferenceImages > 1 : !isLayerize} onChange={isMuseVideo2 ? handleMuseFileUpload : handleRefImageUpload} />
+                <button onClick={() => refInputRef.current?.click()} aria-label="Add reference images" disabled={maxReferenceImages === 0 || isMuseVideo2 && displayedImages.length >= maxReferenceImages} title={maxReferenceImages === 0 ? 'This action does not accept image inputs' : `Add images (max ${maxReferenceImages})`} className="w-12 h-12 rounded-lg border border-dashed border-gray-700 bg-gray-800/30 hover:bg-gray-800 hover:border-gray-500 text-gray-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-30 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0">
                     <ImagePlus className="w-4 h-4" />
-                    <span className="text-[8px] font-bold uppercase">Ref</span>
+                    <span className="text-[8px] font-bold uppercase">{isMuseVideo2 ? `Ref ${displayedImages.length}/${maxReferenceImages}` : 'Ref'}</span>
                 </button>
 
                 {isVideoMode && maxReferenceVideos > 0 && (<>
-                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm' : 'video/*,.mp4,.mov'} multiple onChange={handleVideoFileUpload} />
-                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" className="w-12 h-12 rounded-lg border border-dashed border-purple-700 bg-purple-900/10 hover:bg-purple-900/30 hover:border-purple-500 text-purple-400 hover:text-purple-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add video (max ${maxReferenceVideos}, ${isHappyWan ? HAPPY_WAN_LIMITS.videoMaxMB : isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
+                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig || isMuseVideo2 ? nativeVideoAccept : 'video/*,.mp4,.mov'} multiple={!isMuseVideo2 || maxReferenceVideos > 1} onChange={isMuseVideo2 ? handleMuseFileUpload : handleVideoFileUpload} />
+                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" disabled={isMuseVideo2 && currentReferenceVideos.length + uploadingReferenceVideos >= maxReferenceVideos} className="w-12 h-12 rounded-lg border border-dashed border-purple-700 bg-purple-900/10 hover:bg-purple-900/30 hover:border-purple-500 text-purple-400 hover:text-purple-200 disabled:cursor-not-allowed disabled:opacity-30 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add video (max ${maxReferenceVideos}, ${isHappyWan ? HAPPY_WAN_LIMITS.videoMaxMB : isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
                     <Film className="w-4 h-4" />
-                    <span className="text-[8px] font-bold uppercase">Vid</span>
+                    <span className="text-[8px] font-bold uppercase">{isMuseVideo2 ? `Vid ${currentReferenceVideos.length + uploadingReferenceVideos}/${maxReferenceVideos}` : 'Vid'}</span>
                   </button>
                 </>)}
                 {isVideoMode && maxReferenceAudios > 0 && (<>
-                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'audio/mpeg,audio/wav,.mp3,.wav' : 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.aif,.aiff'} multiple onChange={handleAudioFileUpload} />
-                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" className="w-12 h-12 rounded-lg border border-dashed border-green-700 bg-green-900/10 hover:bg-green-900/30 hover:border-green-500 text-green-400 hover:text-green-200 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add audio (max ${maxReferenceAudios}${isHappyWan ? `, ${HAPPY_WAN_LIMITS.audioMaxMB} MB each` : ''})`}>
+                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'audio/mpeg,audio/wav,.mp3,.wav' : nativeAudioAccept} multiple onChange={isMuseVideo2 ? handleMuseFileUpload : handleAudioFileUpload} />
+                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" disabled={isMuseVideo2 && currentReferenceAudios.length >= maxReferenceAudios} className="w-12 h-12 rounded-lg border border-dashed border-green-700 bg-green-900/10 hover:bg-green-900/30 hover:border-green-500 text-green-400 hover:text-green-200 disabled:cursor-not-allowed disabled:opacity-30 flex flex-col items-center justify-center gap-0.5 transition-all shrink-0" title={`Add audio (max ${maxReferenceAudios}${isHappyWan ? `, ${HAPPY_WAN_LIMITS.audioMaxMB} MB each` : ''})`}>
                     <Music className="w-4 h-4" />
-                    <span className="text-[8px] font-bold uppercase">Aud</span>
+                    <span className="text-[8px] font-bold uppercase">{isMuseVideo2 ? `Aud ${currentReferenceAudios.length}/${maxReferenceAudios}` : 'Aud'}</span>
                   </button>
                 </>)}
 
@@ -2954,20 +3069,20 @@ export const Controls: React.FC<ControlsProps> = ({
                           ? `${getH3MaxImageLabel(config, img.id)} — click for actions`
                           : `${img.isFirstFrame ? 'First frame' : img.isLastFrame ? 'Last frame' : 'Reference'} ${index + 1} — click for actions; drag to insert ${getPersonId(img) ? getPersonTag(getPersonId(img)!) : `@REF_IMAGE_${index + 1}`}`}
                     >
-                        <img src={img.data} className="w-full h-full object-cover pointer-events-none" />
+                        <img src={img.data} alt={orderedMedia ? orderedImageLabel(index) : `Reference ${index + 1}`} className="w-full h-full object-cover pointer-events-none" />
 
                         {/* Drag indicator */}
                         <div className="absolute bottom-0.5 right-0.5 opacity-0 group-hover:opacity-50 pointer-events-none">
                             <GripVertical className="w-2.5 h-2.5 text-white" />
                         </div>
 
-                        {isVideoMode && (isH3VideoConfig ? h3UsesImageFrames && getH3MaxImageLabel(config, img.id) === 'START' : img.isFirstFrame) && (
+                        {isVideoMode && !isMuseVideo2 && (isH3VideoConfig ? h3UsesImageFrames && getH3MaxImageLabel(config, img.id) === 'START' : img.isFirstFrame) && (
                           <div className="absolute top-0 left-0 bg-amber-500 text-black px-0.5 py-0.5 rounded-br pointer-events-none"><Rewind className="w-2 h-2" /></div>
                         )}
-                        {isVideoMode && (isH3VideoConfig ? h3UsesImageFrames && getH3MaxImageLabel(config, img.id) === 'END' : img.isLastFrame) && (
+                        {isVideoMode && !isMuseVideo2 && (isH3VideoConfig ? h3UsesImageFrames && getH3MaxImageLabel(config, img.id) === 'END' : img.isLastFrame) && (
                           <div className="absolute top-0 left-0 bg-cyan-500 text-black px-0.5 py-0.5 rounded-br pointer-events-none"><FastForward className="w-2 h-2" /></div>
                         )}
-                        {isVideoMode && !isH3VideoConfig && (img.isFirstFrame || img.isLastFrame) && (
+                        {isVideoMode && !isH3VideoConfig && !isMuseVideo2 && (img.isFirstFrame || img.isLastFrame) && (
                           <span className={`pointer-events-none absolute bottom-0 left-0 rounded-tr px-1 text-[8px] font-bold text-black ${img.isFirstFrame ? 'bg-amber-500' : 'bg-cyan-500'}`}>{img.isFirstFrame ? 'FIRST' : 'LAST'}</span>
                         )}
                         {orderedMedia && <span className="absolute bottom-0 left-0 rounded-tr bg-violet-500 px-1 text-[8px] font-bold text-white">{orderedImageLabel(index)}</span>}
@@ -2990,12 +3105,13 @@ export const Controls: React.FC<ControlsProps> = ({
                         className={`relative w-12 h-12 rounded-lg bg-gray-800 overflow-hidden group shrink-0 shadow-lg border-2 transition-colors cursor-pointer ${
                           vid.isContinuation ? 'border-lime-500' : 'border-purple-500'
                         } ${activeRefPopover?.kind === 'video' && activeRefPopover.id === vid.id ? 'ring-2 ring-violet-500' : ''}`}
-                        title={isH3VideoConfig ? `${h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`} — click for actions` : isHappyWan ? `${(happyWanMode === 'edit' || happyWanMode === 'extend') && index === 0 ? 'Source video (Video 1)' : `Video ${index + 1}`} — click for actions` : vid.isContinuation ? 'Continue from this video — click for actions' : 'Reference video — click for actions'}
+                        title={isMuseVideo2 ? `${museVideoLabel(index)} — click for actions` : isH3VideoConfig ? `${h3State.mode !== 'reference_to_video' && index === 0 ? 'Source video' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`} — click for actions` : isHappyWan ? `${(happyWanMode === 'edit' || happyWanMode === 'extend') && index === 0 ? 'Source video (Video 1)' : `Video ${index + 1}`} — click for actions` : vid.isContinuation ? 'Continue from this video — click for actions' : 'Reference video — click for actions'}
                     >
                         <video src={vid.url} muted preload="metadata" className="w-full h-full object-cover pointer-events-none"
                           onLoadedData={(e) => { (e.target as HTMLVideoElement).currentTime = 0.1; }}
                         />
-                        {isH3VideoConfig ? <div className="absolute top-0 left-0 rounded-br bg-purple-500 px-1 py-0.5 text-[7px] font-bold text-white">{h3State.mode !== 'reference_to_video' && index === 0 ? 'SOURCE' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`}</div> : vid.isContinuation ? (
+                        {isMuseVideo2 ? <span className="absolute top-0 left-0 rounded-br bg-purple-600 px-1 py-0.5 text-[8px] font-bold text-white">{museVideoLabel(index)}</span>
+                          : isH3VideoConfig ? <div className="absolute top-0 left-0 rounded-br bg-purple-500 px-1 py-0.5 text-[7px] font-bold text-white">{h3State.mode !== 'reference_to_video' && index === 0 ? 'SOURCE' : `Video ${h3State.mode === 'insert_video' ? index : index + 1}`}</div> : vid.isContinuation ? (
                           <div className="absolute top-0 left-0 bg-lime-500 text-black px-0.5 py-0.5 rounded-br pointer-events-none"><SkipForward className="w-2 h-2" /></div>
                         ) : (
                           <div className="absolute top-0 left-0 bg-purple-500 text-white px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">{isMagi2 ? `Video ${index + 1}` : (falMode === 'video_edit' || falMode === 'video_extend' || (isHappyWan && (happyWanMode === 'edit' || happyWanMode === 'extend'))) && index === 0 ? 'Source' : isHappyWan ? `Video ${index + 1}` : 'Vid'}</div>
@@ -3009,11 +3125,11 @@ export const Controls: React.FC<ControlsProps> = ({
                         key={aud.id}
                         onClick={(e) => openRefPopover('audio', aud.id, e)}
                         className={`relative w-12 h-12 rounded-lg bg-green-900/20 overflow-hidden group shrink-0 shadow-lg border-2 border-green-500 flex items-center justify-center cursor-pointer ${activeRefPopover?.kind === 'audio' && activeRefPopover.id === aud.id ? 'ring-2 ring-violet-500' : ''}`}
-                        title={`${isH3VideoConfig && (h3State.targetSoundtrack) ? 'Target soundtrack' : aud.name || `Audio ${index + 1}`} — click for actions`}
+                        title={`${isMuseVideo2 ? museAudioLabel(index) : isH3VideoConfig && h3State.targetSoundtrack ? 'Target soundtrack' : aud.name || `Audio ${index + 1}`} — click for actions`}
                     >
                         <Music className="w-5 h-5 text-green-400" />
-                        <div className="absolute top-0 left-0 bg-green-500 text-black px-1 py-0.5 text-[6px] font-bold uppercase rounded-br pointer-events-none">
-                          {isMagi2 || isHappyWan ? `Audio ${index + 1}` : isH3VideoConfig ? h3State.targetSoundtrack ? 'TARGET' : `Audio ${index + 1}` : 'Aud'}
+                        <div className={`absolute top-0 left-0 bg-green-500 text-black px-1 py-0.5 font-bold rounded-br pointer-events-none ${isMuseVideo2 ? 'text-[8px]' : 'text-[6px] uppercase'}`}>
+                          {isMuseVideo2 ? museAudioLabel(index) : isMagi2 || isHappyWan ? `Audio ${index + 1}` : isH3VideoConfig ? h3State.targetSoundtrack ? 'TARGET' : `Audio ${index + 1}` : 'Aud'}
                         </div>
                     </div>
                 ))}
@@ -3196,7 +3312,11 @@ export const Controls: React.FC<ControlsProps> = ({
                         // Delay to allow clicks on dropdown to process
                         setTimeout(() => setMentionState(prev => ({ ...prev, active: false })), 200);
                     }}
-                    placeholder={!h3PromptSupported ? promptDisabledMessage : isVideoMode
+                    placeholder={!h3PromptSupported ? promptDisabledMessage : isMuseVideo2
+                      ? museVideo2Mode === 'continue_video' ? 'Describe what happens after the previous video…'
+                        : museVideo2Mode === 'image_to_video' ? 'Describe the motion and sound from the first frame…'
+                        : museImageReferences ? 'Describe the shot and sound. Type @ to mention media…' : 'Describe the scene, camera movement and sound…'
+                      : isVideoMode
                       ? selectedVideoOperation === 'edit'
                         ? "Describe what to remove, replace, or restyle in the source video..."
                         : selectedVideoOperation === 'extend'
@@ -3212,19 +3332,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 
                 {/* Mention Dropdown */}
                 {h3PromptSupported && mentionState.active && !isKeyframeMode && (config.referenceImages.length > 0 || (isVideoMode && ((config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0))) && mentionState.position && (() => {
-                    const groupItems = findPersonMentions(config.referenceImages, mentionState.query);
-                    const filteredRefs = config.referenceImages
-                        .map((img, index) => ({ img, index }))
-                        .filter(({ index }) => `REF_IMAGE_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
-                    const filteredVideos = (config.referenceVideos || [])
-                        .map((vid, index) => ({ vid, index }))
-                        .filter(({ index }) => `VIDEO_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
-                    const filteredAudios = (config.referenceAudios || [])
-                        .map((aud, index) => ({ aud, index }))
-                        .filter(({ index }) => `AUDIO_${index + 1}`.toLowerCase().includes(mentionState.query.toLowerCase()));
-
+                    const { groupItems, filteredRefs, filteredVideos, filteredAudios } = getMentionOptions();
                     const totalItems = groupItems.length + filteredRefs.length + filteredVideos.length + filteredAudios.length;
 
                     return (
@@ -3241,7 +3349,7 @@ export const Controls: React.FC<ControlsProps> = ({
                                 key={group.tag}
                                 onMouseDown={(e) => {
                                     e.preventDefault();
-                                    insertGroupMention(group.tag);
+                                    insertMention(group.tag);
                                 }}
                                 className={`w-full flex items-center gap-3 p-2 text-left transition-colors ${
                                     gi === mentionIndex ? 'bg-violet-600/20 text-white' : 'text-gray-300 hover:bg-gray-800'
@@ -3249,7 +3357,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             >
                                 <div className="flex -space-x-1.5 shrink-0">
                                     {group.images.slice(0, 3).map(img => (
-                                        <img key={img.id} src={img.data} className="w-6 h-6 rounded-full object-cover border border-gray-800" />
+                                        <img key={img.id} src={img.data} alt="" className="w-6 h-6 rounded-full object-cover border border-gray-800" />
                                     ))}
                                 </div>
                                 <span className={`text-sm font-semibold truncate ${'text-gray-100'}`}>
@@ -3261,19 +3369,19 @@ export const Controls: React.FC<ControlsProps> = ({
                             <div className="border-t border-gray-800 my-0.5" />
                         )}
                         {/* Individual image refs */}
-                        {filteredRefs.map(({ img, index }, i) => (
+                        {filteredRefs.map(({ img, tag, label }, i) => (
                                 <button
                                     key={img.id}
                                     onMouseDown={(e) => {
                                         e.preventDefault();
-                                        insertMention(img, index);
+                                        insertMention(tag);
                                     }}
                                     className={`w-full flex items-center gap-3 p-2 text-left transition-colors ${
                                         (i + groupItems.length) === mentionIndex ? 'bg-violet-600/20 text-white' : 'text-gray-300 hover:bg-gray-800'
                                     }`}
                                 >
-                                    <img src={img.data} className="w-8 h-8 rounded object-cover shrink-0" />
-                                    <span className="text-sm font-medium truncate">REF_IMAGE_{index + 1}</span>
+                                    <img src={img.data} alt="" className="w-8 h-8 rounded object-cover shrink-0" />
+                                    <span className="text-sm font-medium truncate">{label}</span>
                                 </button>
                             ))
                         }
@@ -3281,12 +3389,12 @@ export const Controls: React.FC<ControlsProps> = ({
                         {filteredVideos.length > 0 && filteredRefs.length > 0 && (
                             <div className="border-t border-gray-800 my-0.5" />
                         )}
-                        {filteredVideos.map(({ vid, index }, i) => (
+                        {filteredVideos.map(({ vid, tag, label }, i) => (
                             <button
                                 key={vid.id}
                                 onMouseDown={(e) => {
                                     e.preventDefault();
-                                    insertGroupMention(`@VIDEO_${index + 1}`);
+                                    insertMention(tag);
                                 }}
                                 className={`w-full flex items-center gap-3 p-2 text-left transition-colors ${
                                     (i + groupItems.length + filteredRefs.length) === mentionIndex ? 'bg-violet-600/20 text-white' : 'text-gray-300 hover:bg-gray-800'
@@ -3295,19 +3403,19 @@ export const Controls: React.FC<ControlsProps> = ({
                                 <div className="w-8 h-8 rounded bg-purple-900/40 flex items-center justify-center shrink-0">
                                     <Video className="w-4 h-4 text-purple-400" />
                                 </div>
-                                <span className="text-sm font-medium truncate text-purple-400">VIDEO_{index + 1}</span>
+                                <span className="text-sm font-medium truncate text-purple-400">{label}</span>
                             </button>
                         ))}
                         {/* Audio refs */}
                         {filteredAudios.length > 0 && (filteredRefs.length > 0 || filteredVideos.length > 0) && (
                             <div className="border-t border-gray-800 my-0.5" />
                         )}
-                        {filteredAudios.map(({ aud, index }, i) => (
+                        {filteredAudios.map(({ aud, tag, label }, i) => (
                             <button
                                 key={aud.id}
                                 onMouseDown={(e) => {
                                     e.preventDefault();
-                                    insertGroupMention(`@AUDIO_${index + 1}`);
+                                    insertMention(tag);
                                 }}
                                 className={`w-full flex items-center gap-3 p-2 text-left transition-colors ${
                                     (i + groupItems.length + filteredRefs.length + filteredVideos.length) === mentionIndex ? 'bg-violet-600/20 text-white' : 'text-gray-300 hover:bg-gray-800'
@@ -3316,7 +3424,7 @@ export const Controls: React.FC<ControlsProps> = ({
                                 <div className="w-8 h-8 rounded bg-green-900/40 flex items-center justify-center shrink-0">
                                     <Music className="w-4 h-4 text-green-400" />
                                 </div>
-                                <span className="text-sm font-medium truncate text-green-400">AUDIO_{index + 1}{aud.name ? ` (${aud.name})` : ''}</span>
+                                <span className="text-sm font-medium truncate text-green-400">{label}{aud.name ? ` (${aud.name})` : ''}</span>
                             </button>
                         ))}
                         {totalItems === 0 && (
@@ -3330,6 +3438,7 @@ export const Controls: React.FC<ControlsProps> = ({
 
         {hasComposerMessages && <div role="region" aria-label="Generation messages" data-testid="generation-messages" className="space-y-2 px-1">
           {modelAvailable && providerRoute.provider && <span className="text-xs text-gray-400">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
+          {isMuseVideo2 && readingReferences && !uploadingReferenceVideos && <p role="status" className="text-xs text-violet-300">Reading media…</p>}
           {!settings.loading && !settings.error && !textAvailable && <span role="status" className="text-xs text-amber-300">Enable a text model in workspace settings to use Enhance and Brainstorm.</span>}
           {modelInputError && <p role={sunburstError ? 'alert' : 'status'} className="px-1 text-xs leading-5 text-amber-300">{modelInputError}</p>}
           {generationError && generationError !== modelInputError && <p role="alert" className="px-1 text-xs leading-5 text-red-400">{generationError}</p>}
@@ -3522,6 +3631,15 @@ export const Controls: React.FC<ControlsProps> = ({
                     document.body
                 )}
 
+                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config}
+                  disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || hasStaleEnhancedPrompt || readingReferences || museTextBusy}
+                  onSelect={idea => {
+                    if (config !== latestConfigRef.current || videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading) return;
+                    setEnhanceError(null);
+                    setMentionState(prev => prev.active ? { ...prev, active: false } : prev);
+                    updateConfig('prompt', idea);
+                    textareaRef.current?.focus();
+                  }} />}
                 {/* Brainstorm Button - Icon only with badge, hidden in video mode */}
                 {!isVideoMode && (<>
                 <button
@@ -3718,7 +3836,7 @@ export const Controls: React.FC<ControlsProps> = ({
                         { label: 'First / last frames', value: 'frames', disabled: !canAssignSeedanceFrames },
                       ]} onSelect={updateSeedanceInput} icon={ImageIcon} compact />
                     )}
-                    {isMagi2 ? <Magi2Settings config={config} onChange={onChange} /> : isEvoH3 ? <EvoH3MaxSettings config={config} onChange={onChange} /> : isHappyWan ? <HappyWanSettings config={config} onChange={onChange} /> : <>
+                    {isMuseVideo2 ? <MuseVideo2Settings config={config} onChange={onChange} /> : isMagi2 ? <Magi2Settings config={config} onChange={onChange} /> : isEvoH3 ? <EvoH3MaxSettings config={config} onChange={onChange} /> : isHappyWan ? <HappyWanSettings config={config} onChange={onChange} /> : <>
                     {(!isH3VideoConfig || videoAspectRatioOptions.length > 0) && <Dropdown label="Ratio" value={usesSourceFrameAspectRatio ? 'adaptive' : config.videoAspectRatio} options={videoAspectRatioOptions} onSelect={(val: VideoAspectRatio) => updateConfig('videoAspectRatio', val)} icon={Ratio} compact />}
                     <Dropdown label="Quality" value={config.videoQuality} options={videoQualityOptions} onSelect={(val: VideoQuality) => updateConfig('videoQuality', val)} icon={Scan} compact />
                     {isH3VideoConfig ? <>
@@ -3769,7 +3887,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 )}
                 <button
                     onClick={handleEnhance}
-                    disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || !hasEnhanceInput || hasStaleEnhancedPrompt || !!readingMagi2References}
+                    disabled={!canEnhance}
                     aria-label="Enhance prompt"
                     className={promptEnhanceClass(isEnhancing, hasStaleEnhancedPrompt)}
                     title={isEnhancing
@@ -3795,6 +3913,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError
                         ? modelInputError
+                      : isMuseVideo2 ? 'One video at $0.08 per output second, plus $0.08 per processed source second for Video to Video or Continue Video (last 30s only).'
                         : !isVideoMode ? imageCostPreview.description : isFalSeedance ? 'Estimated from fal US Seedance 2.5 token rates using nominal resolution and total video seconds.' : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
                     className={promptGenerateClass(canGenerate)}
                 >
@@ -3824,7 +3943,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             {/* Cost of the NEXT queued generation if the user clicks again */}
                             {canGenerate && (
                               <span className="whitespace-nowrap text-[10px] font-medium text-black/70">
-                                {isVideoMode ? videoCostLabel ? `+${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : `+${imageCostLabel}`}
+                                {isVideoMode ? videoPrice : `+${imageCostLabel}`}
                               </span>
                             )}
                           </>
@@ -3838,7 +3957,7 @@ export const Controls: React.FC<ControlsProps> = ({
                               </span>
                               {!hasStaleEnhancedPrompt && (
                                 <span className="whitespace-nowrap text-[10px] font-medium opacity-80">
-                                  {isVideoMode ? videoCostLabel ? `~${videoCostLabel}` : isHappyWan ? 'Price unavailable' : 'Provider usage-based' : imageCostLabel}
+                                  {isVideoMode ? videoPrice : imageCostLabel}
                                 </span>
                               )}
                           </>

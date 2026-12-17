@@ -13,7 +13,8 @@ type BrokenVideoMedia = { mediaType?: string; taskId?: string; videoModel?: stri
 
 /** Null when the row gives us no evidence of a provider. */
 export const brokenVideoProviderName = (media: BrokenVideoMedia): string | null => {
-  const legacyFal = media.videoModel === 'minimax-h3' || media.videoModel === 'gemini-omni-1.2-flash' || media.videoModel === 'happy-wan';
+  const legacyFal = media.videoModel === 'minimax-h3' || media.videoModel === 'gemini-omni-1.2-flash'
+    || media.videoModel === 'happy-wan' || media.videoModel === 'muse-video-2';
   if (media.taskId || media.generationProvider || legacyFal) return videoProviderName(media.taskId, legacyFal, media.generationProvider);
   return null;
 };

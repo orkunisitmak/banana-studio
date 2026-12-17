@@ -19,6 +19,35 @@ import {
 } from 'lucide-react';
 import { HAPPY_WAN_MODE_LABELS } from '../lib/video/happyWan';
 import { HAPPY_WAN_PROMPT_EXAMPLES } from '../lib/video/happyWanPromptGuide';
+import { MUSE_VIDEO_2_MODE_LABELS } from '../lib/video/museVideo2';
+
+const MUSE_PROMPT_EXAMPLES = [
+  {
+    mode: 'text_to_video',
+    prompt: 'A red apple rolls across a sunlit wooden table and taps a cup. The camera follows at table height.',
+    result: 'Dosya eklemeden tek bir hareketi, sesi ve kamera konumunu anlatır.',
+  },
+  {
+    mode: 'image_to_video',
+    prompt: 'From the first frame, the painter slowly turns toward the window and smiles. The camera moves closer.',
+    result: 'Tek görsel ilk karedir. Başka dosya eklemeden sonraki hareketi tarif eder.',
+  },
+  {
+    mode: 'reference_to_video',
+    prompt: 'Ece from @Image1 enters the café from @Image2. In the voice of @Audio1 she says, "Günaydın."',
+    result: 'İki görselin ve sesin görevini ayırır. Konuşanı belirtir ve Türkçe repliği bir kez, tırnak içinde verir.',
+  },
+  {
+    mode: 'video_to_video',
+    prompt: 'Restyle @Video1 as a snowy night. Use the camera movement from @Video2.',
+    result: 'İlk videoda neyin değişeceğini ve ikinci klipten hangi hareketin alınacağını söyler.',
+  },
+  {
+    mode: 'continue_video',
+    prompt: 'Continue seamlessly from the previous video. The cyclist rounds the bend and the sea comes into view.',
+    result: 'Kaynağı @Video1 yerine “the previous video” diye anar ve yalnızca sıradaki olayı anlatır. Mekân değişecekse “Hard cut to” ile başla.',
+  },
+] as const;
 
 interface HelpCenterProps {
   open: boolean;
@@ -259,7 +288,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                   </div>
                   <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Video className="h-4 w-4 text-cyan-300" /> Video için en kısa yol</h3>
-                    <div className="mt-4"><Checklist items={[<>Sıfırdan video için fikrini basitçe yaz; referans kullanıyorsan dosyayı ekle.</>, <>Mevcut videoyu değiştirmek için videoyu ekle ve doğru Edit aksiyonunu seç.</>, <>Kaynak videoyu kullandığın yerde prompta <CodeTag>@VIDEO_1</CodeTag> ekle.</>, <>İstediğin sonucu veya değişikliği yaz, <strong className="text-white">Enhance</strong> kullan ve sonra Generate’a bas.</>]} /></div>
+                    <div className="mt-4"><Checklist items={[<>Sıfırdan video için fikrini basitçe yaz; referans kullanıyorsan dosyayı ekle.</>, <>Mevcut videoyu değiştirmek için Edit, Muse Video 2’de ise Video to Video seç.</>, <>Kaynağı Seedance Edit’te <CodeTag>@VIDEO_1</CodeTag>, Muse Video to Video’da <CodeTag>@Video1</CodeTag> ile belirt. Muse Continue Video’da kaynak etiketi kullanma.</>, <>İstersen <strong className="text-white">Enhance</strong> ile taslağı geliştir. Promptu kontrol edip Generate’a bas.</>]} /></div>
                   </div>
                 </div>
                 <div className="mt-5 rounded-2xl border border-white/[0.08] bg-[#111720] p-5">
@@ -338,7 +367,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                     ['02', 'Image-to-video · Bir kareyi canlandır', 'H3 Max → Image to Video Max seç. Başlangıç ve isteğe bağlı bitiş görseli ekle; yalnız bitiş karesi de kullanılabilir. Görsel menüsünden kare rolü seç.', 'İstediğin hareketi basitçe ve doğal dille yaz, Enhance kullan ve sonra Generate’a bas.', 'H3 Max’te @ etiketi kullanılmaz ve oran kaynak kareyi takip eder.'],
                     ['03', 'Seedance reference-to-video · Kişi, stil, hareket veya ses kullan', 'Görsel/video/ses dosyalarını ekle ve her birine promptta @ etiketiyle görev ver.', '“@MAIN_PERSON kişi, @VIDEO_1 kamera hareketi, @AUDIO_1 ritim” gibi kısa bir rol dağılımı yaz ve Enhance kullan.', 'H3 Max → Reference to Video Max de çoklu referans kabul eder. En fazla 9 görsel, 3 video, 3 ses ve toplam 12 referans kullanılır.'],
                     ['04', 'Video edit · Kaynak klipte kontrollü değişiklik', 'Kaynak videoyu ekle ve Seedance 2.5’te Edit seç.', '“@VIDEO_1 içindeki kişinin arkasından gerçekçi bir köpekbalığı gelsin.” gibi basitçe yaz ve Enhance kullan.', 'Seedance 2.5 Edit kaynak oranını ve süresini korur.'],
-                    ['05', 'Extend / Continue · Önceki çekimi sürdür', 'Aynı videoyu uzatmak için Seedance 2.5 → Extend. Yeni ama devam eden bir çekim için aksiyon menüsünden Continue seç; kaynak videoyu değiştirmek için ilgili videonun Continue rolünü kullan.', 'Sonraki aksiyonu basitçe yaz, kaynak videoyu @ etiketiyle belirt ve Enhance kullan.', 'Extend aynı klibi ileri uzatır; Continue ise önceki çekimden görsel bağ kuran yeni bir jenerasyondur. Tek bir video devamlılık kaynağı olur; diğerleri yardımcı referanstır.'],
+                    ['05', 'Seedance 2.5 Extend / Continue · Önceki çekimi sürdür', 'Aynı videoyu uzatmak için Seedance 2.5 → Extend. Yeni ama devam eden bir çekim için aksiyon menüsünden Continue seç; kaynak videoyu değiştirmek için ilgili videonun Continue rolünü kullan.', 'Sonraki aksiyonu basitçe yaz, kaynak videoyu @ etiketiyle belirt ve Enhance kullan.', 'Extend aynı klibi ileri uzatır; Continue ise önceki çekimden görsel bağ kuran yeni bir jenerasyondur. Tek bir video devamlılık kaynağı olur; diğerleri yardımcı referanstır.'],
                   ].map(([number, title, setup, prompt, note]) => (
                     <div key={number} className="grid gap-4 rounded-2xl border border-white/[0.08] bg-[#111720] p-5 lg:grid-cols-[48px_1fr_1fr] lg:gap-6">
                       <div className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-500/10 text-xs font-bold text-cyan-300">{number}</div>
@@ -351,6 +380,34 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                   <PromptExample label="Seedance 2.5 · Kaynak videoda edit" result="Değişiklik tek, korunacak öğeler açık ve kaynak video doğrudan etiketlenmiş.">{'Edit @VIDEO_1: Add a photorealistic great white shark approaching from behind. Preserve the man’s identity, clothing, exact ocean environment, camera angle, lighting and original motion. Change only the requested action.'}</PromptExample>
                   <PromptExample label="H3 Max · Başlangıç görseli" result="Görsel yapısal başlangıç karesi olarak gönderilir; numaralı @ referansı gerekmez.">{'The people in the start image drop their equipment and begin a grounded karate fight in the same white lab. Preserve their faces, clothing, lighting, and camera viewpoint.'}</PromptExample>
                 </div>
+                <h3 className="mt-8 text-base font-bold text-white">Muse Video 2 · Mod seç ve prompt hazırla</h3>
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  <Note title="Önce aksiyonu seç, sonra dosyaları ekle">
+                    Etiketlerde büyük/küçük harfe dikkat et. Her medya türü eklenme sırasına göre 1’den başlar. Editördeki <CodeTag>@REF_IMAGE_1</CodeTag> ve <CodeTag>@AUDIO_1</CodeTag> gönderimde <CodeTag>@Image1</CodeTag> ve <CodeTag>@Audio1</CodeTag> olur. Yalnızca Video to Video’da <CodeTag>@Video1</CodeTag> kullan.
+                  </Note>
+                  <Note title="Brainstorm mu, Enhance mi?" tone="green">
+                    Kısa fikrini yaz. Brainstorm’un önerdiği üç metin fikrinden birini seçip prompt alanında düzenle. Enhance mevcut taslağı seçili moda, süreye ve kadraja uyarlar. İkisi de ayrı metin ücreti doğurabilir ama video isteği göndermez. Hazır olduğunda Generate’a bas.
+                  </Note>
+                </div>
+                <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                  {MUSE_PROMPT_EXAMPLES.map(example => (
+                    <PromptExample
+                      key={example.mode}
+                      label={`Muse Video 2 · ${MUSE_VIDEO_2_MODE_LABELS[example.mode]}`}
+                      copyText={example.prompt}
+                      result={example.result}
+                    >
+                      {example.prompt}
+                    </PromptExample>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs leading-5 text-gray-400">
+                  <a href="https://dev.meta.ai/docs/skills/muse-video-2-guide.md" target="_blank" rel="noopener noreferrer" className="text-violet-300 underline hover:text-white">Meta’nın Muse Video 2 prompt rehberi</a>
+                  {' · '}
+                  <a href="https://fal.ai/models/meta/muse-video-2/video-to-video/api" target="_blank" rel="noopener noreferrer" className="text-violet-300 underline hover:text-white">fal Video to Video</a>
+                  {' · '}
+                  <a href="https://fal.ai/models/meta/muse-video-2/continue-video/api" target="_blank" rel="noopener noreferrer" className="text-violet-300 underline hover:text-white">fal Continue Video</a>
+                </p>
                 <h3 className="mt-8 text-base font-bold text-white">MAGI-2 · Prompt örnekleri</h3>
                 <div className="mt-4 grid gap-4 lg:grid-cols-3">
                   <PromptExample label="Image to Video · İlk ve son kare" result="İlk kareye kapalı, son kareye açık şemsiyeli fotoğrafı ekle.">{'Keep the camera fixed. The person slowly opens the closed red umbrella from the first frame until it matches the open umbrella in the last frame. Keep the same person and framing.'}</PromptExample>
@@ -362,7 +419,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
 
               <section id="help-models" className="scroll-mt-6 border-b border-white/[0.08] py-14">
                 <SectionHeading eyebrow="05 · Modeller" title="Göreve göre model seç" description="Tek bir model her işte en doğru seçenek değildir. Aşağıdaki kartlar uygulamadaki desteklenen akış ve ayarları özetler." />
-                <div className="mb-6"><Note title="Hangi sağlayıcı kullanılır?">Görsel modelleri ile Seedance 2.5, MiniMax H3 Max, Gemini Omni ve <strong className="text-white">Happy Wan</strong> varsayılan olarak fal.ai kullanır (Happy Wan yalnızca fal.ai üzerinden çalışır). MAGI-2 yalnız EvoLink’te çalışır. Seedance 2.5 ve H3 Max için EvoLink, Seedance 2.5 için OpenRouter, GPT Image için doğrudan OpenAI seçilebilir. Bir modeli <strong className="text-white">Off</strong> yaparsan yeni işlerde kullanılamaz. Sağlayıcıyı değiştirmek veya modeli kapatmak, kabul edilmiş işleri iptal etmez.</Note></div>
+                <div className="mb-6"><Note title="Hangi sağlayıcı kullanılır?">Görsel modelleri ile Seedance 2.5 ve MiniMax H3 Max varsayılan olarak fal.ai kullanır. Gemini Omni, Happy Wan ve <strong className="text-white">Muse Video 2</strong> yalnızca fal.ai üzerinden çalışır. MAGI-2 yalnız EvoLink’te çalışır. Seedance 2.5 ve H3 Max için EvoLink, Seedance 2.5 için OpenRouter, GPT Image için doğrudan OpenAI seçilebilir. Bir modeli <strong className="text-white">Off</strong> yaparsan yeni işlerde kullanılamaz. Sağlayıcıyı değiştirmek veya modeli kapatmak, kabul edilmiş işleri iptal etmez.</Note></div>
                 <div className="mb-10 overflow-hidden rounded-2xl border border-violet-500/20 bg-violet-500/[0.05]">
                   <div className="border-b border-white/[0.08] px-5 py-4 sm:px-6">
                     <div className="flex items-center gap-3">
@@ -378,6 +435,7 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                       ['Sıfırdan yeni video', 'Seedance 2.5 · Generate', 'Yeni bir klibi yalnızca metinden veya genel referanslardan üretmek için.'],
                       ['Kaynak videoda kontrollü değişiklik', 'Seedance 2.5 · Edit', 'Kişi, ortam, kamera ve mevcut hareketi mümkün olduğunca koruyup yalnızca istediğin öğeyi değiştirmek için.'],
                       ['Aynı videoyu uzat', 'Seedance 2.5 · Extend', 'Kaynak klibin sonrasını veya öncesini aynı görsel devamlılıkla üretmek için.'],
+                      ['Son kareden yeni bir klibe geç', 'Muse Video 2 · Continue Video', 'Önceki çekimin sonundan itibaren yalnızca yeni bölümü senkronize sesle üretmek için.'],
                       ['Görseli hareketlendir', 'MiniMax H3 Max · Image to Video Max', 'İlk görseli otomatik başlangıç karesi olarak kullanmak; istersen ikinci görselle bitiş karesini de belirlemek için.'],
                       ['Görsel + video + ses referansı', 'Seedance · Generate / Edit', 'Birden fazla medya referansını birlikte kullanmak için. H3 Max → Reference to Video Max de görsel, video ve ses referanslarını birlikte destekler.'],
                       ['Tek seferde uzun sahne (45s’ye kadar) · çok planlı hikâye', 'Happy Wan · Generate / Edit / Extend', 'Alibaba Wan 4.0: tek geçişte 45 saniyeye kadar çok planlı video, 30+ dilde yerel ses/diyalog ve en fazla 70 referans (50 görsel, 10 video, 10 ses).'],
@@ -419,6 +477,21 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
                   <ModelCard name="MiniMax H3 Max" badge="6 video aksiyonu" badgeTone="border-emerald-400/20 bg-emerald-500/10 text-emerald-300" bestFor="Text, Image, Reference to Video, Extend, Lip Sync ve Recast">
                     <div className="grid gap-3 sm:grid-cols-3"><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Süre</span><span className="text-xs text-gray-300">1–15s · Lip Sync/Recast kaynak süresi</span></div><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Kalite</span><span className="text-xs text-gray-300">480p · 768p · 1080p · desteklenen aksiyonlarda 2K</span></div><div><span className="block text-[10px] uppercase tracking-wider text-gray-600">Girdi</span><span className="text-xs text-gray-300">Seçili aksiyona göre görsel/video/ses</span></div></div>
                     <p className="mt-4 text-xs text-gray-500">Aksiyon, kalite ve süre seçenekleri birlikte güncellenir. Text/Image hedef sesle en az 2s ister. Extend süresi yeni eklenecek bölümdür. Lip Sync süresi sesi, Recast süresi kaynak videoyu takip eder.</p>
+                  </ModelCard>
+                  <ModelCard name="Muse Video 2" badge="fal.ai · 720p · 4–30 sn" badgeTone="border-cyan-400/20 bg-cyan-500/10 text-cyan-300" bestFor="Senkronize sesli klip üretmek, videoyu dönüştürmek veya son kareden devam etmek">
+                    <Checklist items={[
+                      <><strong className="text-white">Text to Video</strong> (varsayılan) dosya almaz. <strong className="text-white">Image to Video</strong> yalnızca ilk kare olarak tek görsel alır.</>,
+                      <><strong className="text-white">Reference to Video</strong> video almaz. Görsel ve ses eklemek isteğe bağlıdır.</>,
+                      <><strong className="text-white">Video to Video</strong> düzenleme veya hareket referansı için sıralı 1–5 video alır. Her biri en az 4 sn, toplamı en fazla 30 sn olmalı.</>,
+                      <><strong className="text-white">Continue Video</strong> en az 4 sn uzunluğunda tek video alır. Kaynağın son 30 saniyesini kullanır ve yalnızca yeni bölümü verir.</>,
+                      <>Son üç modda ayrıca en fazla 20 görsel ve 5 ses klibi ekleyebilirsin. fal her ses klibini WAV’a dönüştürüp ilk 30 saniyesini kullanır.</>,
+                    ]} />
+                    <div className="mt-4 space-y-2 text-xs leading-5 text-gray-400">
+                      <p><strong className="text-gray-300">Ayarlar:</strong> Çıktı 720p, 4–30 tam saniye (varsayılan 5). Senkronize ses otomatik üretilir. Konuşma veya müzik istemiyorsan prompta “no speech” veya “no music” yaz. Prompt zorunludur; en fazla 10.000, Image to Video’da 9.964 karakterdir.</p>
+                      <p><strong className="text-gray-300">Oran:</strong> 16:9, 9:16, 1:1, 4:3, 3:4 veya 21:9. Text ve Reference için varsayılan 16:9’dur. Image, Video ve Continue için varsayılan Auto, ilk görselin veya videonun oranına en yakın seçeneği kullanır.</p>
+                      <p><strong className="text-gray-300">Ücret:</strong> Üretilen her saniye 0,08 $ (5 sn: 0,40 $). Video to Video’da tüm kaynakların, Continue Video’da en fazla son 30 saniyenin her saniyesi için 0,08 $ daha eklenir. 5 sn kaynak + 5 sn çıktı tahmini 0,80 $ tutar. Gerçek tutarı fal faturalamasından kontrol et.</p>
+                      <p><strong className="text-gray-300">Anahtar:</strong> Yalnızca fal.ai. Masaüstünde Provider keys’e kaydet. Webde <CodeTag>FAL_KEY</CodeTag> tarayıcıda değil, yalnızca sunucuda tanımlanır.</p>
+                    </div>
                   </ModelCard>
                   <ModelCard name="Happy Wan (Alibaba Wan 4.0)" badge="Generate + Edit + Extend" badgeTone="border-amber-400/20 bg-amber-500/10 text-amber-300" bestFor="Tek geçişte 45 saniyeye kadar çok planlı video, yerel ses/diyalog ve 70’e kadar referans">
                     <div className="grid gap-3 sm:grid-cols-3">

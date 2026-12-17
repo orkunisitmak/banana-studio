@@ -13,6 +13,7 @@ const record=value=>fs.appendFileSync(path.join(root,'provider-calls.jsonl'),JSO
 const json=value=>Response.json(value,{headers:{'x-request-id':'synthetic-request'}});
 let videoId=0;
 const videoURL='https://example.invalid/generated-video.mp4';
+const museResults=new Map();
 const seedreamImage={url:'data:image/png;base64,'+output,content_type:'image/png'};
 globalThis.fetch=async(url,options={})=>{
  const target=String(url),input=options.body?JSON.parse(options.body):{},method=options.method||'GET';
@@ -33,6 +34,20 @@ globalThis.fetch=async(url,options={})=>{
   if(upstream.pathname.endsWith('/requests/synthetic-seedream/status'))return json({status:'COMPLETED'});
   if(upstream.pathname.endsWith('/requests/synthetic-seedream'))return json({images:[seedreamImage,seedreamImage]});
   throw new Error('Unexpected Seedream queue request');
+ }
+ if(host==='queue.fal.run'&&upstream.pathname.startsWith('/meta/muse-video-2/')){
+  record({kind:'video',target,method,input,hasCookie});
+  if(method==='POST'){
+   const id=`synthetic-video-${++videoId}`;
+   // fal can return the submitted route or the parent app for polling.
+   const queue=upstream.pathname.endsWith('/continue-video')?target:'https://queue.fal.run/meta/muse-video-2';
+   const result=`${queue}/requests/${id}`;
+   museResults.set(result,`https://example.invalid/${id}.mp4`);
+   return json({request_id:id,status_url:result+'/status',response_url:result});
+  }
+  if(method==='GET'&&target.endsWith('/status')&&museResults.has(target.slice(0,-7)))return json({status:'COMPLETED'});
+  if(method==='GET'&&museResults.has(target))return json({video:{url:museResults.get(target)}});
+  throw new Error('Unexpected Muse Video 2 queue request');
  }
  if(host==='api.evolink.ai'){
   record({kind:'video',target:upstream.origin+upstream.pathname,method,input,hasCookie});

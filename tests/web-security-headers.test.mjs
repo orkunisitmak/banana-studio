@@ -16,6 +16,8 @@ test('the main app gets one enforced CSP with no unsafe script sources', () => {
     assert.equal(found.length, 1, path);
     const csp = directives(found[0]);
     assert.deepEqual(csp['script-src'], ["'self'"]);
+    // Reading a selected audio reference uses fetch(blob:…), not media playback.
+    assert.ok(csp['connect-src'].includes('blob:'), path);
     assert.deepEqual(csp['default-src'], ["'self'"]);
     assert.deepEqual(csp['object-src'], ["'none'"]);
     assert.deepEqual(csp['base-uri'], ["'none'"]);

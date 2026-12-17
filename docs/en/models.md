@@ -32,6 +32,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | Gemini Omni 1.2 Flash | fal.ai |
 | Video | MAGI-2 | EvoLink |
 | Video | Happy Wan | fal.ai |
+| Video | [Muse Video 2](#muse-video-2) | fal.ai |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
 | Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
 | Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
@@ -74,6 +75,55 @@ Attaching a reference guides a new image; it does not automatically enable **Edi
 | **Gemini Omni 1.2 Flash** | fal.ai only. Generate from text, frames or references; Edit, Extend and Upscale act on a source video. Upscale changes resolution without a prompt. |
 | **MAGI-2** | EvoLink only. Generate at 1080p, 4–30 seconds. Image mode takes a first frame and optionally a last frame. Reference mode accepts up to ten images, five videos and five audio clips; audio alone is allowed. |
 | **Happy Wan** | fal.ai only. Alibaba Wan 4.0 (**Standard** and **Prime** tiers): up to 45 seconds with native audio (30+ languages and dialects), multi-shot continuity, up to 70 references (50 images, 10 videos, 10 audio clips), plus Edit and Extend on a source video. |
+| **[Muse Video 2](#muse-video-2)** | fal.ai only. Five explicit modes, 4–30 seconds at 720p with synchronized audio. Use Video to Video to transform footage or Continue Video to generate what happens next. |
+
+### Muse Video 2
+
+Meta’s Muse Video 2 runs **only on fal.ai**. Save the fal.ai key in **Provider keys** on desktop (macOS Keychain or Windows Credential Manager). On hosted web, the owner sets `FAL_KEY` on the **server**, never in browser code or a `VITE_*` variable. No separate Meta key is needed.
+
+Choose the action before adding files. The links below open the official fal API for each `meta/muse-video-2` endpoint.
+
+| Action | Required media | Optional media | Default ratio |
+| --- | --- | --- | --- |
+| [Text to Video](https://fal.ai/models/meta/muse-video-2/text-to-video/api) (default) | None; describe the scene in words | None | 16:9 |
+| [Image to Video](https://fal.ai/models/meta/muse-video-2/image-to-video/api) | Exactly one image (`image_url`) as the first frame | None; no end frame | Auto |
+| [Reference to Video](https://fal.ai/models/meta/muse-video-2/reference-to-video/api) | None | Images and/or audio, no video | 16:9 |
+| [Video to Video](https://fal.ai/models/meta/muse-video-2/video-to-video/api) | 1–5 ordered clips (`video_urls`) to edit or use for motion or camera cues; **at least 4 s each, at most 30 s combined** | Images and/or audio | Auto |
+| [Continue Video](https://fal.ai/models/meta/muse-video-2/continue-video/api) | One previous clip (`video_url`), **at least 4 s**. Longer clips are accepted; fal processes only the **last 30 s**. | Images and/or audio | Auto |
+
+**Settings and references**
+
+- `prompt` is required, not just whitespace. Allow 1–10,000 Unicode characters after tag conversion, or **1–9,964** for Image to Video.
+- `duration` is **4–30 whole seconds** of output (default **5**), even for Video to Video. Continue Video starts from the final frame and returns **only the new segment**, not a joined video.
+- `resolution` is **720p** only. Synchronized audio is automatic; there is no audio switch. Describe the sound you want. Ask for `no speech` or `no music` if needed; check the result if silence matters.
+- `aspect_ratio` can be `16:9`, `9:16`, `1:1`, `4:3`, `3:4` or `21:9`. **Auto** is available only for Image to Video, Video to Video and Continue Video. It omits `aspect_ratio` so fal chooses the closest supported ratio to the first image or video. fal converts Video to Video inputs to the output size at 24 fps.
+- Where optional media are allowed, add **up to 20 images** (`reference_image_urls`) for people, products, locations or visual cues and **up to 5 audio clips** (`reference_audio_urls`) for voices or music. fal converts each audio clip to WAV and uses its **first 30 s**. These are references, not extra video sources.
+
+**Writing the prompt**
+
+[Meta’s Muse Video 2 guide](https://dev.meta.ai/docs/skills/muse-video-2-guide.md) recommends one clear action per clip. Describe what viewers see and hear, not editing notes. For detailed sequences, try about 10 seconds at a time. Name the speaker and quote each exact line once, in the language you want spoken.
+
+Attach the files first. Outside quoted dialogue, the editor converts tags such as `@REF_IMAGE_1`, `@AUDIO_1` and `@VIDEO_1` to Muse’s case-sensitive tags. Each type starts at 1 in attachment order: `@Image1`–`@Image20`, `@Audio1`–`@Audio5`, and **only in Video to Video**, `@Video1`–`@Video5`. Use only attached numbers and give each file a role.
+
+- **Text to Video:** `A red apple rolls across a sunlit wooden table and taps a cup. The camera follows at table height.`
+- **Image to Video:** `From the first frame, the painter slowly turns toward the window and smiles. The camera moves closer.` Describe motion, not a second still.
+- **Reference to Video:** `Ece from @Image1 enters the café from @Image2. In the voice of @Audio1 she says, "Günaydın."`
+- **Video to Video:** `Restyle @Video1 as a snowy night. Use the camera movement from @Video2.` State the change directly.
+- **Continue Video:** `Continue seamlessly from the previous video. The cyclist rounds the bend and the sea comes into view.` Describe only what happens next. Call the source `the previous video`, **not** `@Video1`. For a scene change, start with `Hard cut to` and name the new place.
+
+**Brainstorm** offers three text ideas for the selected mode. Choose one to place it in the editable prompt. **Enhance** refines the current draft for that mode, duration and framing. Both use their own choices under **AI settings → AI Text Model** and may incur separate text charges. Neither submits a video; review the prompt and select **Generate** when ready.
+
+**Price preview**
+
+fal lists **$0.08 per generated second** plus **$0.08 per processed input video second** for Video to Video and Continue Video. Images and audio references do not add video seconds.
+
+| Example | Estimated price |
+| --- | --- |
+| Text, Image or Reference: 5 / 10 / 30 s of output | $0.40 / $0.80 / $2.40 |
+| Video to Video: two sources (4 + 6 s) and 5 s output | (4 + 6 + 5) × $0.08 = **$1.20** |
+| Continue Video: 45 s source and 5 s new footage | (30 + 5) × $0.08 = **$2.80** |
+
+If the source duration is unknown, the preview cannot quote a total. A missing estimate does not mean free generation. Check fal billing for the actual charge after completion. See fal’s [output](https://fal.ai/models/meta/muse-video-2/text-to-video/llms.txt), [multi-video](https://fal.ai/models/meta/muse-video-2/video-to-video/llms.txt) and [continuation](https://fal.ai/models/meta/muse-video-2/continue-video/llms.txt) rates.
 
 ### Happy Wan
 

@@ -111,7 +111,7 @@ test('hosted settings preserve personal routes underneath workspace pins and res
   state.local = true; await assert.rejects(saveWorkspaceProviderPolicy('minimax-h3','off','user-2'),/Unsupported/);
 });
 
-test('paid admission fails closed on Off, changed routes or unreadable account settings', async t => {
+function setupAdmission(t) {
   setup(t);
   const oldKey = process.env.FAL_KEY, oldEnabled = process.env.FAL_ENABLED;
   t.after(() => {
@@ -119,7 +119,42 @@ test('paid admission fails closed on Off, changed routes or unreadable account s
     if (oldEnabled === undefined) delete process.env.FAL_ENABLED; else process.env.FAL_ENABLED = oldEnabled;
   });
   process.env.FAL_KEY = 'synthetic'; process.env.FAL_ENABLED = 'true';
-  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  return { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+}
+
+test('Muse Video 2 admits only fal and respects personal and workspace Off', async t => {
+  const res = setupAdmission(t);
+  const model = 'muse-video-2';
+  const blocked = async (provider, status) => {
+    assert.equal(await admitProvider({}, res, model, provider), null);
+    assert.equal(res.code, status);
+    assert.equal(res.body.code, 'PROVIDER_ADMISSION_REJECTED');
+    assert.equal(res.body.providerRequestSent, false);
+  };
+  assert.equal(await admitProvider({}, res, model), 'fal');
+  await saveProviderPreference(model, 'auto');
+  assert.equal(await admitProvider({}, res, model, 'auto'), 'fal');
+  await assert.rejects(saveProviderPreference(model, 'evolink'), /Unsupported/);
+  await blocked('evolink', 409);
+  await assert.rejects(saveWorkspaceProviderPolicy(model, 'auto', state.userId), /Unsupported/);
+  await assert.rejects(saveWorkspaceProviderPolicy(model, 'openrouter', state.userId), /Unsupported/);
+  await saveWorkspaceProviderPolicy(model, 'fal', state.userId);
+  await saveProviderPreference(model, 'off');
+  await blocked('fal', 403);
+  await saveProviderPreference(model, 'fal');
+  await saveWorkspaceProviderPolicy(model, 'off', state.userId);
+  const settings = await readProviderSettings();
+  assert.equal(settings.personal[model], 'fal');
+  assert.equal(settings.preferences[model], 'off');
+  await blocked('fal', 403);
+  await saveWorkspaceProviderPolicy(model, null, state.userId);
+  assert.equal(await admitProvider({}, res, model, 'fal'), 'fal');
+  process.env.FAL_ENABLED = 'false';
+  await blocked('fal', 503);
+});
+
+test('paid admission fails closed on Off, changed routes or unreadable account settings', async t => {
+  const res = setupAdmission(t);
   assert.equal(await admitProvider({},res,'seedance-2.5'),'fal');
   assert.equal(await admitProvider({},res,'gemini-nano-banana-3'),'fal');
   assert.equal(await admitProvider({},res,'gemini-nano-banana-3','fal'),'fal');

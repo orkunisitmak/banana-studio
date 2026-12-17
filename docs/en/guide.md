@@ -37,7 +37,7 @@ Saved **People** entries group identity photos of the same person. Multiple phot
 
 ![The real Brainstorm panel over existing generated covers](../assets/brainstorm-real.jpg)
 
-In **Brainstorm**, choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the generation toolbar. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person.
+For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the generation toolbar. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
@@ -96,8 +96,33 @@ Choose a video model first: supported modes, durations, sizes and inputs differ.
 | Gemini Omni 1.2 Flash | Generate from text, frames or references; edit, extend or upscale a source video on fal.ai. |
 | MAGI-2 | Use EvoLink for text, first/last frames or reference generation; reference mode also accepts audio alone. |
 | Happy Wan | Generate up to 45 seconds with native audio from text, first/last frames or up to 70 references, or edit and extend a source video on fal.ai (**Standard** and **Prime** tiers). |
+| [Muse Video 2](#muse-video-2) | Choose one of five modes on fal.ai for a 4–30 second clip at 720p with synchronized audio. |
 
-**MAGI-2 prompt examples**
+### Muse Video 2
+
+Select **Video → Muse Video 2**. Video generation uses fal.ai only. Add the fal.ai key under **Provider keys** on desktop; on web the owner sets `FAL_KEY` on the server, never in the browser.
+
+1. **Choose the action**, then add the files for that action. Use **Image to Video** when the image must be the first frame, **Reference to Video** when it just shows who or what to use.
+2. **Set the output length** to 4–30 whole seconds (default 5). The output is 720p. Text and Reference default to 16:9. In the other three modes **Auto** chooses the supported ratio closest to the first image or video. You can also choose a fixed ratio.
+3. **Write one action and its sound.** Audio is synchronized automatically. Put each spoken line in quotes once and name the speaker. Use `no music` or `no speech` if needed.
+4. **Explore or refine.** With Muse selected, **Brainstorm** suggests three text ideas. Choose one to put it in the prompt field and edit it. **Enhance** adapts the current draft to the mode, duration and framing. These optional text requests can cost money, but neither submits a video.
+5. Review the files, prompt and estimate, then select **Generate**. fal lists $0.08 per output second ($0.40 for 5 s). Video to Video and Continue Video add $0.08 per processed source second: 5 s in + 5 s out costs an estimated $0.80. Check fal billing for the actual charge.
+
+**Try a prompt** using [Meta’s guidance](https://dev.meta.ai/docs/skills/muse-video-2-guide.md). Attach files before naming them. Tags are case-sensitive and start at 1 separately for each media type, in attachment order.
+
+| Action | What to attach | Example prompt |
+| --- | --- | --- |
+| Text to Video | Nothing | `A red apple rolls across a sunlit wooden table and taps a cup. The camera follows at table height.` |
+| Image to Video | One first frame, nothing else | `The painter slowly turns toward the window and smiles. The camera moves closer.` |
+| Reference to Video | Optional images and audio; no video | `Ece from @Image1 enters the café from @Image2. In the voice of @Audio1 she says, "Günaydın."` |
+| Video to Video | 1–5 clips, each at least 4 s, total at most 30 s | `Restyle @Video1 as a snowy night. Use the camera movement from @Video2.` |
+| Continue Video | One previous clip of at least 4 s | `Continue seamlessly from the previous video. The cyclist rounds the bend and the sea comes into view.` |
+
+The last three modes accept up to 20 optional images and 5 optional audio clips (first 30 s of each). Only **Video to Video** uses `@Video1`. For [Continue Video](https://fal.ai/models/meta/muse-video-2/continue-video/api), fal uses the **last 30 s** of a longer source and returns **only the new clip**. Describe what happens next, or start with `Hard cut to` and the new location. Join the clips yourself if you want one file.
+
+See [Muse Video 2 settings, limits and price examples](models.md#muse-video-2).
+
+### MAGI-2 prompt examples
 
 With MAGI-2 selected, **Enhance** sends your draft and mode-specific instructions to your chosen text model. It asks for a JSON shot plan using [Sand.ai’s text and image caption guides](https://github.com/SandAI-org/MAGI-2-Preview/tree/main/inference/prompt_enhancement/prompts), adapted to the [flagship model](https://sand.ai/blog/magi-2/) and your selected duration, framing and audio setting. Image mode includes the actual first frame and optional last frame; reference mode uses numbered inputs without treating them as frames. Review or edit the result before generating. Enhance is optional.
 

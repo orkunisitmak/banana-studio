@@ -1,4 +1,4 @@
-import type { FalSeedanceOptions, GeneratedMedia, GenerationConfig, ReferenceAudio, ReferenceImage, ReferenceVideo, SavedPerson, VideoOperation } from '../../types.js';
+import type { FalSeedanceOptions, GeneratedMedia, GenerationConfig, ReferenceAudio, ReferenceImage, ReferenceVideo, SavedPerson, VideoAspectRatio, VideoOperation } from '../../types.js';
 import { DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, getActiveImageModel, getActiveVideoModel, getPromptEnhancementTarget } from '../../types.js';
 import { getRecreateOriginalPrompt, getRecreatePrompt } from '../prompts/promptHistory.js';
 import { normalizeH3MaxDraft } from '../video/h3MaxConfig.js';
@@ -6,6 +6,48 @@ import { isSeedanceModel, seedanceDraftDuration } from '../video/seedance.js';
 import { getImageOperation, resolveImageOperation } from '../images/imageOperation.js';
 import { NANO_BANANA_3_MODEL } from '../images/nanoBanana3Model.js';
 import { resolveHappyWanTier } from '../video/happyWan.js';
+import { getMuseVideo2AspectRatios, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODEL, MUSE_VIDEO_2_QUEUE_APP, type MuseVideo2Mode } from '../video/museVideo2.js';
+
+const museModeByEndpoint = new Map<string, MuseVideo2Mode>(
+  (Object.keys(MUSE_VIDEO_2_ENDPOINTS) as MuseVideo2Mode[]).map(mode => [MUSE_VIDEO_2_ENDPOINTS[mode], mode]),
+);
+
+/** An accepted child endpoint is more specific than a draft mode. Older or
+ * interrupted saves can have it in only one of the model/queue fields. */
+export function getSavedMuseVideo2Settings(
+  saved: Pick<GeneratedMedia, 'providerModel' | 'falEndpoint' | 'falQueueEndpoint' | 'museVideo2Mode' | 'videoAspectRatio' | 'videoDuration' | 'videoOutputDuration'> & { videoModel?: string },
+  columnModel?: string,
+  columnRatio?: VideoAspectRatio,
+) {
+  const acceptedMode = museModeByEndpoint.get(saved.falEndpoint ?? '')
+    ?? museModeByEndpoint.get(saved.providerModel ?? '')
+    ?? museModeByEndpoint.get(saved.videoModel ?? '')
+    ?? museModeByEndpoint.get(columnModel ?? '')
+    ?? museModeByEndpoint.get(saved.falQueueEndpoint ?? '');
+  const savedMode = saved.museVideo2Mode && Object.hasOwn(MUSE_VIDEO_2_ENDPOINTS, saved.museVideo2Mode)
+    ? saved.museVideo2Mode : undefined;
+  const isMuse = acceptedMode || saved.videoModel === MUSE_VIDEO_2_MODEL || columnModel === MUSE_VIDEO_2_MODEL
+    || saved.providerModel === MUSE_VIDEO_2_MODEL || saved.videoModel === MUSE_VIDEO_2_QUEUE_APP
+    || saved.falEndpoint === MUSE_VIDEO_2_QUEUE_APP || saved.falQueueEndpoint === MUSE_VIDEO_2_QUEUE_APP
+    || saved.providerModel === MUSE_VIDEO_2_QUEUE_APP || columnModel === MUSE_VIDEO_2_QUEUE_APP
+    || (!saved.videoModel && !columnModel && savedMode);
+  if (!isMuse) return undefined;
+  const mode = acceptedMode ?? savedMode ?? 'text_to_video';
+  const ratios = getMuseVideo2AspectRatios(mode);
+  // Only a missing field falls back to the legacy column. An explicit null
+  // or empty ratio on a source-matching action means Auto.
+  const ratio = saved.videoAspectRatio === undefined ? columnRatio : saved.videoAspectRatio;
+  return {
+    videoModel: MUSE_VIDEO_2_MODEL,
+    museVideo2Mode: mode,
+    videoOperation: 'generate',
+    videoQuality: '720p',
+    videoAspectRatio: ratio && ratios.includes(ratio) ? ratio : ratios[0],
+    // Measured clip timing stays on the gallery item; requests use whole seconds.
+    videoDuration: saved.videoDuration ?? (saved.videoOutputDuration ? Math.round(saved.videoOutputDuration) : 5),
+    audioEnabled: true,
+  } as const;
+}
 
 /** Keep only still-editable Seedance options; drop retired codec, bitrate, last-frame, task and seed flags. */
 export const sanitizeFalSeedanceOptions = (options?: FalSeedanceOptions | null): FalSeedanceOptions | undefined => {
@@ -101,11 +143,23 @@ export async function restoreRecreateReferences(
   return restored;
 }
 
+/** Prompt indices bind to the saved slots, even when a detail read is partial. */
+export function getVideoReferenceImages(media: GeneratedMedia): ReferenceImage[] {
+  const available = media.referenceImages || [];
+  const manifest = media.videoReferenceImageIds;
+  if (!manifest?.length || (manifest.length === available.length && manifest.every((id, i) => available[i].id === id))) return available;
+  return [
+    ...manifest.map(id => available.find(ref => ref.id === id) || { id, data: '', mimeType: 'image/png' }),
+    ...available.filter(ref => !manifest.includes(ref.id)),
+  ];
+}
+
 export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: GenerationConfig['imageModel']): GenerationConfig => {
   const imageModel = getActiveImageModel(savedImageModel);
   const provider = media.generationProvider === 'codex' ? undefined : media.generationProvider;
   const mode = media.mediaType === 'video' ? 'video' : 'image';
-  const videoModel = getActiveVideoModel(media.videoModel);
+  const muse = mode === 'video' ? getSavedMuseVideo2Settings(media) : undefined;
+  const videoModel = muse?.videoModel ?? getActiveVideoModel(media.videoModel);
   const operation: VideoOperation = media.videoOperation === 'reference_edit'
     ? ((media.referenceVideos?.length || 0) > 0 ? 'edit' : 'generate')
     : (media.videoOperation || 'generate');
@@ -127,16 +181,9 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
         ? { enableSafetyChecker: false, tier: 'prime' as const }
         : { enableSafetyChecker: false }
     : undefined;
-  const available = media.referenceImages || [];
-  const manifest = (mode === 'video' ? media.videoReferenceImageIds : media.imageGenerationReferenceIds) || [];
-  // Video prompts may refer directly to image numbers. Never slide the second
-  // photo into the first photo's missing slot (or reorder a partial detail row).
-  const referenceImages = mode === 'video' && manifest.length
-    ? [...manifest.map(id => available.find(ref => ref.id === id) || { id, data: '', mimeType: 'image/png' }),
-      ...available.filter(ref => !manifest.includes(ref.id))]
-    : [...available];
+  const referenceImages = mode === 'video' ? getVideoReferenceImages(media) : [...(media.referenceImages || [])];
   if (mode === 'image') {
-    for (const id of manifest) {
+    for (const id of media.imageGenerationReferenceIds || []) {
       if (!referenceImages.some(ref => ref.id === id)) referenceImages.push({ id, data: '', mimeType: 'image/png' });
     }
   }
@@ -169,7 +216,7 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
     referenceAudios: media.referenceAudios || [],
     mode,
     videoModel,
-    videoProvider: mode === 'video' && videoModel === (media.videoModel || DEFAULT_VIDEO_MODEL) ? provider : undefined,
+    videoProvider: muse ? 'fal' : mode === 'video' && videoModel === (media.videoModel || DEFAULT_VIDEO_MODEL) ? provider : undefined,
     magi2Mode: magi ? media.magi2Mode ?? 'text_only' : undefined,
     ...(happyWanOptions ? { happyWanOptions } : {}),
     falSeedanceOptions: isSeedanceModel(videoModel) ? sanitizeFalSeedanceOptions(media.falSeedanceOptions) : undefined,
@@ -183,7 +230,8 @@ export const createRecreateConfig = (media: GeneratedMedia, savedImageModel: Gen
       : happyWan ? (operation === 'edit' ? -1 : media.videoDuration ?? 5)
       : media.videoDuration || (videoModel === 'gemini-omni-1.2-flash' ? 8 : 5),
     audioEnabled: mode === 'video' && isSeedanceModel(videoModel) && provider === 'fal' ? true : media.audioEnabled !== false,
-    videoPromptExpansionMode: media.videoPromptExpansionMode || 'balanced',
+    videoPromptExpansionMode: muse ? 'disabled' : media.videoPromptExpansionMode || 'balanced',
+    ...muse,
   };
   // Generate must not show a stale mask or pass it to a later Enhance.
   if (mode === 'image' && imageOperation === 'generate') return resolveImageOperation(draft);
@@ -205,7 +253,8 @@ export const mergeRecreateHydration = (
   if (current === initial) return hydrated;
   if (current.mode !== initial.mode || current.imageModel !== initial.imageModel
     || current.videoModel !== initial.videoModel || current.videoProvider !== initial.videoProvider
-    || current.h3MaxMode !== initial.h3MaxMode || current.magi2Mode !== initial.magi2Mode) return current;
+    || current.h3MaxMode !== initial.h3MaxMode || current.magi2Mode !== initial.magi2Mode
+    || current.museVideo2Mode !== initial.museVideo2Mode) return current;
   if (initial.prompt.trim() && !current.prompt.trim()
     && current.referenceImages.length === 0
     && (current.referenceVideos?.length || 0) === 0

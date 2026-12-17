@@ -9,10 +9,12 @@ const bundle = await build({ stdin: { contents: `
   export { estimateSeedreamCost, getSeedreamCostBounds } from './src/lib/images/seedreamPricing.ts';
   export { buildNanoBananaRequest, getNanoBananaInputError } from './src/lib/images/nanoBanana21.ts';
   export { createRecreateConfig } from './src/lib/gallery/recreateDraft.ts';
-  export { VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL } from './src/types.ts';
+  export { brokenVideoProviderLabel } from './src/lib/video/videoProviderName.ts';
+  export { VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL, getPromptEnhancementTarget, isEnhancedPromptStale } from './src/types.ts';
 `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'esm' });
 const { prepare, buildEvoH3MaxInput, estimateSeedreamCost, getSeedreamCostBounds,
-  buildNanoBananaRequest, getNanoBananaInputError, createRecreateConfig, VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL } =
+  buildNanoBananaRequest, getNanoBananaInputError, createRecreateConfig, brokenVideoProviderLabel,
+  VIDEO_MODEL_OPTIONS, IMAGE_MODEL_OPTIONS, DEFAULT_IMAGE_MODEL, getPromptEnhancementTarget, isEnhancedPromptStale } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const prompt = 'Walk down the beach.', image = 'https://media.example/start.png', video = 'https://media.example/source.mp4', audio = 'https://media.example/sound.wav';
 const request = (mode, fields = {}) => ({ videoModel: 'seedance-2.5', mode, prompt, duration: 6, quality: '4K', aspectRatio: '16:9', generateAudio: false, ...fields });
@@ -33,7 +35,22 @@ test('retired Seedance 2.0 requests are rejected by fal input preparation', () =
 
 test('public pickers have one logical ID per model, not an entry for each provider', () => {
   assert.deepEqual(IMAGE_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-3-pro-image-preview', 'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'gpt-image-2.6-sunburst', 'seedream-5.5']);
-  assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'seedance-2.5']);
+  assert.deepEqual(VIDEO_MODEL_OPTIONS.map(({ value }) => value).sort(), ['gemini-omni-1.2-flash', 'happy-wan', 'magi-2', 'minimax-h3', 'muse-video-2', 'seedance-2.5']);
+});
+
+test('Muse enhancement follows the action, framing, timing and ordered media, not upload URLs', () => {
+  const config = {
+    mode: 'video', videoModel: 'muse-video-2', videoOperation: 'generate', museVideo2Mode: 'video_to_video',
+    originalPrompt: prompt, videoDuration: 8, referenceImages: [], referenceVideos: [{ id: 'one', url: video }, { id: 'two', url: 'blob:two' }],
+  };
+  const enhanced = { ...config, ...getPromptEnhancementTarget(config), videoAspectRatio: 'adaptive' };
+  assert.equal(isEnhancedPromptStale({ ...enhanced, referenceVideos: [{ id: 'one', url: 'blob:one' }, config.referenceVideos[1]] }), false);
+  for (const change of [
+    { museVideo2Mode: 'continue_video' }, { videoAspectRatio: '9:16' }, { videoDuration: 10 },
+    { referenceVideos: [...config.referenceVideos].reverse() },
+  ]) {
+    assert.equal(isEnhancedPromptStale({ ...enhanced, ...change }), true);
+  }
 });
 
 test('EvoLink H3 maps its own endpoint, limits and supported fields', () => {
@@ -72,6 +89,12 @@ test('recreate keeps provider-specific controls without changing the logical mod
   assert.equal(h3.videoProvider, 'evolink'); assert.equal(h3.videoModel, 'minimax-h3'); assert.equal(h3.h3MaxOptions, undefined); assert.equal(h3.videoQuality, '768p');
   const magi = createRecreateConfig({ ...row, videoModel: 'magi-2', generationProvider: 'evolink', magi2Mode: 'image_to_video' }, DEFAULT_IMAGE_MODEL);
   assert.equal(magi.videoAspectRatio, 'adaptive'); assert.equal(magi.videoQuality, '1080p'); assert.equal(magi.magi2Mode, 'image_to_video');
+  const museRow = { ...row, videoModel: 'muse-video-2', museVideo2Mode: 'continue_video', videoDuration: 12, referenceVideos: [{ id: 'v1', url: video, mimeType: 'video/mp4', duration: 9 }] };
+  assert.equal(brokenVideoProviderLabel(museRow), 'Held by fal.ai');
+  const muse = createRecreateConfig({ ...museRow, generationProvider: 'fal' }, DEFAULT_IMAGE_MODEL);
+  assert.equal(muse.videoModel, 'muse-video-2'); assert.equal(muse.videoProvider, 'fal'); assert.equal(muse.museVideo2Mode, 'continue_video');
+  assert.equal(muse.videoOperation, 'generate'); assert.equal(muse.videoAspectRatio, 'adaptive'); assert.equal(muse.videoDuration, 12);
+  assert.equal(muse.videoQuality, '720p'); assert.equal(muse.audioEnabled, true);
   const happyWan = createRecreateConfig({ ...row, videoModel: 'happy-wan', generationProvider: 'fal', videoDuration: -1, audioEnabled: false, happyWanOptions: { enableSafetyChecker: false } }, DEFAULT_IMAGE_MODEL);
   assert.equal(happyWan.videoProvider, 'fal'); assert.equal(happyWan.videoAspectRatio, 'adaptive'); assert.equal(happyWan.videoQuality, '1080p');
   assert.equal(happyWan.videoDuration, -1); assert.equal(happyWan.audioEnabled, false); assert.deepEqual(happyWan.happyWanOptions, { enableSafetyChecker: false });

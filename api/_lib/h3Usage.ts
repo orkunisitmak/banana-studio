@@ -77,12 +77,15 @@ const mergeGenerationMetadata = async (db: any, row: any, patch: Record<string, 
 export interface H3UsageAdmission {
   taskId: string; userId: string; mode: H3MaxMode; prompt: string;
   generationId?: string; estimatedCostUsd?: number;
+  /** The handler's own accepted task whose registry write failed: there is no registry row to confirm. */
+  unregistered?: boolean;
 }
 
 export const recordH3Usage = async (db: any, input: H3UsageAdmission): Promise<{ usageLogId: string; recorded: boolean }> => {
   const usageLogId = h3UsageLogId(input.userId, input.taskId);
   try {
-    const task = await db.from('provider_tasks').select('user_id,created_at').eq('provider', 'fal').eq('task_id', input.taskId).eq('user_id', input.userId).maybeSingle();
+    const task = input.unregistered ? { data: { user_id: input.userId, created_at: undefined }, error: null }
+      : await db.from('provider_tasks').select('user_id,created_at').eq('provider', 'fal').eq('task_id', input.taskId).eq('user_id', input.userId).maybeSingle();
     if (task.error || !task.data || task.data.user_id !== input.userId) return { usageLogId, recorded: false };
     let row: any;
     if (input.generationId) {

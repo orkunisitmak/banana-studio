@@ -34,4 +34,4 @@ Shared tests exercise clipboard fallback/duplicate handling, shell messages, Lib
 
 Compilation and these integration checks do not substitute for interactive clipboard, file-picker, keyboard, media playback and display-scaling tests on a physical Windows session. The release verification file records this limitation. Test these workflows with your own non-sensitive samples before adopting a new community build.
 
-Both shells remember the normal window position and size. Saved bounds are clamped to a connected display after a monitor is removed. Fullscreen and maximized modes are not restored. macOS startup has the same 30-second readiness deadline as Windows; failure stops the child server and leaves saved files intact.
+Both shells remember the normal window position and size. Saved bounds are clamped to a connected display after a monitor is removed. Fullscreen is not restored. Windows reopens maximized if the window was maximized when it closed; macOS reopens at the saved normal size even if the window was zoomed. macOS startup has the same 30-second readiness deadline as Windows; failure stops the child server and leaves saved files intact.

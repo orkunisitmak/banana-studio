@@ -3,17 +3,17 @@ import { editRegionPixels, type ImageEditRegion } from '../../src/lib/images/ima
 import { imageSha256 } from './imageStorage.js';
 import { buildBinaryEditMaskPixels, buildEditMarkupPixels, compositeEditPixels } from '../../src/lib/images/imageEditPixels.js';
 import { resizePixels } from '../../src/lib/images/resizePixels.js';
+import { matchMediaStoragePath } from '../../src/lib/config/publicConfig.js';
+import { serverImageBaseUrl } from './assetBaseUrl.js';
 
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /** Read through the caller's RLS-scoped Storage client, never fetch arbitrary URLs. */
 export const readEditSource = async (db: any, url: string, userId: string) => {
-  const project = new URL(process.env.SUPABASE_URL || '');
-  const source = new URL(url);
-  const match = source.pathname.match(/^\/storage\/v1\/object\/(?:sign|authenticated|public)\/media\/(.+)$/);
-  const path = match ? decodeURIComponent(match[1]) : '';
-  if (source.origin !== project.origin || path.split('/').some(part => !part || part === '.' || part === '..')
-    || !(path.startsWith(`${userId}/`) || path.startsWith(`openai/${userId}/`))) {
+  new URL(url);
+  const match = matchMediaStoragePath(url, process.env.SUPABASE_URL || '', serverImageBaseUrl());
+  const path = match.matched ? match.path : null;
+  if (!path || !(path.startsWith(`${userId}/`) || path.startsWith(`openai/${userId}/`))) {
     throw new Error('Edit source must be an image uploaded to your account. Attach it again.');
   }
   const { data, error } = await db.storage.from('media').download(path);

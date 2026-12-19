@@ -74,8 +74,12 @@ Ortam değişkeni, Vercel'in uygulamaya verdiği isimli bir ayardır. Kurulum ek
 | `ANTHROPIC_API_KEY` | Anthropic anahtarı | Claude Opus 5.5 için doğrudan rota |
 | `GEMINI_API_KEY` | Google Gemini anahtarı | YouTube görüntülerini okumak için gerekli; Nano görselleri ve Gemini 4 Hydrogen için doğrudan rota |
 | `YOUTUBE_API_KEY` | YouTube Data API v3 etkin Google Cloud projesinin anahtarı | YouTube araması için |
+| `ASSET_BASE_URL_IMAGE` | Oluşturulan görsel yollarını nitelemek için isteğe bağlı, kimlik bilgisi içermeyen HTTPS taban URL'si (örneğin Cloudflare R2, S3 veya CDN adresin); yol öneki kullanılabilir, sondaki eğik çizgiler kırpılır ve boş değer yok sayılır | Hayır; varsayılan Supabase Storage yolunu kullanır |
+| `ASSET_BASE_URL_TEXT` | Oluşturulan metin varlık yollarını nitelemek için aynı doğrulama kurallarıyla isteğe bağlı HTTPS taban URL'si | Hayır; varsayılan Supabase Storage yolunu kullanır |
 
-Supabase Connect penceresi ve **Settings → API Keys** bölümünden bilgileri al. Server secret/service-role anahtarı yalnızca sunucuda kalır. Uygulama arayüze yalnızca proje adresi ve publishable anahtarını verir. [Supabase anahtar türleri](https://supabase.com/docs/guides/getting-started/api-keys).
+Supabase Connect penceresi ve **Settings → API Keys** bölümünden bilgileri al. Server secret/service-role anahtarı yalnızca sunucuda kalır. Uygulama arayüze yalnızca proje adresi, publishable anahtar ve doğrulanmış varlık taban URL'lerini verir. [Supabase anahtar türleri](https://supabase.com/docs/guides/getting-started/api-keys).
+
+Varlık taban URL'leri için `https://` kullan (düz `http://` yalnızca `localhost`, `127.0.0.1` veya `[::1]` için kabul edilir). Gömülü kimlik bilgileri, sorgu dizeleri, parçalar ve `javascript:` ya da `data:` gibi güvensiz şemalar reddedilir. Varsayılan Supabase Storage yollarını korumak için değişkenleri boş bırak; mevcut özel medya yetkilendirme ve depolama yolu kontrolleri geçerli kalır.
 
 Panel tür seçtiriyorsa sağlayıcı anahtarları ile `CRON_SECRET` için **Secret** kullan. İsimlerin başına `VITE_` ekleme; bu önek değerleri arayüz paketine açar. Kullanmayacağın sağlayıcıyı boş bırak. [.env.example](../../.env.example) içindeki isteğe bağlı yönetici faturalama ayarları başlangıç için gerekmez. [Vercel ortam değişkenleri](https://vercel.com/docs/environment-variables).
 

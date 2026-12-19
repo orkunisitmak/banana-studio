@@ -15,6 +15,8 @@ import {
 import { fetchFalRequestCosts } from './falBillingCosts.js';
 import { canonicalMediaUrl, completeGeneratedImage, imageSha256 } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
+import { matchMediaStoragePath } from '../../src/lib/config/publicConfig.js';
+import { serverImageBaseUrl, serverMediaUrl } from './assetBaseUrl.js';
 import { isPassiveSvg } from './passiveSvg.js';
 import { compositeProtectedEdit, readEditSource } from './protectedImageEdit.js';
 
@@ -71,13 +73,15 @@ export async function readArchivedNanoBanana3Result(db: Client, owner: string, t
   const paths = result.images.map(({ url }, index) => {
     const ext = url.endsWith('.jpg') ? 'jpg' : url.endsWith('.webp') ? 'webp' : 'png';
     const path = `${prefix}${index}.${ext}`;
-    if (!url.endsWith(`/object/authenticated/media/${path}`)) throw new Error('Invalid saved Nano Banana 3 image path.');
+    const match = matchMediaStoragePath(url, process.env.SUPABASE_URL || '', serverImageBaseUrl());
+    if (!match.matched || match.path !== path) throw new Error('Invalid saved Nano Banana 3 image path.');
     return path;
   });
   let svgPath: string | undefined;
   if (result.svg?.url) {
     svgPath = `${prefix}vector.svg`;
-    if (!result.svg.url.endsWith(`/object/authenticated/media/${svgPath}`)) throw new Error('Invalid saved Nano Banana 3 SVG path.');
+    const match = matchMediaStoragePath(result.svg.url, process.env.SUPABASE_URL || '', serverImageBaseUrl());
+    if (!match.matched || match.path !== svgPath) throw new Error('Invalid saved Nano Banana 3 SVG path.');
   }
   if (!paths.length && !svgPath) throw new Error('Invalid saved Nano Banana 3 manifest.');
   return signResult(db, paths, svgPath, result);
@@ -308,8 +312,13 @@ export async function archiveNanoBanana3Result(
     signed.svg ? canonicalMediaUrl(signed.svg.url) : undefined,
   );
 
-  if (durable.images.some(image => !image.url.includes('/object/authenticated/media/') || image.url.includes('?'))
-    || (durable.svg && (!durable.svg.url.includes('/object/authenticated/media/') || durable.svg.url.includes('?')))) {
+  const durableUrls = (() => {
+    try { return { images: paths.map(path => serverMediaUrl(path)), svg: svgPath ? serverMediaUrl(svgPath) : undefined }; }
+    catch { return { images: [] as string[], svg: undefined }; }
+  })();
+  if (durableUrls.images.length !== paths.length
+    || durable.images.some((image, index) => image.url !== durableUrls.images[index])
+    || (durable.svg && durable.svg.url !== durableUrls.svg)) {
     throw new Error('Could not create durable private references for the Nano Banana 3 result.');
   }
 

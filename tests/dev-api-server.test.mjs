@@ -43,16 +43,20 @@ test('Vite calls Vercel-style handlers with bounded lazy bodies and parsed queri
 
 test('real hosted boot exposes only public configuration and paid handlers require their usual auth', async t => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'dev-api-auth-'));
-  const names = ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
+  const names = ['SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'ASSET_BASE_URL_IMAGE', 'ASSET_BASE_URL_TEXT', 'IMAGE_BASE_URL', 'TEXT_BASE_URL', 'BASE_URL_IMAGE', 'BASE_URL_TEXT'];
   const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
   for (const name of names) delete process.env[name];
   t.after(() => { for (const name of names) { if (previous[name] === undefined) delete process.env[name]; else process.env[name] = previous[name]; } });
   const request = await serve(t, fileURLToPath(new URL('..', import.meta.url)), scratch, {
     SUPABASE_URL: 'https://workspace.example.invalid', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', SUPABASE_SERVICE_ROLE_KEY: 'server-only-test',
+    ASSET_BASE_URL_IMAGE: '  https://cdn.example.invalid/assets/  ', ASSET_BASE_URL_TEXT: '   ',
   });
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unauthenticated dev routes may not call any upstream service'));
   const config = await request('workspace-config');
-  assert.deepEqual(await config.json(), { mode: 'cloud', supabaseUrl: 'https://workspace.example.invalid', supabasePublishableKey: 'sb_publishable_test' });
+  assert.deepEqual(await config.json(), {
+    mode: 'cloud', supabaseUrl: 'https://workspace.example.invalid', supabasePublishableKey: 'sb_publishable_test',
+    baseUrl: { image: 'https://cdn.example.invalid/assets' },
+  });
   delete process.env.SUPABASE_URL;
   assert.equal((await request('workspace-config')).status, 503, 'unconfigured checkouts still enter setup');
   for (const [route, init] of [['gemini-status'], ['gemini-generate', post('application/json', '{')], ['openai-image-enqueue', post('application/json', '{}')], ['evolink-generate', post('application/json', '{}')]]) {

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readImageDimensions } from './imageDimensions.js';
 import { isPassiveSvg } from './passiveSvg.js';
 import { signMediaUrl } from '../../src/lib/references/mediaAccess.js';
+import { buildMediaStorageUrl, matchMediaStoragePath } from '../../src/lib/config/publicConfig.js';
+import { serverImageBaseUrl } from './assetBaseUrl.js';
 
 type StorageError = { message?: string; status?: number | string; statusCode?: number | string };
 
@@ -11,16 +13,12 @@ export const imageSha256 = (bytes: Buffer): string => createHash('sha256').updat
 export const signedMediaUrl = (storage: any, path: string): Promise<string> => signMediaUrl(storage, path, 15 * 60);
 
 /** Persist private object references without keeping the temporary bearer token. */
-export const canonicalMediaUrl = (value: string, projectUrl = process.env.SUPABASE_URL || ''): string => {
+export const canonicalMediaUrl = (value: string, projectUrl = process.env.SUPABASE_URL || '', imageBaseUrl = serverImageBaseUrl()): string => {
   try {
-    const url = new URL(value);
-    const project = new URL(projectUrl);
-    if (url.origin !== project.origin) return value;
-    const match = url.pathname.match(/^\/storage\/v1\/(?:object|render\/image)\/(?:public|sign|authenticated)\/media\/(.+)$/);
-    if (!match) return value;
-    const path = decodeURIComponent(match[1]);
-    if (path.split('/').some(part => !part || part === '.' || part === '..')) return value;
-    return `${project.origin}/storage/v1/object/authenticated/media/${path.split('/').map(encodeURIComponent).join('/')}`;
+    const match = matchMediaStoragePath(value, projectUrl, imageBaseUrl);
+    if (!match.matched || !match.path) return value;
+    const projectOrigin = imageBaseUrl ? '' : new URL(projectUrl).origin;
+    return buildMediaStorageUrl(match.path, projectOrigin, imageBaseUrl);
   } catch { return value; }
 };
 

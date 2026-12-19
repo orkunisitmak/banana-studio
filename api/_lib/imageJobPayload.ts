@@ -18,18 +18,19 @@ import { normalizePromptPreparation } from '../../src/lib/prompts/promptPreparat
 import { normalizeYouTubeSource } from '../../src/lib/youtube/youtubeSource.js';
 import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
 import { MediaAccessError } from '../../src/lib/references/mediaAccess.js';
+import { matchMediaStoragePath } from '../../src/lib/config/publicConfig.js';
+import { serverImageBaseUrl } from './assetBaseUrl.js';
 
 export class ImageJobInputError extends Error {}
 const invalid = (message: string): never => { throw new ImageJobInputError(message); };
-const projectOrigin = () => new URL(process.env.SUPABASE_URL || '').origin;
 
 export const privateReferencePath = (value: string): string | null => {
   const url = new URL(value);
-  if (url.origin !== projectOrigin()) return null;
-  const match = url.pathname.match(/^\/storage\/v1\/object\/(?:authenticated|sign|public)\/media\/(.+)$/);
-  const path = match ? decodeURIComponent(match[1]) : '';
-  if (!path || path.split('/').some(part => !part || part === '.' || part === '..')) invalid('Invalid private reference path.');
-  return path;
+  if (url.username || url.password) return null;
+  const match = matchMediaStoragePath(value, process.env.SUPABASE_URL || '', serverImageBaseUrl());
+  if (!match.matched) return null;
+  if (!match.path) invalid('Invalid private reference path.');
+  return match.path;
 };
 
 /** Whitelist the immutable snapshot. No authorization header, JWT or client

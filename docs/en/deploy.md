@@ -74,8 +74,12 @@ An environment variable is a named setting supplied to the application by Vercel
 | `ANTHROPIC_API_KEY` | Anthropic key | Direct route for Claude Opus 5.5 |
 | `GEMINI_API_KEY` | Google Gemini key | Required for YouTube footage; direct route for Nano images and Gemini 4 Hydrogen |
 | `YOUTUBE_API_KEY` | Key from a Google Cloud project with YouTube Data API v3 enabled | For YouTube lookup |
+| `ASSET_BASE_URL_IMAGE` | Optional credential-free HTTPS base URL (for example your Cloudflare R2, S3 or CDN address) used to qualify generated image paths; a path prefix is allowed, trailing slashes are trimmed, and an empty value is ignored | No; defaults to the Supabase Storage path |
+| `ASSET_BASE_URL_TEXT` | Optional credential-free HTTPS base URL used to qualify generated text asset paths, with the same validation rules | No; defaults to the Supabase Storage path |
 
-The Supabase Connect dialog and **Settings → API Keys** provide the project credentials. Keep the backend secret/service-role credential server-only. The app deliberately returns only the project origin and publishable key to its frontend. See [Supabase key types](https://supabase.com/docs/guides/getting-started/api-keys).
+The Supabase Connect dialog and **Settings → API Keys** provide the project credentials. Keep the backend secret/service-role credential server-only. The app deliberately returns only the project origin, publishable key and validated asset base URLs to its frontend. See [Supabase key types](https://supabase.com/docs/guides/getting-started/api-keys).
+
+For asset base URLs, use `https://` (plain `http://` is accepted only for `localhost`, `127.0.0.1` or `[::1]`). Embedded credentials, query strings, fragments and unsafe schemes such as `javascript:` or `data:` are rejected. Leave the variables empty to keep the default Supabase Storage paths; existing private-media authorization and storage-path checks remain in force.
 
 Store provider keys and `CRON_SECRET` as **Secret** environment variables where the dashboard offers that type. Never rename them with a `VITE_` prefix: that prefix exposes values to frontend builds. Leave unneeded providers unset. Optional admin billing variables in [.env.example](../../.env.example) are not required to start. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
 

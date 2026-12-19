@@ -1,4 +1,5 @@
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
+import { configuredAssetBaseUrl, matchMediaStoragePath } from '../lib/config/publicConfig';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
@@ -60,8 +61,11 @@ const createLocalMediaObjectUrl = (blob: Blob): string => {
   return url;
 };
 
-const getStorageReferenceUrl = (path: string): string =>
-  `${SUPABASE_URL}/storage/v1/object/authenticated/${MEDIA_BUCKET_NAME}/${path.split('/').map(encodeURIComponent).join('/')}`;
+const getStorageReferenceUrl = (path: string): string => {
+  const encoded = path.split('/').map(encodeURIComponent).join('/');
+  const baseUrl = configuredAssetBaseUrl('image');
+  return baseUrl ? `${baseUrl}/${encoded}` : `${SUPABASE_URL}/storage/v1/object/authenticated/${MEDIA_BUCKET_NAME}/${encoded}`;
+};
 
 // These URLs exist only in memory. Permanent rows retain object paths, never bearer tokens.
 const getSignedMediaUrl = (path: string | null | undefined): string | undefined => {
@@ -365,17 +369,8 @@ export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: stri
 
 const extractStoragePathFromUrl = (url: string | null | undefined): string | undefined => {
   if (!url || typeof url !== 'string') return undefined;
-
-  try {
-    const parsed = new URL(url);
-    if (typeof SUPABASE_URL !== 'string' || parsed.origin !== new URL(SUPABASE_URL).origin) return undefined;
-    const match = parsed.pathname.match(/^\/storage\/v1\/(?:object|render\/image)\/(?:public|sign|authenticated)\/media\/(.+)$/);
-    if (!match) return undefined;
-    const path = decodeURIComponent(match[1]);
-    return path.split('/').some(part => !part || part === '.' || part === '..') ? undefined : path;
-  } catch {
-    return undefined;
-  }
+  const match = matchMediaStoragePath(url, typeof SUPABASE_URL === 'string' ? SUPABASE_URL : '', configuredAssetBaseUrl('image'));
+  return match.matched && match.path ? match.path : undefined;
 };
 
 const persistMediaReference = (url: string | undefined): string | undefined => {

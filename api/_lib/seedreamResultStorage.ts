@@ -5,6 +5,8 @@ import { estimateSeedreamCost } from '../../src/lib/images/seedreamPricing.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
 import { canonicalMediaUrl } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
+import { matchMediaStoragePath } from '../../src/lib/config/publicConfig.js';
+import { serverImageBaseUrl, serverMediaUrl } from './assetBaseUrl.js';
 
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
 /** A completed result cannot be archived; polling the provider again cannot fix it. */
@@ -45,7 +47,8 @@ export async function readArchivedSeedreamResult(db: Client, owner: string, task
   const paths = result.images.map(({ url }, index) => {
     const ext = url.endsWith('.jpg') ? 'jpg' : 'png';
     const path = `${prefix}${index}.${ext}`;
-    if (!url.endsWith(`/object/authenticated/media/${path}`)) throw new Error('Invalid saved Seedream image path.');
+    const match = matchMediaStoragePath(url, process.env.SUPABASE_URL || '', serverImageBaseUrl());
+    if (!match.matched || match.path !== path) throw new Error('Invalid saved Seedream image path.');
     return path;
   });
   return signResult(db, paths, result);
@@ -152,7 +155,11 @@ export async function archiveSeedreamResult(db: Client, owner: string, task: str
   const signed = await signResult(db, paths, result);
   {
     const durable = withUrls(result, signed.images.map(image => canonicalMediaUrl(image.url)));
-    if (durable.images.some(image => !image.url.includes('/object/authenticated/media/') || image.url.includes('?'))) {
+    const durableUrls = (() => {
+      try { return paths.map(path => serverMediaUrl(path)); } catch { return []; }
+    })();
+    if (durableUrls.length !== paths.length
+      || durable.images.some((image, index) => image.url !== durableUrls[index])) {
       throw new Error('Could not create durable private references for the Seedream result.');
     }
     const [width, height] = originalSize!.split('x').map(Number);

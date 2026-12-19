@@ -1099,7 +1099,7 @@ export const Controls: React.FC<ControlsProps> = ({
           if (config.mode !== 'image' && !isMagi2 && estimatedSize > MAX_SIZE_BYTES) {
             try {
               data = await compressImage(data, 1536, 0.85);
-              mimeType = 'image/jpeg';
+              mimeType = /^data:([^;,]+)/i.exec(data)?.[1] || 'image/jpeg';
             } catch (e) {
               console.warn("Image compression failed, using original", e);
             }

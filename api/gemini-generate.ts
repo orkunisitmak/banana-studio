@@ -32,7 +32,7 @@ const ALLOWED_CONFIG_KEYS = [
 // Vercel's serverless functions enforce a hard ~4.5 MB request body limit
 // across all plans; `bodyParser.sizeLimit` is a Next.js-only knob and would
 // be silently ignored here. Reference images therefore have to be downscaled
-// + re-encoded as JPEG on the client (see `services/imageCompression.ts`)
+// + re-encoded as JPEG or WebP on the client (see `services/imageCompression.ts`)
 // before they are bundled into a single request.
 //
 // `maxDuration` is set to 300 (the Pro-plan max) because brainstorm with

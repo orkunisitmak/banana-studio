@@ -21,6 +21,9 @@ if(digest(nodeLicense)!==lock.licenseSha256)throw new Error('The runtime license
 fs.copyFileSync(nodeLicense,path.join(app,'Node-LICENSE.txt'));
 const workspace=path.join(app,'workspace');fs.mkdirSync(workspace,{recursive:true});
 fs.copyFileSync(path.join(root,'.build/desktop/server.mjs'),path.join(workspace,'server.mjs'));
+fs.copyFileSync(path.join(root,'.build/desktop/update-check.mjs'),path.join(workspace,'update-check.mjs'));
+fs.copyFileSync(path.join(root,'desktop/windows/Resources/UpdatePublicKey.txt'),path.join(workspace,'update-public-key.txt'));
+fs.copyFileSync(path.join(root,'scripts/windows-authenticode.ps1'),path.join(workspace,'windows-authenticode.ps1'));
 fs.writeFileSync(path.join(workspace,'package.json'),JSON.stringify({name:'banana-studio-local-runtime',private:true,type:'module'}));
 fs.cpSync(path.join(root,'dist'),path.join(workspace,'web'),{recursive:true});
 
@@ -53,6 +56,6 @@ fs.copyFileSync(path.join(root,'LICENSE'),path.join(app,'LICENSE.txt'));
 fs.copyFileSync(path.join(root,'docs/THIRD_PARTY_NOTICES.md'),path.join(app,'THIRD_PARTY_NOTICES.md'));
 // Microsoft's self-contained runtime retains its original license/notice files.
 const sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
-fs.writeFileSync(path.join(app,'release.json'),JSON.stringify({version,sourceCommit,platform:'windows-x64',distribution:'unsigned-community',runtimePackages:Object.fromEntries(copied)},null,2));
+fs.writeFileSync(path.join(app,'release.json'),JSON.stringify({version,sourceCommit,platform:'windows-x64',distribution:'unsigned-development',runtimePackages:Object.fromEntries(copied)},null,2));
 const audit=auditDistribution(app);if(!audit.ok)throw new Error('Distribution audit rejected the Windows package: '+JSON.stringify(audit.findings));
 console.log(JSON.stringify({app,version,sourceCommit,files:audit.files}));

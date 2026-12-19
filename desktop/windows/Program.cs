@@ -69,7 +69,7 @@ internal sealed class StudioWindow : Form
         var keyItem = new ToolStripMenuItem("Provider API Keys…", null, async (_, _) => await ShowKeys()) { ShortcutKeys = Keys.Control | Keys.Oemcomma, ShortcutKeyDisplayString = "Ctrl+," };
         file.DropDownItems.Add(keyItem);
         file.DropDownItems.Add("Open Local Data Folder", null, (_, _) => OpenDataFolder());
-        file.DropDownItems.Add("Check for Updates…", null, (_, _) => OpenExternal("https://github.com/orkunisitmak/banana-studio/releases/latest"));
+        file.DropDownItems.Add("Check for Updates…", null, async (_, _) => await CheckForUpdates());
         file.DropDownItems.Add("Exit", null, (_, _) => Close());
         var view = new ToolStripMenuItem("View");
         view.DropDownItems.Add("Full Screen (F11, Esc to exit)", null, (_, _) => ToggleFullScreen());
@@ -182,6 +182,38 @@ internal sealed class StudioWindow : Form
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { MessageBox.Show(this, failure, "Banana Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
     private void ShowFailure(string message) { if (closed) return; status.Text = message; status.Visible = true; status.BringToFront(); }
+    private async Task CheckForUpdates()
+    {
+        if (closed) return;
+        var result = await WindowsUpdate.RunAsync("check", WorkspaceProcess.DataDirectory);
+        if (closed) return;
+        if (result.Status == "update-available")
+        {
+            var prompt = "Banana Studio " + result.Version + " is available.\n\nVerified publisher: " + result.PublisherName + "\nCertificate: " + result.Publisher + "\n\nThe signed manifest has been verified. Download and cryptographically verify the update payload before installation?";
+            if (MessageBox.Show(this, prompt, "Banana Studio Update", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+            var downloaded = await WindowsUpdate.RunAsync("download", WorkspaceProcess.DataDirectory);
+            if (closed) return;
+            if (downloaded.Status == "downloaded" && !string.IsNullOrEmpty(downloaded.Folder))
+            {
+                MessageBox.Show(this, "The update was verified and extracted to:\n" + downloaded.Folder + "\n\nQuit Banana Studio, then replace the application folder with this verified folder. Your gallery and keys remain outside the application folder.", "Banana Studio Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                OpenWithShell(downloaded.Folder, "The verified update folder could not be opened.");
+                return;
+            }
+            OfferManualUpdate(downloaded.Message ?? "The update was rejected because its signature, metadata or payload could not be verified.");
+            return;
+        }
+        if (result.Status == "up-to-date")
+        {
+            MessageBox.Show(this, string.IsNullOrEmpty(result.Version) ? "Banana Studio is up to date." : "Banana Studio " + result.Version + " is up to date.", "Banana Studio Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        OfferManualUpdate(result.Message ?? "The update metadata could not be verified.");
+    }
+    private void OfferManualUpdate(string message)
+    {
+        var choice = MessageBox.Show(this, message + "\n\nNo unverified update was installed. Open GitHub Releases for a manual download and verify the published Authenticode signature and SHA-256 before using it?", "Banana Studio Update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (choice == DialogResult.Yes) OpenExternal("https://github.com/orkunisitmak/banana-studio/releases/latest");
+    }
     private async Task StartWorkspace()
     {
         try

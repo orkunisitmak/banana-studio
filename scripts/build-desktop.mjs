@@ -9,7 +9,8 @@ const result=await build({entryPoints:[path.join(root,'desktop/server/main.mjs')
  const name=path.basename(args.path).replace(/\.(js|ts)$/,'');return {path:path.join(root,'desktop/server',replacements[name])};
 });}}]});
 fs.writeFileSync(path.join(root,'.build/desktop/metafile.json'),JSON.stringify(result.metafile));
-console.log('Built the standalone workspace server.');
+await build({entryPoints:[path.join(root,'desktop/server/update-check.mjs')],outfile:path.join(root,'.build/desktop/update-check.mjs'),platform:'node',target:'node24',format:'esm',bundle:true,packages:'bundle',external:['sharp'],sourcemap:false});
+console.log('Built the standalone workspace server and verified update checker.');
 // An ICO directory can contain a PNG unchanged. Reuse the existing app artwork
 // so the Windows taskbar/window and Mac Dock identify the same application.
 const png=fs.readFileSync(path.join(root,'public/icon-192.png'));

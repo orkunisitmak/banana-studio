@@ -115,21 +115,46 @@ jobs:
           $app = Start-Process -FilePath '.build/staging-windows/Banana Studio/BananaStudio.exe' -ArgumentList '--test-window-placement' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw 'Window placement test failed.' }
       - run: node scripts/test-local-generation.mjs
-      - name: Archive the audited standalone Windows application
+      - name: Reject unsigned release archives from the development build
+        shell: pwsh
+        run: |
+          $release = Get-Content '.build/staging-windows/Banana Studio/release.json' | ConvertFrom-Json
+          if ($release.distribution -ne 'unsigned-development') { throw 'The prepared Windows package must not be marked as a release.' }
+          if (Test-Path '.build/Banana-Studio-*-windows-x64.zip') { throw 'Unsigned Windows release archives must not be produced.' }
+          if (Test-Path 'release-artifacts') { throw 'Unsigned Windows release artifacts must not be produced.' }
+      - name: Sign Windows release with Authenticode and a signed update manifest
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+          BANANA_UPDATE_SEQUENCE: ${{ github.run_number }}
+          BANANA_MINIMUM_VERSION: ${{ vars.BANANA_MINIMUM_VERSION || '0.1.0' }}
+        run: node scripts/sign-windows-release.mjs '.build/staging-windows/Banana Studio'
+      - name: Verify signed Windows release artifacts
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $archive = ".build/Banana-Studio-$version-windows-x64.zip"
-          Compress-Archive -Path '.build/staging-windows/Banana Studio' -DestinationPath $archive
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          @{version=$version; sourceCommit=(git rev-parse HEAD); platform='windows-x64'; sha256=$hash; distribution='unsigned-community'; nativeUiVerification='not-performed-by-CI'} | ConvertTo-Json | Set-Content '.build/verification-windows-x64.json'
+          node scripts/verify-windows-release.mjs "release-artifacts/$version"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v')
         with:
           name: prepared-windows-x64
-          # Only the two allowlisted release outputs below are uploaded.
+          # The unsigned staging folder is for development and review only, never a release.
           include-hidden-files: true
+          path: .build/staging-windows/Banana Studio
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: signed-windows-x64
           path: |
-            .build/Banana-Studio-*-windows-x64.zip
-            .build/verification-windows-x64.json
+            release-artifacts/*/Banana-Studio-*-windows-x64.zip
+            release-artifacts/*/windows-update-manifest.json
+            release-artifacts/*/windows-update-manifest.json.sig
+            release-artifacts/*/verification-windows-x64.json
           if-no-files-found: error
           retention-days: 7

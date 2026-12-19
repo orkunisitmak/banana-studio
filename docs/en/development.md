@@ -127,7 +127,7 @@ For each affected path, record what was ported, already present or intentionally
 
 Fork, make a focused branch, explain the user-visible change and send a pull request with relevant verification. Do not upload private galleries, prompts, real account settings, databases, environment files or provider keys in commits, issues, screenshots or artifacts. Documentation screenshots must use an isolated demo workspace; see [artwork provenance](../assets/README.md).
 
-MIT covers this application's source; dependencies keep their own notices, and AI providers have their own terms. Follow [RELEASING.md](../RELEASING.md) for packaging, licensing, signed archive/feed verification and an actual update test. Fork maintainers need their own bundle ID, Keychain service, Sparkle signing keys and release URLs. The upstream public key does not let you sign updates. Windows packaging and verification run on a Windows CI runner. See the platform guide for the remaining native differences.
+MIT covers this application's source; dependencies keep their own notices, and AI providers have their own terms. Follow [RELEASING.md](../RELEASING.md) for packaging, licensing, signed archive/feed verification and an actual update test. Fork maintainers need their own bundle ID, Keychain service, Sparkle signing keys and release URLs. The upstream public key does not let you sign updates. Windows releases require an Authenticode certificate and an Ed25519 update-manifest key supplied only through CI secrets (`WINDOWS_CERTIFICATE_PFX_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `UPDATE_SIGNING_PRIVATE_KEY`); signing and verification run on a Windows x64 runner, and unsigned artifacts are rejected. See the platform guide for the remaining native differences.
 
 ## Build the Windows app
 
@@ -144,4 +144,4 @@ node scripts/package-windows.mjs
 node scripts/test-local-generation.mjs
 ```
 
-The app is assembled under `.build/staging-windows/Banana Studio/`. Keep all files together. See [platform behavior](desktop-parity.md) and the [release procedure](../RELEASING.md).
+The app is assembled under `.build/staging-windows/Banana Studio/` as an `unsigned-development` build. Keep all files together. Release archives must pass the external Authenticode and signed update manifest ceremony in the [release procedure](../RELEASING.md#windows-signed-release); never publish an unsigned staging build. The update checker tests cover manifest signatures, expiry, tampering, rollback and Authenticode rejection. See [platform behavior](desktop-parity.md).

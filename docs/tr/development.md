@@ -127,7 +127,7 @@ Etkilenen her akış için neyin aktarıldığını, neyin zaten bulunduğunu ve
 
 Fork al, odaklı dal oluştur, kullanıcıya etkisini açıkla ve ilgili kontrollerle pull request gönder. Özel galeri, prompt, gerçek hesap bilgisi, veritabanı, ortam dosyası veya anahtarı commit, issue, ekran görüntüsü veya artifact'e koyma. Belge görsellerinde ayrı demo alanı kullan; [görsel kaynakları](../assets/README.md).
 
-Uygulama kodu MIT'dir; bağımlılıklar kendi lisanslarını, sağlayıcılar kendi koşullarını korur. Paketleme, lisans, imzalı arşiv/akış ve gerçek güncelleme testi için [RELEASING.md](../RELEASING.md) dosyasını izle. Fork yayımlayanlar kendi bundle ID, Anahtar Zinciri servisi, Sparkle imza anahtarları ve yayın adreslerini kullanmalıdır. Upstream public anahtar güncelleme imzalama yetkisi vermez. Windows paketleme ve doğrulama Windows CI üzerinde çalışır. Yerel farklar platform rehberinde açıklanmıştır.
+Uygulama kodu MIT'dir; bağımlılıklar kendi lisanslarını, sağlayıcılar kendi koşullarını korur. Paketleme, lisans, imzalı arşiv/akış ve gerçek güncelleme testi için [RELEASING.md](../RELEASING.md) dosyasını izle. Fork yayımlayanlar kendi bundle ID, Anahtar Zinciri servisi, Sparkle imza anahtarları ve yayın adreslerini kullanmalıdır. Upstream public anahtar güncelleme imzalama yetkisi vermez. Windows yayınları Authenticode sertifikası ve yalnızca CI sırlarıyla sağlanan Ed25519 güncelleme manifest anahtarı ister (`WINDOWS_CERTIFICATE_PFX_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `UPDATE_SIGNING_PRIVATE_KEY`); imzalama ve doğrulama Windows x64 çalıştırıcıda yapılır ve imzasız çıktılar reddedilir. Yerel farklar platform rehberinde açıklanmıştır.
 
 ## Windows uygulamasını derle
 
@@ -144,4 +144,4 @@ node scripts/package-windows.mjs
 node scripts/test-local-generation.mjs
 ```
 
-Paket `.build/staging-windows/Banana Studio/` altında oluşur. Dosyaları bütün olarak tut. [Platform davranışları](desktop-parity.md) ve [yayın prosedürü](../RELEASING.md).
+Paket `.build/staging-windows/Banana Studio/` altında `unsigned-development` olarak oluşur. Dosyaları bütün olarak tut. Yayın arşivleri [yayın prosedüründeki](../RELEASING.md#windows-signed-release) harici Authenticode ve imzalı güncelleme manifest töreninden geçmelidir; imzasız geliştirme paketini yayımlama. Güncelleme denetimi testleri manifest imzası, süre bitimi, kurcalama, geri alma ve Authenticode reddini kapsar. [Platform davranışları](desktop-parity.md).

@@ -114,6 +114,8 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 **Desktop quick start:** download → unzip → open (Mac: move to Applications first) → **Provider keys** → add the key for your model → generate. Both standalone apps need **no Supabase, Vercel, Google sign-in or separate Node installation**. The gallery stays on your computer. API keys stay in macOS Keychain or Windows Credential Manager. Keep the app open while jobs run; minimizing is fine. [First-open permissions, updates and backups →](docs/en/desktop.md)
 
+Windows release automation requires Authenticode signing with timestamping and publishes a detached Ed25519-signed update manifest; **File → Check for Updates…** verifies the manifest signature, expiry, monotonic version and publisher metadata plus the downloaded payload's SHA-256 and Authenticode signature before offering an extracted update folder. Unsigned, expired, mismatched or rollback artifacts are rejected, and a manual GitHub Releases download remains the fallback when verification is unavailable. Legacy unsigned community archives are not verified publisher releases; SHA-256 is supplemental and does not prove the publisher. [Security policy](SECURITY.md) · [Windows release ceremony](docs/RELEASING.md#windows-signed-release)
+
 ## Models and API keys
 
 **In the current source, one `FAL_KEY` covers the default image, creative text and video routes except MAGI-2**, which uses `EVOLINK_API_KEY`. You do not need every provider account. Desktop downloads reflect the catalog of their tagged release, not later source changes.
@@ -124,7 +126,7 @@ YouTube lookup requires `YOUTUBE_API_KEY`. Reading the footage requires a direct
 
 ## How it is built
 
-The shared interface is **React + TypeScript + Vite**. The native Mac shell uses **AppKit + WKWebView**, bundles a **Node.js** server, saves to **SQLite + local files**, keeps credentials in **Keychain** and updates through **Sparkle**. Windows uses **WinForms + WebView2**, the same Node/SQLite workspace and **Windows Credential Manager**. The hosted web version uses **Vercel Functions / Queues / Cron** and **Supabase Postgres / Auth / private Storage**, with Google sign-in.
+The shared interface is **React + TypeScript + Vite**. The native Mac shell uses **AppKit + WKWebView**, bundles a **Node.js** server, saves to **SQLite + local files**, keeps credentials in **Keychain** and updates through **Sparkle**. Windows uses **WinForms + WebView2**, the same Node/SQLite workspace, **Windows Credential Manager** and an Authenticode-verified, signed-manifest update checker. The hosted web version uses **Vercel Functions / Queues / Cron** and **Supabase Postgres / Auth / private Storage**, with Google sign-in.
 
 Selected prompts and references go to the provider handling the task. Desktop and web galleries are separate; the desktop apps have no automatic cloud sync. [Data boundaries](SECURITY.md) · [Architecture and developer setup](docs/en/development.md) · [Release procedure](docs/RELEASING.md)
 

@@ -25,7 +25,7 @@ Metin yapıştırma odaktaki editörde gerçekleşir; Türkçe karakterler, sat�
 
 Library; People grupları, referanslar ve şablonlarla birlikte yerelde saklanır. Rastgele portla açılan sunucu yeniden başlatıldığında görsel adresleri yenilenir. Video preview byte range destekler. Görseller kendi en boy oranıyla gösterilir; orijinal görsel, kaynak/edit karşılaştırması ve indirme ortak galeri kodunu kullanır.
 
-Yerel farklar: Mac AppKit/WKWebView, Keychain ve imzalı Sparkle güncellemelerini kullanır. Windows WinForms/WebView2, Credential Manager ve GitHub'dan elle güncellemeyi kullanır. Windows zip'inde .NET, Node ve görsel codec'i bulunur; Microsoft WebView2 Runtime gerekir. Masaüstü galerileri birbirine veya web galerisine otomatik eşitlenmez.
+Yerel farklar: Mac AppKit/WKWebView, Keychain ve imzalı Sparkle güncellemelerini kullanır. Windows WinForms/WebView2, Credential Manager ve Authenticode doğrulamalı, imzalı manifestli güncelleme denetimi kullanır; elle değiştirme adımı korunur, imzasız veya uyuşmayan paketler reddedilir ve manuel GitHub indirmesi yedek yoldur. Windows zip'inde .NET, Node ve görsel codec'i bulunur; Microsoft WebView2 Runtime gerekir. Masaüstü galerileri birbirine veya web galerisine otomatik eşitlenmez.
 
 ## Doğrulama
 

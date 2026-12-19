@@ -26,7 +26,7 @@ Text paste stays in the focused native editor, preserving Turkish characters, li
 
 Library records and original media are saved locally, including grouped People and templates. Preview URLs are refreshed after restarting the random-port local server. Video previews support byte ranges. Image previews preserve the file's aspect ratio; original-image viewing, source/edit comparison and download use the shared gallery code.
 
-Native differences remain intentional: macOS uses AppKit/WKWebView, Keychain and signed Sparkle updates. Windows uses WinForms/WebView2, Credential Manager and a manual GitHub download update. The Windows zip includes .NET, Node and the image codec; it needs the Microsoft WebView2 Runtime. Neither desktop app syncs to another computer or the hosted gallery automatically.
+Native differences remain intentional: macOS uses AppKit/WKWebView, Keychain and signed Sparkle updates. Windows uses WinForms/WebView2, Credential Manager and a signed-manifest update checker with Authenticode verification and a manual replacement step; unsigned or mismatched payloads are rejected and a manual GitHub download remains the fallback. The Windows zip includes .NET, Node and the image codec; it needs the Microsoft WebView2 Runtime. Neither desktop app syncs to another computer or the hosted gallery automatically.
 
 ## Verification
 

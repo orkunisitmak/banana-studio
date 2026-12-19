@@ -9,11 +9,42 @@ A green public build tests the code in this repository; it cannot detect a featu
 3. Review the public diff and verify the public checkout independently using the [development checks](en/development.md#verify-a-change). Exercise affected desktop and hosted paths with isolated data; run the public source/history and independent secret scans. Audit any packaged artifact too. A passing check in another edition does not count.
 4. Record the public revision, check results and intentional differences in the release review. Report source parity separately from CI, packaged artifacts, actual installation and deployment. A source port does not publish a release or make a hosted change live.
 
-## Windows community archive
+## Windows signed release
 
-The verification workflow builds Windows x64 on `windows-2022`, tests the shared workspace and an isolated Credential Manager entry, runs the packaged mocked generation/protected edit, then uploads `prepared-windows-x64`. The archive includes the self-contained .NET application, pinned Node runtime, shared web/server build and sharp's installed runtime dependencies with licenses. No user data or provider key is included. The archive is unsigned; do not claim Authenticode validation or automatic updates.
+The verification workflow builds Windows x64 on `windows-2022`, tests the shared workspace and an isolated Credential Manager entry, runs the packaged mocked generation/protected edit, then checks that the staging build is marked `distribution: unsigned-development` and that no Windows release archive was produced. Pull-request and branch runs upload only the unsigned staging folder as `prepared-windows-x64` for review. They must never publish an unsigned `.zip` or a release verification record.
 
-Download the artifact from the verified source commit. Confirm `verification-windows-x64.json` matches the zip hash and commit before attaching both to the release. Test interactive clipboard, keyboard, Library and image/video preview in a Windows session. CI does not claim to perform that interactive acceptance test. A tester needing only Windows can download the portable zip, extract all files together and run `BananaStudio.exe`. Document the WebView2 Runtime requirement.
+A signed release runs only on a `v<version>` tag or `workflow_dispatch`. The release job requires these GitHub Actions secrets; missing secrets fail the job instead of publishing an unsigned archive:
+
+- `WINDOWS_CERTIFICATE_PFX_BASE64`: base64-encoded Authenticode code-signing certificate PFX (EV preferred for SmartScreen reputation).
+- `WINDOWS_CERTIFICATE_PASSWORD`: password for that PFX.
+- `UPDATE_SIGNING_PRIVATE_KEY`: base64-encoded 32-byte Ed25519 private seed for the Windows update manifest. Its matching public key is tracked in `desktop/windows/Resources/UpdatePublicKey.txt` and embedded in the app.
+
+Optional configuration: `WINDOWS_TIMESTAMP_URL` (RFC 3161 timestamp server, default `http://timestamp.digicert.com`), `BANANA_UPDATE_MANIFEST_DAYS` (1–365, default 90), `BANANA_MINIMUM_VERSION` (release metadata minimum, default `0.1.0`) and `BANANA_UPDATE_SEQUENCE` (workflow uses `github.run_number`; it must increase monotonically for rollback protection).
+
+Provision the update signing key once with:
+
+```sh
+node scripts/generate-windows-update-key.mjs --public-key desktop/windows/Resources/UpdatePublicKey.txt
+```
+
+Commit the printed public key and store only `UPDATE_SIGNING_PRIVATE_KEY` in the repository secret. Do not commit, print in CI logs, paste into issues or include the private key in the app or release artifacts. Fork maintainers must generate their own key pair and certificate, use their own repository URLs/channel, and update the repository default in `desktop/shared/updateManifest.mjs` and `scripts/package-windows.mjs` if needed.
+
+The external signing ceremony is implemented by `scripts/sign-windows-release.mjs`:
+
+```sh
+# Run on Windows x64 with the PFX and update key supplied through confined environment variables.
+node scripts/package-windows.mjs
+node scripts/sign-windows-release.mjs '.build/staging-windows/Banana Studio'
+node scripts/verify-windows-release.mjs release-artifacts/<version>
+```
+
+The signer accepts only an `unsigned-development` staging app built from the clean current commit, signs `BananaStudio.exe` and the application's managed `BananaStudio*.dll` binaries with `signtool sign /fd sha256 /tr ... /td sha256`, verifies them with `signtool verify /pa /all`, and checks live Authenticode metadata via `Get-AuthenticodeSignature`: status `Valid`, consistent publisher subject/simple name/thumbprint, code-signing EKU `1.3.6.1.5.5.7.3.3`, timestamp present and inside the signer certificate validity. An unsigned, expired, mistimestamped or mismatched executable fails the ceremony. The pinned Node runtime keeps its official checksum-verified binary. Any temporary PFX file is removed on success and failure.
+
+After signing, the script updates `release.json` to `distribution: signed-release`, re-runs the distribution privacy audit, creates `release-artifacts/<version>/Banana-Studio-<version>-windows-x64.zip`, and writes `windows-update-manifest.json`, detached `windows-update-manifest.json.sig` and `verification-windows-x64.json`. The manifest binds the exact archive name, GitHub URL, size and SHA-256 to version, monotonic sequence, minimum version, source commit, publication/expiry times and Authenticode publisher metadata for every signed file. The manifest bytes are signed with Ed25519; the signature file is checked against the tracked public key with expiry and schema validation. `scripts/verify-windows-release.mjs` is read-only: it re-verifies the signature, expiry, record fields and archive hash, and on Windows extracts the archive to a temporary directory, checks `release.json` and re-inspects the live `BananaStudio.exe` Authenticode signature. Never alter signed files or the archive after signing.
+
+Windows update checking in the app (`desktop/server/update-check.mjs`) verifies the manifest signature with the embedded public key, rejects expired/future-dated manifests, lower versions, stale sequences and rollback state stored under `%LOCALAPPDATA%\Banana Studio\update-state.json`, rejects URL/name/size/SHA-256 mismatches, then downloads the archive and verifies it before extraction. It extracts only on Windows into `%LOCALAPPDATA%\Banana Studio\updates\<version>`, checks the payload's `release.json` and live Authenticode publisher/timestamp for all manifest-listed files, and writes monotonic state only after every check passes. Installation stays manual: the app shows the verified folder and the user quits and replaces the application folder. The gallery and Credential Manager keys remain outside the app folder. If no signed manifest is published or verification fails, the app rejects the update and offers a manual GitHub Releases download fallback; users must verify the published Authenticode signature and SHA-256 before using it. SHA-256 is supplemental and never replaces publisher verification. Legacy unsigned community archives must not be described as verified releases.
+
+The archive includes the self-contained .NET application, pinned Node runtime, shared web/server build and sharp's installed runtime dependencies with licenses. No user data or provider key is included. CI runs the packaged native tests and signature/verification checks, but does not claim to perform interactive clipboard, keyboard, Library and image/video preview testing in a real Windows session; perform that manual acceptance test before attaching artifacts to a release. Test a downloaded archive from the verified source commit, confirm the Authenticode publisher in file properties and that `verification-windows-x64.json` matches the manifest, archive hash and commit. Document the WebView2 Runtime requirement. Test an actual older-to-newer update check, confirm rejected unsigned/tampered payloads are not extracted, and confirm the verified folder replaces the app without touching the gallery or keys.
 
 Keep Mac assets and signed feeds on the latest release too; publishing a Windows-only latest release would interrupt the Mac update URL.
 

@@ -112,6 +112,8 @@ fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, 
 
 **Masaüstünde hızlı başlangıç:** indir → zip'i ayıkla → aç (Mac'te önce Uygulamalar'a taşı) → **Provider keys** → modelin anahtarını gir → üret. Bağımsız uygulamada **Supabase, Vercel, Google ile giriş veya ayrıca Node kurulumu gerekmez**. Galeri bilgisayarında; anahtarlar Mac'te Anahtar Zinciri'nde, Windows'ta Credential Manager'da tutulur. Üretim sürerken uygulamayı açık tut; pencereyi küçültebilirsin. [İlk açılış izinleri, güncelleme ve yedekleme →](desktop.md)
 
+Windows yayın otomasyonu Authenticode imzası ve zaman damgası ister; Ed25519 imzalı güncelleme manifesti yayımlar. **File → Check for Updates…** önce manifest imzasını, geçerlilik süresini, artan sürüm/yayıncı bilgisini; ardından indirilen paketin SHA-256 ve Authenticode imzasını doğrular. İmzasız, süresi dolmuş, uyuşmayan veya geri alma denemesi olan paketler reddedilir; doğrulama yoksa GitHub Releases üzerinden elle indirme yedek yoldur. Eski imzasız topluluk arşivleri doğrulanmış yayıncı sürümü sayılmaz; SHA-256 tek başına yayıncıyı kanıtlamaz. [Güvenlik politikası](../../SECURITY.md) · [Windows yayın töreni](../RELEASING.md#windows-signed-release)
+
 ## Modeller ve API anahtarları
 
 **Güncel kaynak kodda `FAL_KEY`, MAGI-2 dışında varsayılan görsel, yaratıcı metin ve video rotalarına yeter.** MAGI-2, `EVOLINK_API_KEY` kullanır. Her sağlayıcıda hesap açman gerekmez. İndirilen masaüstü paketinde, daha sonraki kaynak kod değişiklikleri değil, yayımlanan sürümün model listesi bulunur.

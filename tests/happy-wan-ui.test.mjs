@@ -56,7 +56,10 @@ const controlsBundle = await build({
               export const useLayoutEffect = fn => { fn?.(); };
               export const useCallback = fn => fn;
               export const useMemo = fn => fn();
-              export default { Fragment, createElement, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo };
+              export const Component = class { constructor(props) { this.props = props; } };
+              export const lazy = fn => ({ $$typeof: 'lazy', fn });
+              export const Suspense = Symbol.for('react.suspense');
+              export default { Fragment, createElement, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, Component, lazy, Suspense };
             `,
           };
         }

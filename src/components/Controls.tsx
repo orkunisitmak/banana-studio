@@ -24,7 +24,7 @@ import { hydrateH3MaxReferenceDimensions, isH3ReferenceDimensionKnown } from '..
 import { H3_MAX_MODE_OPTIONS, type H3MaxSelection } from '../lib/video/h3Max';
 import { normalizeH3MaxDraft, removeH3MaxReferenceImages, setH3MaxImageRole, type H3MaxImageRole } from '../lib/video/h3MaxConfig';
 import { ImageReferenceSummary } from './ImageReferenceSummary';
-import { ImageEditArea } from './ImageEditArea';
+import { LazyDialogErrorBoundary } from './LazyDialogErrorBoundary';
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, getImagePromptContextKey, isOpenAIImageModel, getOpenAIImageOutputError, validateOpenAIImageOptions, validateOpenAIImageSize } from '../lib/images/openaiImage';
 import React, { useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -76,6 +76,9 @@ import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES
 import { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, estimateFalSeedance25RangeUsd, estimateFalSeedance25Usd, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
 import type { FalSeedanceOptions } from '../types';
 import { sanitizeFalSeedanceOptions } from '../lib/gallery/recreateDraft';
+
+const ImageEditArea = React.lazy(() => import('./ImageEditArea').then(module => ({ default: module.ImageEditArea })));
+
 interface ControlsProps {
   config: GenerationConfig;
   imageCostHistory?: ImageCostSample[];
@@ -2865,32 +2868,38 @@ export const Controls: React.FC<ControlsProps> = ({
         onDrop={isMuseVideo2 ? event => readAttachments(() => handleDrop(event)) : handleDrop}
         onPaste={handlePaste}
     >
-      {!isVideoMode && editAreaSourceId && config.referenceImages.find(ref => ref.id === editAreaSourceId) && <ImageEditArea
-        source={config.referenceImages.find(ref => ref.id === editAreaSourceId)!}
-        onClose={() => setEditAreaSourceId(null)}
-        onSave={(region, canvas) => {
-          const ratios = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
-          const aspectRatio = [...ratios].sort((a, b) => {
-            const ratio = (value: string) => Number(value.split(':')[0]) / Number(value.split(':')[1]);
-            return Math.abs(ratio(a) - canvas.width / canvas.height) - Math.abs(ratio(b) - canvas.width / canvas.height);
-          })[0];
-          const next: GenerationConfig = { ...config, imageOperation: 'edit', aspectRatio, referenceImages: config.referenceImages.map(ref => ({ ...ref,
-            isEditSource: ref.id === editAreaSourceId, editScope: undefined, editRegion: ref.id === editAreaSourceId ? region : undefined })),
-            ...(isNanoBanana3 ? { nanoBanana3Options: { ...nb3, mode: 'edit', outputFormat: 'png' } } : {}),
-            openaiImageOptions: { ...getOpenAIImageOptions(config.openaiImageOptions, config.imageModel), outputFormat: 'png', size: 'custom' as const, width: canvas.width, height: canvas.height } };
-          if (config.enhancedForImageContextKey && !isEnhancedPromptStale(config)) {
-            try {
-              const previousEdit = getSunburstEditIntent(config.prompt, config.referenceImages, config);
-              if (previousEdit?.sourceIndex != null && config.referenceImages[previousEdit.sourceIndex].id === editAreaSourceId) {
-                next.enhancedForImageContextKey = getImagePromptContextKey(next);
-              }
-            } catch { /* Preserve stale checks when a different source is chosen. */ }
-          }
-          onChange(next);
-          setEditAreaSourceId(null);
-          setGenerationError(null);
-        }}
-      />}
+      {!isVideoMode && editAreaSourceId && config.referenceImages.find(ref => ref.id === editAreaSourceId) && (
+        <LazyDialogErrorBoundary>
+          <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[300] grid place-items-center bg-black/75 text-sm text-gray-200 backdrop-blur-sm"><span className="flex items-center gap-2"><Loader2 className="h-4 w-4 motion-safe:animate-spin" />Loading edit area…</span></div>}>
+            <ImageEditArea
+              source={config.referenceImages.find(ref => ref.id === editAreaSourceId)!}
+              onClose={() => setEditAreaSourceId(null)}
+              onSave={(region, canvas) => {
+                const ratios = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
+                const aspectRatio = [...ratios].sort((a, b) => {
+                  const ratio = (value: string) => Number(value.split(':')[0]) / Number(value.split(':')[1]);
+                  return Math.abs(ratio(a) - canvas.width / canvas.height) - Math.abs(ratio(b) - canvas.width / canvas.height);
+                })[0];
+                const next: GenerationConfig = { ...config, imageOperation: 'edit', aspectRatio, referenceImages: config.referenceImages.map(ref => ({ ...ref,
+                  isEditSource: ref.id === editAreaSourceId, editScope: undefined, editRegion: ref.id === editAreaSourceId ? region : undefined })),
+                  ...(isNanoBanana3 ? { nanoBanana3Options: { ...nb3, mode: 'edit', outputFormat: 'png' } } : {}),
+                  openaiImageOptions: { ...getOpenAIImageOptions(config.openaiImageOptions, config.imageModel), outputFormat: 'png', size: 'custom' as const, width: canvas.width, height: canvas.height } };
+                if (config.enhancedForImageContextKey && !isEnhancedPromptStale(config)) {
+                  try {
+                    const previousEdit = getSunburstEditIntent(config.prompt, config.referenceImages, config);
+                    if (previousEdit?.sourceIndex != null && config.referenceImages[previousEdit.sourceIndex].id === editAreaSourceId) {
+                      next.enhancedForImageContextKey = getImagePromptContextKey(next);
+                    }
+                  } catch { /* Preserve stale checks when a different source is chosen. */ }
+                }
+                onChange(next);
+                setEditAreaSourceId(null);
+                setGenerationError(null);
+              }}
+            />
+          </React.Suspense>
+        </LazyDialogErrorBoundary>
+      )}
       <div className={`${PROMPT_PANEL_CLASS} rounded-t-[1.6rem] rounded-b-none border border-x-0 border-b-0 pb-[max(0.625rem,env(safe-area-inset-bottom))] animate-in slide-in-from-bottom duration-300 sm:rounded-[1.6rem] sm:border ${
           (isDragging || isDraggingSavedRef) ? 'border-violet-400/70 bg-violet-950/80' : 'border-white/[0.09]'
       }`}>

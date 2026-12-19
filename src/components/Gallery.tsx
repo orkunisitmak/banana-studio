@@ -24,7 +24,6 @@ import { AdminUserSummary, GeneratedMedia, Folder, ReferenceImage, UserProfile, 
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
 import { estimateMuseVideo2Cost, getMuseVideo2AspectRatios, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODE_LABELS, MUSE_VIDEO_2_MODEL, type MuseVideo2Mode } from '../lib/video/museVideo2';
 import { getImageById, saveFolder, getFolders, renameFolder, refreshMediaAccessUrl, type DeleteFolderResult } from '../services/storageService';
-import { GallerySearchDialog } from './GallerySearchDialog';
 import { ImageEditComparison } from './ImageEditComparison';
 import { useSavedImageEditSource } from './useSavedImageEditSource';
 import { ImageEditDetails, PromptPreparationDetails } from './GenerationDetails';
@@ -36,7 +35,6 @@ import type { GallerySearchEntry } from './gallerySearch';
 import { getComparisonSelection, isComparableImage } from './imageComparison';
 import { canGenerateVariation, getVideoReferenceImages } from '../lib/gallery/recreateDraft';
 import { Toast } from './Toast';
-import { HelpCenter } from './HelpCenter';
 import { getCountLabel } from '../lib/gallery/countLabel';
 import { getGenerationsInProgressLabel } from '../lib/gallery/generationLabel';
 import { collectBatchDownload, describeBatchDownloadFailure } from '../lib/gallery/batchDownload';
@@ -56,6 +54,8 @@ const GalleryImageEditor = React.lazy(() => import('./GalleryImageEditor').then(
 const ImageCompareDialog = React.lazy(() => import('./ImageCompareDialog').then(module => ({ default: module.ImageCompareDialog })));
 const YouTubePreviewDialog = React.lazy(() => import('./YouTubePreviewDialog').then(module => ({ default: module.YouTubePreviewDialog })));
 const FolderShareDialog = React.lazy(() => import('./FolderShareDialog').then(module => ({ default: module.FolderShareDialog })));
+const HelpCenter = React.lazy(() => import('./HelpCenter').then(module => ({ default: module.HelpCenter })));
+const GallerySearchDialog = React.lazy(() => import('./GallerySearchDialog').then(module => ({ default: module.GallerySearchDialog })));
 const dialogLoading = <div role="status" className="fixed inset-0 z-[350] grid place-items-center bg-black/70 text-sm text-gray-200 backdrop-blur-sm"><span className="flex items-center gap-2"><Loader2 className="h-4 w-4 motion-safe:animate-spin" />Loading dialog…</span></div>;
 
 // --- Constants ---
@@ -998,6 +998,8 @@ export const Gallery: React.FC<GalleryProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isGridMenuOpen, setIsGridMenuOpen] = useState(false);
   const [isHelpCenterOpen, setIsHelpCenterOpen] = useState(false);
+  const [isHelpCenterLoaded, setIsHelpCenterLoaded] = useState(false);
+  useEffect(() => { if (isHelpCenterOpen) setIsHelpCenterLoaded(true); }, [isHelpCenterOpen]);
   const gridMenuRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -2083,7 +2085,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   ) : null;
 
   // Keep the same dialog (including the query) when the first page replaces the empty view.
-  const searchDialog = isSearchOpen && <GallerySearchDialog key="gallery-search" images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} />;
+  const searchDialog = isSearchOpen && <LazyDialogErrorBoundary><React.Suspense fallback={dialogLoading}><GallerySearchDialog key="gallery-search" images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} /></React.Suspense></LazyDialogErrorBoundary>;
   if (isEmpty && !currentFolderId && !showFavoritesOnly && mediaFilter === 'all') {
     return (
       <div
@@ -2186,7 +2188,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       onDragEnd={clearDragState}
     >
 
-      <HelpCenter open={isHelpCenterOpen} onClose={() => setIsHelpCenterOpen(false)} />
+      {isHelpCenterLoaded && <LazyDialogErrorBoundary><React.Suspense fallback={dialogLoading}><HelpCenter open={isHelpCenterOpen} onClose={() => setIsHelpCenterOpen(false)} /></React.Suspense></LazyDialogErrorBoundary>}
       {sharingFolder && !isReadOnly && <LazyDialogErrorBoundary><React.Suspense fallback={dialogLoading}><FolderShareDialog key={sharingFolder.id} folder={sharingFolder} onClose={() => setSharingFolder(null)} /></React.Suspense></LazyDialogErrorBoundary>}
 
       {isCreatingFolder && !isReadOnly && (

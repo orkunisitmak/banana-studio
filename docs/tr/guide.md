@@ -146,6 +146,10 @@ Görselleri doğal oranında aç. Tekerlek/pinch ile yakınlaştır, sürükleye
 
 Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sürümüne aittir. Yerel Mac klasörleri için herkese açık bağlantı oluşturulmaz.
 
+## Projelerle düzenle
+
+Galeri araç çubuğundan **Projects** penceresini açarak bir bölümün çalışma alanını bir arada tut. Brief sekmesine bölüm konusunu, hedef duyguyu ve korunacak detayları yaz; kayıtlı People veya referansları projeye bağla. Kısa fikir, kompozisyon ve referans notlarıyla elle konsept kartları oluştur, mevcut galeri üretimlerini dosya kopyalamadan bu kartlara bağla. **Attempts** sekmesinde bir kaynak görsel ile ayrı bir sonuç görseli arasında adlandırılmış dallar ve kısa karar notları oluştur; bir dalı düzenlemek diğerlerini değiştirmez ve önceki görsellerin üzerine yazılmaz. **Final** sekmesinde bağlı alternatifleri karşılaştır, gerekçesiyle bir görseli final seç ve önceki final kararlarının geçmişini gör. Projeler yalnızca kaydetme başarılı olduğunda kaydedilir; oluşturma veya bağlama hiçbir sağlayıcı üretimi başlatmaz.
+
 ## Aylık harcama limiti koy
 
 Bu ayın tahmini harcamasını **AI settings** içinde görürsün (takvim ayı, UTC). Masaüstü uygulamasında aylık bütçeyi buradan belirlersin; boş bırakırsan limit olmaz. Web sürümünde yöneticiler üyeler için varsayılanı **Workspace admin → Settings → Monthly spending** bölümünden ayarlar; bir hesaba ayrı limit verebilir ya da onu limitten muaf tutabilir. Yöneticiler, kendi hesaplarına limit koymadıkça varsayılandan etkilenmez.

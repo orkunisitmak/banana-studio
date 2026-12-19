@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceQuery } from '../shared/query.mjs';
 
-const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
+const TABLES = new Set(['generations','folders','templates','projects','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
 const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
 const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed') AND json_extract(payload,'$.userId')=?";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });

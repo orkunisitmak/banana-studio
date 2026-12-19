@@ -16,7 +16,7 @@ import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, REC
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
-import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
+import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderKanban, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
 import { SpendingMeter } from './SpendingLimitSettings';
 import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
@@ -56,6 +56,7 @@ const GalleryImageEditor = React.lazy(() => import('./GalleryImageEditor').then(
 const ImageCompareDialog = React.lazy(() => import('./ImageCompareDialog').then(module => ({ default: module.ImageCompareDialog })));
 const YouTubePreviewDialog = React.lazy(() => import('./YouTubePreviewDialog').then(module => ({ default: module.YouTubePreviewDialog })));
 const FolderShareDialog = React.lazy(() => import('./FolderShareDialog').then(module => ({ default: module.FolderShareDialog })));
+const ProjectDialog = React.lazy(() => import('./ProjectDialog').then(module => ({ default: module.ProjectDialog })));
 const dialogLoading = <div role="status" className="fixed inset-0 z-[350] grid place-items-center bg-black/70 text-sm text-gray-200 backdrop-blur-sm"><span className="flex items-center gap-2"><Loader2 className="h-4 w-4 motion-safe:animate-spin" />Loading dialog…</span></div>;
 
 // --- Constants ---
@@ -998,6 +999,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isGridMenuOpen, setIsGridMenuOpen] = useState(false);
   const [isHelpCenterOpen, setIsHelpCenterOpen] = useState(false);
+  const [isProjectsOpen, setIsProjectsOpen] = useState(false);
   const gridMenuRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1059,6 +1061,13 @@ export const Gallery: React.FC<GalleryProps> = ({
     setMoveMenuOpen(false);
   }, []);
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
+  const openProjects = useCallback(() => {
+    setIsProjectsOpen(true);
+    setIsNotificationPanelOpen(false);
+    setIsGridMenuOpen(false);
+    setIsUserMenuOpen(false);
+    setMoveMenuOpen(false);
+  }, []);
   const selectSearchResult = useCallback((entry: GallerySearchEntry) => {
     setIsSearchOpen(false);
     setShowFavoritesOnly(false);
@@ -1084,14 +1093,14 @@ export const Gallery: React.FC<GalleryProps> = ({
       const commandK = (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'k';
       const slash = event.key === '/' && !event.metaKey && !event.ctrlKey
         && !(event.target as HTMLElement)?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
-      if ((!commandK && !slash) || isSearchOpen || comparisonIds || isYouTubePreviewOpen || isCreatingFolder || isHelpCenterOpen || previewRefImage) return;
+      if ((!commandK && !slash) || isSearchOpen || comparisonIds || isYouTubePreviewOpen || isCreatingFolder || isHelpCenterOpen || isProjectsOpen || previewRefImage) return;
       if ((event.target as HTMLElement)?.closest('[role="dialog"]')) return;
       event.preventDefault();
       openSearch();
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [openSearch, isSearchOpen, comparisonIds, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, previewRefImage]);
+  }, [openSearch, isSearchOpen, comparisonIds, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, isProjectsOpen, previewRefImage]);
 
   // Close header menus when clicking outside
   useEffect(() => {
@@ -1194,7 +1203,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
   const { selectedMedia } = useGalleryMediaDetails(images, selectedMediaId, galleryOwner?.user_id, userProfile?.id);
   const isViewerOpen = Boolean(selectedMedia && !selectedMedia.isLoading && !isSelectionMode);
-  isOverlayOpenRef.current = Boolean(isViewerOpen || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || previewRefImage || sharingFolder);
+  isOverlayOpenRef.current = Boolean(isViewerOpen || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || isProjectsOpen || previewRefImage || sharingFolder);
   const museMode = getGalleryMuseMode(selectedMedia);
   const selectedProvider = selectedMedia?.generationProvider ?? (museMode ? 'fal' : undefined);
   const selectedVideoCost = selectedMedia?.generationCost ?? (museMode && selectedMedia && selectedMedia.status !== 'failed'
@@ -1515,7 +1524,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   };
 
   useEffect(() => {
-    if (!selectedMedia || selectedMedia.isLoading || isSelectionMode || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || previewRefImage || (!isReadOnly && (isCreatingFolder || sharingFolder))) return;
+    if (!selectedMedia || selectedMedia.isLoading || isSelectionMode || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || isProjectsOpen || previewRefImage || (!isReadOnly && (isCreatingFolder || sharingFolder))) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1541,7 +1550,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedMedia?.id, selectedMedia?.isLoading, handleNavigate, isSelectionMode, comparisonIds, isSearchOpen, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, previewRefImage, sharingFolder, isReadOnly]);
+  }, [selectedMedia?.id, selectedMedia?.isLoading, handleNavigate, isSelectionMode, comparisonIds, isSearchOpen, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, isProjectsOpen, previewRefImage, sharingFolder, isReadOnly]);
 
   useEffect(() => {
     if (!previewRefImage) return;
@@ -2084,6 +2093,9 @@ export const Gallery: React.FC<GalleryProps> = ({
 
   // Keep the same dialog (including the query) when the first page replaces the empty view.
   const searchDialog = isSearchOpen && <GallerySearchDialog key="gallery-search" images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} />;
+  const projectDialog = isProjectsOpen && !isReadOnly
+    ? <LazyDialogErrorBoundary><React.Suspense fallback={dialogLoading}><ProjectDialog images={images} onClose={() => setIsProjectsOpen(false)} /></React.Suspense></LazyDialogErrorBoundary>
+    : null;
   if (isEmpty && !currentFolderId && !showFavoritesOnly && mediaFilter === 'all') {
     return (
       <div
@@ -2091,7 +2103,9 @@ export const Gallery: React.FC<GalleryProps> = ({
         style={isReadOnly ? undefined : { paddingBottom: 'var(--generation-bar-safe-area, 16rem)' }}
       >
         {searchDialog}
+        {projectDialog}
         {adminGalleryBanner}
+        {!isReadOnly && <button onClick={openProjects} aria-label="Projects" aria-haspopup="dialog" aria-expanded={isProjectsOpen} title="Projects" className="mr-4 mt-4 flex h-10 shrink-0 items-center gap-2 self-end rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 text-sm font-medium text-violet-200 hover:border-violet-300/45 hover:bg-violet-500/20 hover:text-white"><FolderKanban className="h-4 w-4" />Projects</button>}
         <button ref={searchButtonRef} onClick={openSearch} aria-label="Search gallery" aria-haspopup="dialog" aria-expanded={isSearchOpen} title="Search gallery (⌘K / Ctrl+K or /)" className="mr-4 mt-4 flex h-10 shrink-0 items-center gap-2 self-end rounded-xl border border-white/10 bg-[#161b22] px-3 text-sm text-gray-300 hover:text-white"><Search className="h-4 w-4" />Search</button>
         {comparisonNotice && <p role="status" className="px-4 py-2 text-xs text-amber-200">{comparisonNotice}</p>}
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
@@ -2187,6 +2201,7 @@ export const Gallery: React.FC<GalleryProps> = ({
     >
 
       <HelpCenter open={isHelpCenterOpen} onClose={() => setIsHelpCenterOpen(false)} />
+      {projectDialog}
       {sharingFolder && !isReadOnly && <LazyDialogErrorBoundary><React.Suspense fallback={dialogLoading}><FolderShareDialog key={sharingFolder.id} folder={sharingFolder} onClose={() => setSharingFolder(null)} /></React.Suspense></LazyDialogErrorBoundary>}
 
       {isCreatingFolder && !isReadOnly && (
@@ -2440,6 +2455,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
             <div className="hidden h-5 w-px shrink-0 bg-white/[0.08] md:block" />
 
+              {!isReadOnly && <button onClick={openProjects} aria-label="Projects" aria-haspopup="dialog" aria-expanded={isProjectsOpen} title="Projects" className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-violet-400/30 bg-violet-500/15 px-2.5 text-xs font-semibold text-violet-200 shadow-sm transition-colors hover:border-violet-300/45 hover:bg-violet-500/25 hover:text-white xl:px-3"><FolderKanban className="h-4 w-4" /><span className="hidden xl:inline">Projects</span></button>}
             <div className="flex shrink-0 items-center gap-1.5" aria-label="Gallery actions">
               {!isLocalWorkspace() && !isReadOnly && currentFolder && !showFavoritesOnly && <button
                 onClick={() => setSharingFolder(currentFolder)} title="Share folder with URL" aria-label="Share folder with URL"

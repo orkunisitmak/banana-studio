@@ -2,7 +2,8 @@ import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { normalizePromptPreparation } from '../lib/prompts/promptPreparation';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
-import { GeneratedMedia, Template, Folder, SavedReferenceImage, SavedPerson, SavedPersonSummary, ReferenceVideo, ReferenceAudio, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, VideoModelId, VideoOperation, VideoQuality, estimateVideoCost, normalizeYouTubeSource } from '../types';
+import { GeneratedMedia, Template, Folder, Project, SavedReferenceImage, SavedPerson, SavedPersonSummary, ReferenceVideo, ReferenceAudio, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, VideoModelId, VideoOperation, VideoQuality, estimateVideoCost, normalizeYouTubeSource } from '../types';
+import { normalizeProject } from '../lib/projects/projectModel';
 import { isAuthSessionMissingError } from '@supabase/supabase-js';
 import { supabase, getCurrentUserId, SUPABASE_URL } from './authService';
 import { retryTransientRead } from '../lib/shared/transientRead';
@@ -2755,6 +2756,83 @@ export const moveFolderToFolder = async (folderId: string, targetParentId: strin
   } catch (error) {
     if (!supabase) throw error;
     console.warn('Folder moved in cloud, but local cache could not be updated:', error);
+  }
+};
+
+// --- Project Methods ---
+
+const projectFromRow = (row: any): Project => {
+  const data = row?.data && typeof row.data === 'object' && !Array.isArray(row.data) ? row.data : {};
+  return normalizeProject({
+    id: row?.id,
+    name: row?.name,
+    brief: data.brief,
+    concepts: data.concepts,
+    branches: data.branches,
+    finalImageId: data.finalImageId,
+    finalNote: data.finalNote,
+    finalDecidedAt: data.finalDecidedAt,
+    finalHistory: data.finalHistory,
+    createdAt: Number(row?.created_at),
+    updatedAt: Number(row?.updated_at),
+  });
+};
+
+export const saveProject = async (project: Project): Promise<Project> => {
+  const operationUserId = await bindMediaSession();
+  if (supabase && !operationUserId) throw new Error('Sign in to save a project.');
+  const normalized = normalizeProject(project);
+  if (!normalized.id) throw new Error('Project could not be saved: the project id is missing.');
+  if (!normalized.name.trim()) throw new Error('Project could not be saved: give the project a name.');
+  if (supabase) {
+    const { error } = await supabase.from('projects').upsert({
+      id: normalized.id,
+      user_id: operationUserId,
+      name: normalized.name,
+      data: {
+        brief: normalized.brief,
+        concepts: normalized.concepts,
+        branches: normalized.branches,
+        finalImageId: normalized.finalImageId,
+        finalNote: normalized.finalNote,
+        finalDecidedAt: normalized.finalDecidedAt,
+        finalHistory: normalized.finalHistory,
+      },
+      created_at: normalized.createdAt,
+      updated_at: normalized.updatedAt,
+    }, { onConflict: 'id' });
+    if (error) throw new Error(`Project could not be saved: ${error.message}`);
+    if (await bindMediaSession() !== operationUserId) throw new Error('The workspace account changed.');
+  }
+  return normalized;
+};
+
+export const getProjects = async (): Promise<Project[]> => {
+  if (!supabase) return [];
+  const sessionUser = await getCurrentUserId();
+  if (!sessionUser) return [];
+  const { data, error } = await supabase.from('projects')
+    .select('id,name,data,created_at,updated_at')
+    .eq('user_id', sessionUser)
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (await getCurrentUserId() !== sessionUser) throw new Error('The workspace account changed.');
+  if (error) throw new Error(`Projects could not be loaded: ${error.message}`);
+  return (data || [])
+    .map(projectFromRow)
+    .filter((project: Project) => project.id)
+    .sort((a: Project, b: Project) => b.createdAt - a.createdAt);
+};
+
+export const deleteProject = async (projectId: string): Promise<void> => {
+  const operationUserId = await bindMediaSession();
+  if (supabase && !operationUserId) throw new Error('Not authenticated');
+  if (supabase) {
+    const { error } = await supabase.from('projects').delete()
+      .eq('id', projectId)
+      .eq('user_id', operationUserId);
+    if (error) throw new Error(`Project could not be deleted: ${error.message}`);
+    if (await bindMediaSession() !== operationUserId) throw new Error('The workspace account changed.');
   }
 };
 

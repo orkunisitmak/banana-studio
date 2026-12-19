@@ -736,6 +736,61 @@ export interface Folder {
   createdAt: number;
 }
 
+export interface ProjectLink {
+  id: string;
+  name: string;
+}
+
+export interface ProjectBrief {
+  topic: string;
+  emotion: string;
+  details: string;
+  linkedPeople: ProjectLink[];
+  linkedReferences: ProjectLink[];
+}
+
+export interface ProjectConcept {
+  id: string;
+  title: string;
+  composition: string;
+  references: string;
+  imageIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectBranch {
+  id: string;
+  conceptId: string | null;
+  label: string;
+  note: string;
+  sourceImageId: string;
+  resultImageId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectFinalEntry {
+  id: string;
+  imageId: string;
+  note: string;
+  decidedAt: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  brief: ProjectBrief;
+  concepts: ProjectConcept[];
+  branches: ProjectBranch[];
+  finalImageId: string | null;
+  finalNote: string;
+  finalDecidedAt: number | null;
+  finalHistory: ProjectFinalEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface SavedReferenceImage {
   id: string;
   data: string; // base64

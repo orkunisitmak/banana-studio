@@ -95,6 +95,7 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 | **Reference library and templates** | Reuse source material and saved prompt/settings combinations across projects. |
 | **Re-create and Variation** | Restore a result's prompt and settings, or explore a new variation. |
 | **Gallery organization** | Nested folders, favorites, search, image/video filters, grid density, multi-select and moving work between folders. |
+| **Projects** | Keep an episode brief, editable concept cards, named branches from existing gallery images with decision notes, and a final choice with change history. Linking never copies files or starts a generation. |
 | **Viewer and comparison** | Natural image proportions, zoom/pan, side-by-side image comparison and source/edit slider. Arrow-key navigation, Details toggle with **Shift+B**, and mobile swipe navigation/dismissal. |
 | **Jobs and history** | Progress, notifications, completed results and recoverable task information; hosted OpenAI image jobs use a durable queue. |
 | **Generation details** | Available prompts, references, dimensions, model, quality, cost, generation time, preparation model/reasoning and saved edit layers/source. Older records may have fewer fields. |

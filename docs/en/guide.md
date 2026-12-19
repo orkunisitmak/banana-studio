@@ -146,6 +146,10 @@ Use multi-select to move or download work together, change the grid density and 
 
 Public folder links and multi-user administration belong to the hosted web workspace. Local Mac folders do not get public URLs.
 
+## Organize with projects
+
+Open **Projects** from the gallery toolbar to keep one episode workspace together. Add the episode topic, target emotion and details to preserve, and link saved People or references from the Brief tab. Create manual concept cards with a short idea, composition and reference notes, then link existing gallery generations to those cards. In **Attempts**, create named branches between a source image and a separate result image, with a short decision note for each branch; editing one branch leaves the others unchanged and previous images are never overwritten. In **Final**, compare linked alternatives, mark one image as final with a rationale, and review the history of earlier final choices. Projects save only after a successful save; creating or linking never starts a provider generation.
+
 ## Set a monthly spending limit
 
 Open **AI settings** to see this month's estimated spend (calendar month, UTC). On the desktop app you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins set a default for members under **Workspace admin → Settings → Monthly spending**, and can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.

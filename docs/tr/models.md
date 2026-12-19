@@ -22,7 +22,7 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 
 | Tür | Model | Auto sırası (ilk sağlayıcı aynı zamanda varsayılandır) |
 | --- | --- | --- |
-| Görsel | Nano Banana 3 | fal.ai |
+| Görsel | Nano Banana 3 | fal.ai → Gemini plan (Antigravity, masaüstü) |
 | Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -34,8 +34,8 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 | Video | Happy Wan | fal.ai |
 | Video | [Muse Video 2](#muse-video-2) | fal.ai |
 | Metin | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
-| Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Metin | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, masaüstü) |
+| Metin | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, masaüstü) |
 | Metin | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
 | Metin | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
@@ -48,7 +48,9 @@ yeni istek için 2.6 seçilir. İlk kayıtta görseli üreten modelin adı korun
 
 Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliğinden açmaz. Kaynağın kalanını korumak için düzenlenecek alanı açıkça seç. Uygulama yalnızca o alanı orijinal görsele yerleştirir; en-boy oranı uyuşmayan sonucu reddeder. Alan seçmemiş olsan bile sağlayıcının referans kabul eden API'si “edit” adını taşıyabilir.
 
-**Nano Banana 3** (yalnızca fal.ai, `FAL_KEY`) yedi özel uç noktada çalışır:
+Yalnızca masaüstünde, **Gemini plan (Antigravity)** Nano Banana 3, Gemini 4 Hydrogen ve Gemini 4 Neon üzerinde giriş yapılmış resmî Antigravity CLI (`agy`) ile ikincil bir rota ekler. API anahtarı gerektirmez, `agy acp` oturumunu izole geçici bir çalışma alanında ve ortam değişkeni izin listesiyle çalıştırır ve $0 (`subscription`) kaydeder. Nano Banana 3 bu rotada Generate ve Edit (korumalı alan düzenlemeleri dahil), 1K–4K ve çağrı başına 1 görsel destekler; yalnızca fal.ai'de bulunan modlar, 8K, birden fazla görsel, şeffaf arka plan ve video/PDF girdileri gönderimden önce reddedilir. Barındırılan web sürümü bu sağlayıcıyı göstermez. Ayrıntılar için [masaüstü kurulumu](desktop.md#antigravity-cli-ile-gemini-aboneliği).
+
+**Nano Banana 3** (fal.ai, `FAL_KEY`) yedi özel uç noktada çalışır:
 
 | Mod | fal.ai uç noktası | Başlıca girdi ve çıktılar |
 | --- | --- | --- |

@@ -49,7 +49,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const vendor = await admitProvider(req, res, model, body.provider);
   if (!vendor) return;
   if (vendor !== 'openai' && vendor !== 'evolink') return res.status(409).json({ error: 'This provider requires the chat endpoint.' });
-  const key = process.env[PROVIDER_KEYS[vendor]]?.trim();
+  const keyName = (PROVIDER_KEYS as Record<string, string | undefined>)[vendor];
+  const key = keyName ? process.env[keyName]?.trim() : undefined;
   if (!key) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
   const guard = vendor === 'openai' ? await startOpenAIRequest(req, res, user, 'text') : await startPaidRequest(req, res, user, 'text', vendor);
   if (!guard) return;

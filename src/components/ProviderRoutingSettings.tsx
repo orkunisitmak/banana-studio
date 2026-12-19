@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MODEL_ROUTES, PROVIDER_LABELS, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderChoice, type ProviderSettings } from '../lib/providers';
+import { MODEL_ROUTES, PROVIDER_LABELS, isDesktopOnlyProvider, modelRoutes, resolveProvider, type AIProvider, type ProviderAvailability, type ProviderChoice, type ProviderSettings } from '../lib/providers';
 import { getProviderAvailability, readProviderSettings, saveProviderPreference, saveWorkspaceProviderPolicy } from '../services/providerRouting';
 import { Dropdown } from './ControlDropdown';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
@@ -89,8 +89,10 @@ function RouteControl({ route, compact = false, showError = true, workspace = fa
   };
   const value = workspace ? route.policy ?? 'inherit' : route.personal;
   const policyLabel = route.policy === 'off' ? 'Off' : route.policy && route.policy !== 'auto' ? PROVIDER_LABELS[route.policy] : '';
+  const desktop = isLocalWorkspace();
+  const routes = modelRoutes(model, desktop);
   const options = [workspace ? {value:'inherit',label:'Let people choose'} : {value:'auto',label:`Auto${route.provider && route.choice === 'auto' ? ` · ${PROVIDER_LABELS[route.provider]}` : ''}`}, {value:'off',label:'Off'},
-    ...(MODEL_ROUTES[model] || []).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : ' · key needed'}`}))];
+    ...routes.filter(provider => desktop || !isDesktopOnlyProvider(provider)).map(provider => ({value:provider,label:`${PROVIDER_LABELS[provider]}${route.available[provider] ? '' : provider === 'antigravity' ? ' · Antigravity CLI not found' : ' · key needed'}`}))];
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
     {compact ? <><span className="text-gray-500">Provider</span><Dropdown label="Provider" value={value} options={options} onSelect={value => void save(value)} disabled={saving || !route.userId} compact /></> : <label className="flex items-center gap-2 text-gray-400">{workspace ? 'Workspace' : 'Provider'}
       <select aria-label={`${MODELS[model] || model} ${workspace ? 'workspace policy' : 'provider'}`} value={value} disabled={saving || !route.userId}
@@ -115,6 +117,6 @@ export function ProviderRoutingSettings() {
       <p className="my-3 text-xs text-gray-400">Apply a provider or turn a model off for everyone. Let people choose restores their saved routes. A personal Off still blocks new requests.</p>
       {Object.keys(MODELS).map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     </details>}
-    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Muse Video 2 runs only on fal.ai. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.</p>
+    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Muse Video 2 runs only on fal.ai. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.{isLocalWorkspace() ? ' Gemini plan (Antigravity) runs Nano Banana 3 Generate/Edit and Gemini 4 text through a signed-in Antigravity CLI (agy) on this computer.' : ''}</p>
   </section>;
 }

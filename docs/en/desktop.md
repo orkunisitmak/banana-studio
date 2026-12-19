@@ -33,6 +33,17 @@ To use OpenAI alone for images and text, select OpenAI for Sunburst and Astra, t
 
 **Checkpoint:** a saved field says **Saved in Keychain** when you reopen it. Blank fields keep an existing key; the **Remove** checkbox clears only that provider's saved key. Keys are stored in macOS Keychain and are not sent to a Banana Studio cloud account.
 
+## Gemini subscription with Antigravity CLI
+
+On desktop (macOS and Windows), a Google account with a Gemini plan can use **Gemini plan (Antigravity)** without a separate paid API key. Install Google's official Antigravity CLI, sign in with `agy`, and make sure the `agy` executable is on your `PATH`. Banana Studio checks for the CLI automatically and shows the route in **AI settings → Provider routing** on desktop only.
+
+- Select **Gemini plan (Antigravity)** for **Nano Banana 3** (`gemini-nano-banana-3`) to run **Generate** and **Edit**, including protected region edits, at **1K–4K** with **1 image per call**.
+- Select it for **Gemini 4 Hydrogen** (`gemini-4-hydrogen`) or **Gemini 4 Neon** (`gemini-4-neon`) to run **Enhance**, **Video Enhance**, **Brainstorm** and **Variations**.
+- Requests run through the local `agy acp` Agent Client Protocol session with an isolated temporary workspace and a strict environment allowlist; API keys saved in Banana Studio are never passed to the CLI.
+- Nano Banana 3 fal.ai-only options (`svg-layering`, `layer-decomposition`, `segment`, `dense-perception`, `video-to-image`, `8K`, more than 1 image per call, `background: "transparent"`, and video/PDF inputs) are rejected before submission with a clear error when this route is selected. Use fal.ai for those options.
+- The route logs **$0** (`estimated_cost: 0`, `generationCost: { usd: 0, source: 'subscription' }`) so local spending tracking stays accurate. Your Google plan usage is managed by Antigravity.
+- fal.ai remains the default route. This provider is not available on hosted web.
+
 ## Save, back up and update
 
 | What | Where / how |

@@ -27,7 +27,13 @@ final class WorkspaceProcess {
         try FileManager.default.createDirectory(at: Self.dataDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let task = Process(), stdin = Pipe(), stdout = Pipe()
         task.executableURL = executable; task.arguments = [server.path]
-        task.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory()]
+        let home = NSHomeDirectory()
+        let inheritedPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        var pathEntries = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "\(home)/.local/bin", "\(home)/.antigravity/bin"]
+        pathEntries.append(contentsOf: inheritedPath.split(separator: ":").map(String.init))
+        var seen = Set<String>()
+        let path = pathEntries.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
+        task.environment = ["PATH": path, "HOME": home, "TMPDIR": NSTemporaryDirectory()]
         task.currentDirectoryURL = resources.appendingPathComponent("workspace")
         task.standardInput = stdin; task.standardOutput = stdout
         // Upstream diagnostics must not become persistent logs containing media,

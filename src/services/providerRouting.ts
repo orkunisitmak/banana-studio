@@ -9,7 +9,7 @@ const currentUserId = async () => {
 };
 
 async function persist(userId: string, model: string, value: ProviderChoice, onlyIfMissing = false) {
-  if (!isProviderChoice(model, value)) throw new Error('Unsupported provider choice.');
+  if (!isProviderChoice(model, value) || (!isLocalWorkspace() && value === 'antigravity')) throw new Error('Unsupported provider choice.');
   const { error } = await supabase.rpc('save_provider_preference', {
     p_expected_user_id: userId, p_model: model, p_provider: value, ...(onlyIfMissing ? { p_if_missing: true } : {}),
   }).abortSignal(AbortSignal.timeout(10000));
@@ -35,7 +35,13 @@ async function loadProviderSettings(userId: string) {
   const { data, error } = await supabase.rpc('get_provider_preferences', { p_expected_user_id:userId,...(!local && {p_include_policy:true}) }).abortSignal(AbortSignal.timeout(10000));
   if (error) throw new Error('Provider preferences could not be loaded.');
   if (await currentUserId() !== userId) throw new Error('Session changed. Refresh AI settings.');
-  if (!local) return {userId,...parseHostedProviderSettings(data)};
+  if (!local) {
+    const settings = parseHostedProviderSettings(data);
+    if (Object.values(settings.preferences).includes('antigravity') || Object.values(settings.personal).includes('antigravity')) {
+      throw new Error('Provider preferences could not be loaded.');
+    }
+    return {userId,...settings};
+  }
   const preferences = parseProviderPreferences(data);
   return {userId,preferences,personal:preferences,policy:{},canManage:false};
 }

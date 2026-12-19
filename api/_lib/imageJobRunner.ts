@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { executeOpenAIImage } from '../openai-image-generate.js';
 import { refreshImageJobReferences } from './imageJobPayload.js';
@@ -14,8 +14,10 @@ import {
 } from '../../src/lib/images/nanoBanana3.js';
 import { getSunburstEditIntent, moveEditSourceFirst, prepareNanoBanana3Generation } from '../../src/lib/images/imagePrompting.js';
 import { copyEditRegion, editRegionPixels, isValidEditRegion } from '../../src/lib/images/imageEditRegion.js';
-import { buildBinaryEditMask, readEditSource } from './protectedImageEdit.js';
-import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
+import { getAntigravityNanoBanana3Error } from '../../src/lib/images/antigravityNanoBanana3.js';
+import { buildBinaryEditMask, compositeProtectedEdit, readEditSource } from './protectedImageEdit.js';
+import { canonicalMediaUrl, completeGeneratedImage, imageSha256, saveGeneratedImage, signedMediaUrl } from './imageStorage.js';
+import { readImageDimensions } from './imageDimensions.js';
 import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
@@ -123,7 +125,7 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
   });
 };
 
-export const runImageJob = async (db:any,job:ImageJobMessage) => {
+export const runImageJob = async (db:any,job:ImageJobMessage,options:{antigravity?:{runImage:(input:any)=>Promise<{bytes:Buffer;mimeType:string;format:string}>}}={}) => {
   if (!job || !/^[a-zA-Z0-9_-]{1,128}$/.test(job.id) || !/^[0-9a-f-]{36}$/i.test(job.userId)) return;
   if ((process.env.VERCEL_ENV && process.env.VERCEL_ENV!=='production')) throw new ImageJobWait(60);
   const token=randomUUID();
@@ -155,6 +157,129 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
       await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,
         p_error:'A reference is unavailable or was removed. Attach that image again. No generation was submitted.'});
       return;
+    }
+    if (claim.payload.model === NANO_BANANA_3_MODEL && claim.payload.provider === 'antigravity') {
+      const reject = async (message:string) => {
+        await guard.finish('rejected');
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: null, p_error: message });
+      };
+      const antigravityRunner = options.antigravity?.runImage;
+      if (!antigravityRunner) {
+        await reject('Gemini plan (Antigravity) is unavailable on this computer. Install and sign in to the Antigravity CLI (agy). No generation was submitted.');
+        return;
+      }
+      let nb3Options;
+      let genPrompt = '';
+      let genRefs:any[] = [];
+      let imageInputs:{dataUrl:string;label:string}[] = [];
+      let maskDataUrl:string | undefined;
+      let protectedSource:Awaited<ReturnType<typeof readEditSource>> | undefined;
+      let protectedMeta:Record<string,unknown> | undefined;
+      let editRef:any;
+      try {
+        nb3Options = normalizeNanoBanana3Options(claim.payload.nanoBanana3Options, claim.payload);
+        const routeError = getAntigravityNanoBanana3Error(nb3Options, { hasVideo: !!claim.payload.privateVideoPath, hasPdf: !!claim.payload.privatePdfPath });
+        if (routeError) throw new Error(routeError);
+        const settings = { ...claim.payload, imageModel: NANO_BANANA_3_MODEL, nanoBanana3Options: nb3Options };
+        const prepared = prepareNanoBanana3Generation(claim.payload.prompt, references, settings);
+        genPrompt = prepared.prompt;
+        genRefs = prepared.referenceImages;
+        if (nb3Options.mode === 'edit') {
+          const edit = getSunburstEditIntent(claim.payload.prompt, references, settings);
+          if (edit) {
+            editRef = references[edit.sourceIndex];
+            if (editRef) {
+              const moved = moveEditSourceFirst(genPrompt, genRefs, genRefs.indexOf(editRef));
+              genPrompt = moved.prompt;
+              genRefs = moved.referenceImages;
+            }
+            if (!edit.wholeImage) {
+              if (!isValidEditRegion(editRef?.editRegion)) throw new Error('Select a valid Edit area before generating.');
+              protectedSource = await readEditSource(db, editRef.data, job.userId);
+              maskDataUrl = await buildBinaryEditMask(protectedSource, editRef.editRegion);
+              protectedMeta = {
+                version: 1, mode: 'region', sourceReferenceId: editRef.id, sourceSha256: protectedSource.sha256,
+                sourceUrl: canonicalMediaUrl(claim.payload.referenceImages[edit.sourceIndex]?.data || editRef.data),
+                sourceSize: `${protectedSource.info.width}x${protectedSource.info.height}`,
+                region: copyEditRegion(editRef.editRegion),
+                pixelRegion: editRegionPixels(editRef.editRegion, protectedSource.info.width, protectedSource.info.height),
+                preservedOutsideRegion: true,
+              };
+            }
+          }
+        }
+        imageInputs = await Promise.all(genRefs.map(async (ref, index) => {
+          const dataUrl = await providerImageUrl(db, ref.data);
+          if (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl)) {
+            throw new Error(`Reference image ${index + 1} could not be prepared for Antigravity. Attach a local PNG, JPEG or WebP image.`);
+          }
+          if (dataUrl.length > 4 * Math.ceil(20 * 1024 * 1024 / 3)) throw new Error(`Reference image ${index + 1} exceeds the Antigravity size limit.`);
+          return { dataUrl, label: `reference image ${index + 1}` };
+        }));
+      } catch (error) {
+        await reject(error instanceof Error ? error.message : 'Could not prepare the Nano Banana 3 request.');
+        return;
+      }
+      const metadata: Record<string, unknown> = {
+        generationProvider: 'antigravity', providerModel: NANO_BANANA_3_MODEL,
+        nanoBanana3Options: nb3Options, imageOperation: claim.payload.imageOperation,
+        imageGenerationReferenceIds: genRefs.map(ref => ref.id), imageGenerationPrompt: genPrompt,
+        ...(protectedMeta ? { imageEditProtection: protectedMeta } : {}),
+        generationStartedAt: Date.now(), generationCost: { usd: 0, source: 'subscription' },
+      };
+      dispatched = await rpc(db, 'dispatch_image_job', { p_id: job.id, p_claim: token, p_metadata: metadata }) === true;
+      if (!dispatched) throw new ImageJobWait(5);
+      const startedAt = Date.now();
+      try {
+        const result = await antigravityRunner({
+          model: NANO_BANANA_3_MODEL, mode: nb3Options.mode, prompt: genPrompt, images: imageInputs, maskDataUrl,
+          aspectRatio: nb3Options.aspectRatio, resolution: nb3Options.resolution, outputFormat: nb3Options.outputFormat,
+          thinkingLevel: nb3Options.thinkingLevel, systemPrompt: nb3Options.systemPrompt, timeoutMs: 240_000,
+        });
+        let bytes = Buffer.from(result.bytes);
+        let mimeType = result.mimeType;
+        let format = result.format;
+        if (protectedSource && editRef?.editRegion) {
+          const providerOutputSha256 = imageSha256(bytes);
+          const composited = await compositeProtectedEdit(protectedSource, bytes, editRef.editRegion, true);
+          bytes = Buffer.from(composited.bytes);
+          format = 'png';
+          mimeType = 'image/png';
+          metadata.imageEditProtection = { ...protectedMeta as object, providerOutputSha256, preservedOutsideRegion: true };
+        }
+        if (!['png', 'jpg', 'webp'].includes(format) || !completeGeneratedImage(bytes, format)) {
+          throw new Error('Antigravity returned an incomplete or unsupported image. It was not saved.');
+        }
+        metadata.imageOutputSize = readImageDimensions(bytes);
+        const extension = format === 'jpg' ? 'jpg' : format;
+        const storagePath = `${job.userId}/nano-banana-3/${createHash('sha256').update(job.id).digest('hex')}/0.${extension}`;
+        metadata.imageStoragePath = storagePath;
+        metadata.imageOutputBytes = bytes.length;
+        metadata.imageOutputSha256 = imageSha256(bytes);
+        try {
+          const { error } = await db.from('usage_logs').insert({
+            user_id: job.userId, action: 'generate', model: NANO_BANANA_3_MODEL,
+            prompt: String(claim.payload.displayPrompt || claim.payload.prompt || '').slice(0, 500), image_count: 1, estimated_cost: 0,
+          });
+          if (error) throw error;
+        } catch { metadata.usageLogError = 'Usage could not be recorded in the admin log.'; }
+        const uploadError = await saveGeneratedImage(upsert => db.storage.from('media').upload(storagePath, bytes, { contentType: mimeType, upsert }));
+        if (uploadError) throw new Error('Antigravity generated the image, but saving it failed. Retrying generation may use your plan again.');
+        const primaryUrl = canonicalMediaUrl(await signedMediaUrl(db.storage.from('media'), storagePath), process.env.SUPABASE_URL || '');
+        metadata.nanoBanana3Result = { mode: nb3Options.mode, images: [{ url: primaryUrl, content_type: mimeType, file_name: `0.${extension}` }] };
+        metadata.generationCompletedAt = Date.now();
+        metadata.generationTime = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        await guard.finish('completed', null, 200);
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: true, p_metadata: metadata, p_storage_path: storagePath, p_error: null });
+        return;
+      } catch (error) {
+        const message = error?.name === 'TimeoutError'
+          ? 'Antigravity CLI timed out. The saved job was not retried automatically.'
+          : error instanceof Error ? error.message : 'Antigravity image generation failed.';
+        await guard.finish('failed', null, 502).catch(() => {});
+        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_metadata: metadata, p_storage_path: null, p_error: message }).catch(() => {});
+        return;
+      }
     }
     if (claim.payload.model === SEEDREAM_MODEL) {
       if (claim.payload.provider !== 'fal' || !process.env.FAL_KEY?.trim() || process.env.FAL_ENABLED === 'false') {

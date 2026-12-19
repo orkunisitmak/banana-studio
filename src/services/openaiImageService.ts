@@ -5,6 +5,7 @@ import { withoutLegacyMask } from '../lib/references/referenceImages';
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, NATIVE_IMAGE_JOB_MODELS, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError } from '../lib/images/openaiImage';
 import { SEEDREAM_MODEL, getSeedreamDraftError } from '../lib/images/seedream55';
 import { getNanoBanana3DraftError, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
+import { getAntigravityNanoBanana3Error } from '../lib/images/antigravityNanoBanana3';
 import { getImageOperation } from '../lib/images/imageOperation';
 import { supabase, getSession } from './authService';
 import { isTransientReadError } from '../lib/shared/transientRead';
@@ -133,6 +134,10 @@ export const generateOpenAIImage = async (
     const error = getSeedreamDraftError(config.seedreamOptions, prompt, config.referenceImages || []);
     if (error) throw new Error(error);
   } else if (config.imageModel === NANO_BANANA_3_MODEL) {
+    if (config.imageProvider === 'antigravity') {
+      const routeError = getAntigravityNanoBanana3Error(nb3Options, { videoUrl: config.nanoBanana3Options?.videoUrl, pdfUrl: config.nanoBanana3Options?.pdfUrl });
+      if (routeError) throw new Error(routeError);
+    }
     const error = getNanoBanana3DraftError(nb3Options, prompt, config.referenceImages || []);
     if (error) throw new Error(error);
     if (config.referenceImages?.some(ref => ref.editRegion != null)) validateImageGenerationReferences({ ...config, imageOperation, prompt });
@@ -151,6 +156,10 @@ export const generateOpenAIImage = async (
   const notifyStage = createImageStageNotifier(context?.onStage);
   const work = (async () => {
     config.imageProvider = config.imageProvider || await selectProvider(config.imageModel);
+    if (config.imageModel === NANO_BANANA_3_MODEL && config.imageProvider === 'antigravity') {
+      const routeError = getAntigravityNanoBanana3Error(nb3Options, { videoUrl: config.nanoBanana3Options?.videoUrl, pdfUrl: config.nanoBanana3Options?.pdfUrl });
+      if (routeError) throw new Error(routeError);
+    }
     const pending: GeneratedMedia = { id, url: '', prompt: config.prompt, originalPrompt: config.originalPrompt,
       createdAt: Date.now(), imageQueue: { version: 1, queuedAt: Date.now() }, imageStage: 'queued', status: 'pending',
       mediaType: 'image', imageModel: config.imageModel, aspectRatio: config.aspectRatio, resolution: config.resolution,

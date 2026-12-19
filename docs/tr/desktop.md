@@ -33,6 +33,17 @@ Görsel **Enhance** (galeri dahil), video **Enhance** ve **Brainstorm** varsayı
 
 **Kontrol:** yeniden açınca kayıtlı alan **Saved in Keychain** yazar. Boş bıraktığın alan mevcut anahtarı korur; **Remove** yalnızca o sağlayıcının kayıtlı anahtarını siler. Anahtarlar macOS Anahtar Zinciri'ndedir; Banana Studio bulut hesabına gönderilmez.
 
+## Antigravity CLI ile Gemini aboneliği
+
+Masaüstünde (macOS ve Windows), Gemini planı olan bir Google hesabı ayrı bir ücretli API anahtarı olmadan **Gemini plan (Antigravity)** rotasını kullanabilir. Google'ın resmî Antigravity CLI aracını kur, `agy` ile Google hesabına giriş yap ve `agy` çalıştırılabilir dosyasının `PATH` üzerinde olduğundan emin ol. Banana Studio CLI'ı otomatik kontrol eder ve rotayı yalnızca masaüstünde **AI settings → Provider routing** bölümünde gösterir.
+
+- **Nano Banana 3** (`gemini-nano-banana-3`) için **Gemini plan (Antigravity)** seç: **Generate** ve **Edit** (korumalı alan düzenlemeleri dahil), **1K–4K** çözünürlük ve **çağrı başına 1 görsel** desteklenir.
+- **Gemini 4 Hydrogen** (`gemini-4-hydrogen`) veya **Gemini 4 Neon** (`gemini-4-neon`) için seç: **Enhance**, **Video Enhance**, **Brainstorm** ve **Variations** çalışır.
+- İstekler yerel `agy acp` Agent Client Protocol oturumu ile izole geçici bir çalışma alanında ve sıkı ortam değişkeni izin listesiyle çalıştırılır; Banana Studio'da kayıtlı API anahtarları CLI'a aktarılmaz.
+- Yalnızca fal.ai'de bulunan Nano Banana 3 seçenekleri (`svg-layering`, `layer-decomposition`, `segment`, `dense-perception`, `video-to-image`, `8K`, çağrı başına 1'den fazla görsel, `background: "transparent"` ve video/PDF girdileri) bu rota seçiliyken gönderimden önce açık bir hatayla reddedilir. Bu seçenekler için fal.ai kullan.
+- Rota **$0** kaydeder (`estimated_cost: 0`, `generationCost: { usd: 0, source: 'subscription' }`); böylece yerel harcama takibi doğru kalır. Google plan kullanımın Antigravity tarafından yönetilir.
+- Varsayılan rota fal.ai olarak kalır. Bu sağlayıcı barındırılan web sürümünde kullanılamaz.
+
 ## Kaydet, yedekle ve güncelle
 
 | Ne? | Nerede / nasıl? |

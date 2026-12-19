@@ -116,7 +116,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (vendor !== 'gemini' && (!text || (vendor !== 'fal' && vendor !== 'evolink' && vendor !== 'openrouter'))) {
     return res.status(409).json({ error: 'Unsupported Gemini route.' });
   }
-  const apiKey = process.env[PROVIDER_KEYS[vendor]]?.trim();
+  const keyName = (PROVIDER_KEYS as Record<string, string | undefined>)[vendor];
+  const apiKey = keyName ? process.env[keyName]?.trim() : undefined;
   if (!apiKey) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
   let chat: TextChatInput | undefined;
   if (vendor !== 'gemini') {

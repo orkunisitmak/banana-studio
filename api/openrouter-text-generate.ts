@@ -44,7 +44,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (provider !== 'openrouter' && provider !== 'fal' && !(provider === 'evolink' && model === OPENROUTER_TEXT_MODEL)) {
     return res.status(409).json({ error: 'This model requires a different text endpoint for the selected provider.' });
   }
-  const key = process.env[PROVIDER_KEYS[provider]]?.trim();
+  const keyName = (PROVIDER_KEYS as Record<string, string | undefined>)[provider];
+  const key = keyName ? process.env[keyName]?.trim() : undefined;
   if (!key) return res.status(503).json({ error: `Configure the ${provider} key before generating.` });
   const guard = provider === 'openrouter' ? await startOpenAIRequest(req, res, user, 'text', undefined, 'OpenRouter') : await startPaidRequest(req, res, user, 'text', provider);
   if (!guard) return;

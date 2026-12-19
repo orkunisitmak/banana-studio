@@ -6,7 +6,9 @@ import { setWorkspace } from './context.mjs';
 import { startLocalServer } from './http.mjs';
 import { setQueueWake } from './queue.mjs';
 import { createMediaUploader } from './uploads.mjs';
-import { runImageJob, ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
+import { ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
+import { runImageJobWithAntigravity } from './antigravityImageJob.mjs';
+import antigravityText from './antigravityText.mjs';
 import openaiText from '../../api/openai-text-generate.ts';
 import openrouterText from '../../api/openrouter-text-generate.ts';
 import anthropicText from '../../api/anthropic-text-generate.ts';
@@ -41,7 +43,7 @@ const wake=()=>{
   if(closing||active.size>=2)return;
   for(const job of workspace.pendingJobs()){
     if(active.size>=2)break;if(active.has(job.id)||job.retryAt>Date.now())continue;active.add(job.id);
-    runImageJob(workspace.client(true),{id:job.id,userId:job.userId}).catch(error=>{
+    runImageJobWithAntigravity(workspace.client(true),{id:job.id,userId:job.userId}).catch(error=>{
       if(error instanceof ImageJobWait){const latest=workspace.job(job.id);if(latest){latest.retryAt=Date.now()+error.afterSeconds*1000;workspace.job(job.id,latest);}}
       // The dispatch marker is durable. A subsequent run only reconciles a
       // dispatched request and cannot submit the same paid generation twice.
@@ -51,6 +53,7 @@ const wake=()=>{
 setQueueWake(wake);
 const routes = {
  'openai-text-generate':openaiText, 'openrouter-text-generate':openrouterText, 'anthropic-text-generate':anthropicText,
+ 'antigravity-text-generate':antigravityText,
  'gemini-generate':geminiGenerate, 'gemini-status':geminiStatus, 'fal-status':falStatus,
  'openai-image-generate':openaiImage, 'openai-image-enqueue':openaiEnqueue, 'openai-image-recover':openaiRecover,
  'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,

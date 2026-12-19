@@ -22,7 +22,7 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 
 | Kind | Model | Routes in Auto order (first is also the default) |
 | --- | --- | --- |
-| Image | Nano Banana 3 | fal.ai |
+| Image | Nano Banana 3 | fal.ai → Gemini plan (Antigravity, desktop) |
 | Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
 | Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
 | Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
@@ -34,8 +34,8 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 | Video | Happy Wan | fal.ai |
 | Video | [Muse Video 2](#muse-video-2) | fal.ai |
 | Text | [Claude Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) | fal.ai → EvoLink → Anthropic → OpenRouter |
-| Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter |
-| Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter |
+| Text | Gemini 4 Hydrogen | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, desktop) |
+| Text | Gemini 4 Neon | fal.ai → EvoLink → Google Gemini → OpenRouter → Gemini plan (Antigravity, desktop) |
 | Text | GPT-6.3 Astra | fal.ai → EvoLink → OpenAI → OpenRouter |
 | Text | GPT-6.2 Sol | fal.ai → EvoLink → OpenAI → OpenRouter |
 
@@ -48,7 +48,9 @@ For 2.6, choose fal.ai or direct OpenAI; a ChatGPT plan is not an image route.
 
 Attaching a reference guides a new image; it does not automatically enable **Edit area**. Select an area explicitly to protect the rest of the source. The app composites only that area onto the original and rejects a mismatched aspect ratio. A provider's reference API may call the operation “edit” even when no area was selected.
 
-**Nano Banana 3** (fal.ai only, `FAL_KEY`) runs across seven specialized endpoints:
+On desktop only, **Gemini plan (Antigravity)** adds a secondary route on Nano Banana 3, Gemini 4 Hydrogen and Gemini 4 Neon through a signed-in official Antigravity CLI (`agy`). It needs no API key, runs `agy acp` in an isolated temporary workspace with an environment allowlist, and logs $0 (`subscription`). Nano Banana 3 on this route supports Generate and Edit (including protected region edits), 1K–4K and 1 image per call; fal-only modes, 8K, multiple images, transparent background and video/PDF inputs are rejected before submission. Hosted web does not expose this provider. See [desktop setup](desktop.md#gemini-subscription-with-antigravity-cli).
+
+**Nano Banana 3** (fal.ai, `FAL_KEY`) runs across seven specialized endpoints:
 
 | Mode | fal.ai endpoint | Primary inputs & outputs |
 | --- | --- | --- |

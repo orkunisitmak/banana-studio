@@ -3,11 +3,19 @@ import { imageReferenceError } from './imageReferences';
 import { getImageOperation, resolveImageOperation } from './imageOperation';
 import { validateImageGenerationReferences } from './imagePrompting';
 import { NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3';
+import { getAntigravityNanoBanana3Error } from './antigravityNanoBanana3';
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, isOpenAIImageModel, getOpenAIImageOutputError, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage';
 
 /** Validate the exact image draft before paying for a generation or a text preparation call. */
 export function resolveImageDraft(draft: GenerationConfig, preparingIdeas = false): GenerationConfig {
   const resolved = resolveImageOperation(draft);
+  if (resolved.imageModel === NANO_BANANA_3_MODEL && resolved.imageProvider === 'antigravity') {
+    const error = getAntigravityNanoBanana3Error(normalizeNanoBanana3Options(resolved.nanoBanana3Options, resolved), {
+      videoUrl: resolved.nanoBanana3Options?.videoUrl,
+      pdfUrl: resolved.nanoBanana3Options?.pdfUrl,
+    });
+    if (error) throw new Error(error);
+  }
   const referenceError = imageReferenceError(resolved.imageModel, resolved.referenceImages);
   if (referenceError) throw new Error(referenceError);
   validateImageGenerationReferences(resolved, preparingIdeas);

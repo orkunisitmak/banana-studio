@@ -269,7 +269,7 @@ export interface ReferenceAudio {
 export interface VideoCost {
   credits?: number;
   usd: number;
-  source?: 'provider_actual' | 'provider_reserved' | 'provider_usage' | 'published_estimate';
+  source?: 'provider_actual' | 'provider_reserved' | 'provider_usage' | 'published_estimate' | 'subscription';
 }
 
 // EvoLink's public price cards express roughly 68 credits as $1. Provider

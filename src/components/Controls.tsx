@@ -60,6 +60,7 @@ import {
   type NanoBanana3Mode,
   type NanoBanana3Options,
 } from '../lib/images/nanoBanana3';
+import { getAntigravityNanoBanana3Error } from '../lib/images/antigravityNanoBanana3';
 import { EVO_H3_MODEL } from '../lib/video/evoH3Max';
 import { EVO_H3_ACTIONS, EvoH3MaxSettings, getEvoH3Limits, selectEvoH3Max } from './EvoH3MaxSettings';
 import { MAGI2_LIMITS, MAGI2_MODEL } from '../lib/video/magi2';
@@ -1772,7 +1773,8 @@ export const Controls: React.FC<ControlsProps> = ({
   // Brainstorm writes the actual per-idea prompts; an image-only concept is valid there.
   const referenceError = config.mode === 'image' ? imageReferenceError(config.imageModel, config.referenceImages) : null;
   const seedreamError = isSeedream ? getSeedreamDraftError(config.seedreamOptions, config.prompt, config.referenceImages, isBrainstormActive) : null;
-  const nanoBanana3Error = isNanoBanana3 ? getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive) : null;
+  const nanoBanana3Error = isNanoBanana3 ? (providerRoute.provider === 'antigravity' ? getAntigravityNanoBanana3Error(nb3, { videoUrl: nb3.videoUrl, pdfUrl: nb3.pdfUrl }) : null)
+    || getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive) : null;
   const hasBrainstormInput = brainstormCategory === 'simple' || config.youtubeSource
     ? Boolean(config.prompt.trim() || config.referenceImages.length) : config.referenceImages.length > 0;
   const handleBrainstorm = async () => {

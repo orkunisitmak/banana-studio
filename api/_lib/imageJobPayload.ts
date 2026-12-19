@@ -13,6 +13,7 @@ import {
   normalizeNanoBanana3Options,
 } from '../../src/lib/images/nanoBanana3.js';
 import { getSunburstEditIntent, prepareNanoBanana3Generation, prepareSunburstGeneration, supportsWholeImageEdit } from '../../src/lib/images/imagePrompting.js';
+import { getAntigravityNanoBanana3Error } from '../../src/lib/images/antigravityNanoBanana3.js';
 import { copyEditRegion, isValidEditRegion } from '../../src/lib/images/imageEditRegion.js';
 import { normalizePromptPreparation } from '../../src/lib/prompts/promptPreparation.js';
 import { normalizeYouTubeSource } from '../../src/lib/youtube/youtubeSource.js';
@@ -44,6 +45,10 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   const seedreamOptions = seedream ? { ...DEFAULT_SEEDREAM_OPTIONS, ...body.seedreamOptions } : undefined;
   const nanoBanana3Options = nb3 ? normalizeNanoBanana3Options(body.nanoBanana3Options, body) : undefined;
   const nb3PromptOptional = nb3 && (nanoBanana3Options!.mode === 'layer-decomposition' || nanoBanana3Options!.mode === 'dense-perception' || nanoBanana3Options!.mode === 'segment');
+  if (nb3 && body.provider === 'antigravity') {
+    const routeError = getAntigravityNanoBanana3Error(nanoBanana3Options);
+    if (routeError) invalid(routeError);
+  }
   const maxPromptLength = nb3 ? 50000 : 32000;
   if (typeof body.prompt !== 'string' || (!body.prompt.trim() && seedreamOptions?.mode !== 'layerize' && !nb3PromptOptional) || body.prompt.length > maxPromptLength) {
     invalid(`A prompt of up to ${maxPromptLength.toLocaleString('en-US')} characters is required except for layer extraction.`);
@@ -52,6 +57,10 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   if (body.options != null && (typeof body.options !== 'object' || Array.isArray(body.options))) invalid('Invalid image options.');
   let provider;
   try { provider = chooseProvider(body.model, body.provider); } catch (error) { return invalid((error as Error).message); }
+  if (nb3 && provider === 'antigravity') {
+    const routeError = getAntigravityNanoBanana3Error(nanoBanana3Options);
+    if (routeError) invalid(routeError);
+  }
   const options = getOpenAIImageOptions(isOpenAIImageModel(body.model) ? body.options : undefined, body.model);
   const optionError = validateOpenAIImageOptions(options, body.model) || validateOpenAIImageSize(getOpenAIImageSize({ ...body, openaiImageOptions: options }), options.outputFormat);
   if (optionError) invalid(optionError);

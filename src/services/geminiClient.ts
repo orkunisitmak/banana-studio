@@ -172,7 +172,8 @@ const routeTextContent = async (request: GenerateContentRequest, options?: TextT
     usageContext: request.usageContext || { action: 'enhance' as const, prompt: footage ? '[youtube-video-brief]' : '[text-task]' },
   };
   const openAIModel = isOpenAITextModel(request.model);
-  const endpoint = isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
+  const endpoint = provider === 'antigravity' ? '/api/antigravity-text-generate'
+    : isGeminiTextModel(request.model) ? GEMINI_ENDPOINT
     : provider === 'anthropic' ? '/api/anthropic-text-generate'
     : openAIModel && (provider === 'openai' || provider === 'evolink') ? '/api/openai-text-generate'
     : openAIModel || request.model === OPENROUTER_TEXT_MODEL ? '/api/openrouter-text-generate' : GEMINI_ENDPOINT;

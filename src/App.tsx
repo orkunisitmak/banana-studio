@@ -18,6 +18,8 @@ import { getOpenAIImageOptions, getOpenAIImageSize, isOpenAIImageModel, isStored
 import { brainstormImageCount } from './lib/brainstorm/brainstormLabels';
 import { createBrainstormBatch, type BrainstormGenerationRequest, type BrainstormBatchState } from './lib/brainstorm/brainstormGeneration';
 import { BrainstormSampleReview } from './components/BrainstormSampleReview';
+import { setLocale } from './lib/i18n';
+import { useLocale } from './lib/i18n/useLocale';
 import { getImageCostHistory } from './services/imageCostHistory';
 import type { ImageCostSample } from './lib/images/imageCostPreview';
 import { FalImageTaskFailedError, pollImageTask, resumeGptImage2Task } from './services/falImageService';
@@ -123,6 +125,7 @@ const AuthorizedWorkspace: React.FC<{
   userProfile: UserProfile | null;
   onSignOut: () => Promise<void>;
 }> = ({ userId, userProfile, onSignOut }) => {
+  const locale = useLocale();
   useEffect(() => startTextPreferencesSync(userId), [userId]);
   const isAuthenticated = true;
   const workspaceActive = useRef(true);
@@ -1992,7 +1995,7 @@ const AuthorizedWorkspace: React.FC<{
   return (
     <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
 
-      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
+      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} locale={locale} onLocaleChange={setLocale} />
       {/* Admin Panel */}
       {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
         isOpen={isAdminPanelOpen}
@@ -2040,6 +2043,8 @@ const AuthorizedWorkspace: React.FC<{
         onOpenAdmin={() => setIsAdminPanelOpen(true)}
         onOpenAiSettings={() => setIsAiSettingsOpen(true)}
         spendingStatus={spendingStatus}
+        locale={locale}
+        onLocaleChange={setLocale}
         galleryOwner={adminGalleryUser}
         isReadOnly={!!adminGalleryUser}
         isGalleryLoading={adminGalleryUser ? isAdminGalleryLoading : isInitialGalleryLoading}

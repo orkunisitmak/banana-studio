@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
 import { calculateOpenAITextCost, DEFAULT_OPENAI_REASONING, getOpenAITextModelLabel, isOpenAIReasoningEffort, isOpenAITextModel } from '../src/lib/prompts/openaiText.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
+import { resolveRequestLocale, translate, type Locale } from '../src/lib/i18n/locale.js';
 import { startOpenAIRequest, startPaidRequest, openAIErrorMessage } from './_lib/openaiGuard.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { chatContent, evoReferenceUrl, routedChatError, vendorCost } from './_lib/textRouting.js';
@@ -15,42 +16,44 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   applyCors(res);
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  let locale: Locale = resolveRequestLocale(req, undefined, 'en');
+  if (req.method !== 'POST') return res.status(405).json({ error: translate(locale, 'server.methodNotAllowed') });
   const started = Date.now();
   const auth = createTaskDeadline(15_000);
   const user = await requireUser(req, res, auth.signal).finally(() => auth.dispose());
   if (!user) return;
   let body: any;
   try { body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body; }
-  catch { return res.status(400).json({ error: 'Invalid JSON body' }); }
+  catch { return res.status(400).json({ error: translate(locale, 'server.invalidJson') }); }
+  locale = resolveRequestLocale(req, body?.locale, 'en');
   const parts = body?.contents?.parts;
   const usageContext = body?.usageContext;
   const model: unknown = body?.model;
-  if (!isOpenAITextModel(model)) return res.status(400).json({ error: 'Unsupported text model' });
+  if (!isOpenAITextModel(model)) return res.status(400).json({ error: translate(locale, 'server.text.unsupportedModel') });
   const modelLabel = getOpenAITextModelLabel(model);
   const reasoningEffort = body.reasoningEffort ?? DEFAULT_OPENAI_REASONING;
-  if (!isOpenAIReasoningEffort(reasoningEffort)) return res.status(400).json({ error: `Unsupported ${modelLabel} reasoning effort.` });
+  if (!isOpenAIReasoningEffort(reasoningEffort)) return res.status(400).json({ error: translate(locale, 'server.text.reasoningUnsupported', { model: modelLabel }) });
   if (!Array.isArray(parts) || !parts.length || parts.length > 256 || !parts.some(part => typeof part?.text === 'string' && part.text.trim())) {
-    return res.status(400).json({ error: 'Provide text and optional image references.' });
+    return res.status(400).json({ error: translate(locale, 'server.text.provideInput') });
   }
   if (!ACTIONS.includes(usageContext?.action) || typeof usageContext?.prompt !== 'string') {
-    return res.status(400).json({ error: 'Invalid text feature.' });
+    return res.status(400).json({ error: translate(locale, 'server.text.invalidFeature') });
   }
   if (body.brainstormFormat != null && (body.brainstormFormat !== 'wardrobe' || usageContext.action !== 'brainstorm')) {
-    return res.status(400).json({ error: 'Invalid Brainstorm output format.' });
+    return res.status(400).json({ error: translate(locale, 'server.text.invalidBrainstormFormat') });
   }
-  if (body.brainstormCount != null && (usageContext.action !== 'brainstorm' || !isBrainstormCount(body.brainstormCount))) return res.status(400).json({ error: 'Invalid Brainstorm idea count.' });
+  if (body.brainstormCount != null && (usageContext.action !== 'brainstorm' || !isBrainstormCount(body.brainstormCount))) return res.status(400).json({ error: translate(locale, 'server.text.invalidBrainstormCount') });
   const wardrobeFormat = body.brainstormFormat === 'wardrobe';
-  if (body.outputFormat != null && (body.outputFormat !== 'youtube_analysis' || usageContext.action !== 'enhance' || body.brainstormFormat != null)) return res.status(400).json({ error: 'Invalid analysis output format.' });
+  if (body.outputFormat != null && (body.outputFormat !== 'youtube_analysis' || usageContext.action !== 'enhance' || body.brainstormFormat != null)) return res.status(400).json({ error: translate(locale, 'server.text.invalidAnalysisFormat') });
   const analysisFormat = body.outputFormat === 'youtube_analysis';
-  if (Buffer.byteLength(JSON.stringify(parts), 'utf8') > 4_100_000) return res.status(413).json({ error: 'Reference images are too large. Use fewer or smaller images.' });
+  if (Buffer.byteLength(JSON.stringify(parts), 'utf8') > 4_100_000) return res.status(413).json({ error: translate(locale, 'server.text.referencesTooLarge') });
   const references = chatContent(parts);
   if (!references) return res.status(400).json({ error: 'Unsupported reference content. Use text or JPEG, PNG, WebP images.' });
   const vendor = await admitProvider(req, res, model, body.provider);
   if (!vendor) return;
-  if (vendor !== 'openai' && vendor !== 'evolink') return res.status(409).json({ error: 'This provider requires the chat endpoint.' });
+  if (vendor !== 'openai' && vendor !== 'evolink') return res.status(409).json({ error: translate(locale, 'server.text.providerRequiresChat') });
   const key = process.env[PROVIDER_KEYS[vendor]]?.trim();
-  if (!key) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
+  if (!key) return res.status(503).json({ error: translate(locale, 'server.provider.configureKey', { provider: vendor }) });
   const guard = vendor === 'openai' ? await startOpenAIRequest(req, res, user, 'text') : await startPaidRequest(req, res, user, 'text', vendor);
   if (!guard) return;
   let providerRequestId: string | null = null;
@@ -130,20 +133,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.warn(`Could not confirm ${modelLabel} text usage recording`);
     } finally { accounting.dispose(); }
 
-    if (data?.status !== 'completed') return fail(502, `${modelLabel} yanıtı tamamlanamadı. İsteği kısaltıp yeniden dene.`);
+    if (data?.status !== 'completed') return fail(502, translate(locale, 'server.text.modelIncomplete', { model: modelLabel }));
     const output = (Array.isArray(data.output) ? data.output : [])
       .filter((item: any) => item?.type === 'message' && item.role === 'assistant')
       .flatMap((item: any) => Array.isArray(item.content) ? item.content : []);
     const refusal = output.find((item: any) => item?.type === 'refusal');
-    if (refusal) return fail(422, `${modelLabel} bu isteği yanıtlayamadı.`);
+    if (refusal) return fail(422, translate(locale, 'server.text.modelRefused', { model: modelLabel }));
     let text = output.filter((item: any) => item?.type === 'output_text' && typeof item.text === 'string').map((item: any) => item.text).join('\n');
-    if (!text.trim()) return fail(502, `${modelLabel} boş yanıt döndürdü. Yeniden dene.`);
+    if (!text.trim()) return fail(502, translate(locale, 'server.text.modelEmpty', { model: modelLabel }));
     if (usageContext.action === 'brainstorm') {
       // Keep the browser's existing array contract while enforcing provider-side
       // structure. A clarification or prose response must never become an idea.
       const normalized = normalizeBrainstormOutput(text, wardrobeFormat, body.brainstormCount);
       if (!normalized) {
-        return fail(502, `${modelLabel} fikirleri beklenen biçimde döndürmedi. Yeniden dene.`);
+        return fail(502, translate(locale, 'server.text.modelBrainstormFormat', { model: modelLabel }));
       }
       // Missing wardrobe is recoverable in the client. Keep otherwise usable
       // scenes and metadata intact; do not convert objects to strings.
@@ -158,7 +161,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: any) {
     const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     return fail(timeout ? 504 : 502, timeout
-      ? `${modelLabel} yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.`
+      ? translate(locale, 'server.text.modelTimeout', { model: modelLabel })
       : vendor === 'openai' ? openAIErrorMessage(undefined, undefined, true) : routedChatError(vendor));
   } finally {
     provider.dispose(); clearInterval(heartbeat); res.off?.('close', close);

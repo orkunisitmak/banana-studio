@@ -1,5 +1,6 @@
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
 import { supabase } from './authService';
+import { t } from '../lib/i18n/locale';
 
 // Cache factual video research, never cast assignments or creative prompts.
 // Bump the version when the model, extraction prompt or coverage rules change.
@@ -47,7 +48,7 @@ const writeEntry = (entry: Entry) => {
 };
 
 const currentOwner = async (signal: AbortSignal, timeout = 15_000): Promise<string | undefined> => {
-  const task = createTaskDeadline(timeout, signal, 'Oturum doğrulanamadı. Sayfayı yenileyip yeniden dene.');
+  const task = createTaskDeadline(timeout, signal, t('error.session.verificationFailed'));
   try {
     const { data, error } = await waitForTask(supabase.auth.getSession(), task.signal);
     task.signal.throwIfAborted();

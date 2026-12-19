@@ -1,4 +1,5 @@
 import { selectProvider } from './providerRouting';
+import { localeHeaders, t } from '../lib/i18n/locale';
 import { videoProviderName } from '../lib/video/videoProviderName';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
 import type { AIProvider, StoredAIProvider } from '../lib/providers';
@@ -105,7 +106,7 @@ const retryAfterMs = (response: Response): number => {
 };
 
 const serverAuthHeaders = (token?: string): Record<string, string> => {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...localeHeaders() };
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 };
@@ -792,7 +793,7 @@ export const prepareSeedanceReferenceGenerationPrompt = (
 // images rather than numbered media references, so no @ marker survives.
 const findPersonGroup = (refs: ReferenceImage[], id: number) => {
   const group = getPersonGroups(refs).find(person => person.id === id);
-  if (!group) throw new Error(`Person ${id} için ekli referans yok.`);
+  if (!group) throw new Error(t('error.runway.personMissing', { id }));
   return group;
 };
 

@@ -5,6 +5,7 @@ import { selectProvider } from './providerRouting';
 import { GEMINI_TEXT_MODEL, isGeminiTextModel, type TextModelId } from '../types';
 import { OPENROUTER_TEXT_MODEL } from '../lib/prompts/openrouterText';
 import { hasYouTubeFootage } from '../lib/prompts/youtubeFootage';
+import { localeHeaders, t } from '../lib/i18n/locale';
 
 export type TextTaskStage = 'preparing' | 'connecting' | 'generating' | 'finishing';
 export interface TextTaskOptions {
@@ -57,8 +58,8 @@ const GEMINI_ENDPOINT = '/api/gemini-generate';
 const STATUS_ENDPOINT = '/api/gemini-status';
 
 const getAuthHeaders = async (signal: AbortSignal, onIdentity?: (userId: string | undefined) => void): Promise<Record<string, string>> => {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const auth = createTaskDeadline(15_000, signal, 'Oturum doğrulanamadı. Sayfayı yenileyip yeniden dene.');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...localeHeaders() };
+  const auth = createTaskDeadline(15_000, signal, t('error.session.verificationFailed'));
   try {
     const { data } = await waitForTask(supabase.auth.getSession(), auth.signal);
     const token = data?.session?.access_token;
@@ -89,7 +90,7 @@ const generateContent = async (
   const reportStage = (stage: TextTaskStage) => {
     if (lastStage !== stage) { lastStage = stage; options.onStage?.(stage); }
   };
-  const task = createTaskDeadline(285_000, options.signal, 'Model yanıt süresi aşıldı. İstek otomatik olarak tekrarlanmadı.');
+  const task = createTaskDeadline(285_000, options.signal, t('error.model.responseTimeout'));
   // iOS may suspend both timers and stream reads in the background. Enforce
   // the same wall-clock deadline on return, including Enhance (which has no
   // Brainstorm batch owner), without submitting another provider request.
@@ -104,11 +105,11 @@ const generateContent = async (
     let initiatingUserId: string | undefined;
     const headers = await getAuthHeaders(task.signal, userId => { initiatingUserId = userId; });
     const requireSameSession = async () => {
-      const auth = createTaskDeadline(15_000, task.signal, 'Oturum doğrulanamadı. Sayfayı yenileyip yeniden dene.');
+      const auth = createTaskDeadline(15_000, task.signal, t('error.session.verificationFailed'));
       try {
         const { data: { session } } = await waitForTask(supabase.auth.getSession(), auth.signal);
         ensureActive();
-        if (session?.user?.id !== initiatingUserId) throw new Error('Oturum değişti. Devam etmek için yeniden giriş yap.');
+        if (session?.user?.id !== initiatingUserId) throw new Error(t('error.session.changed'));
       } finally { auth.dispose(); }
     };
     headers.Accept = 'application/x-ndjson';
@@ -119,7 +120,7 @@ const generateContent = async (
     ensureActive();
     if (!res.ok) throw new Error(await waitForTask(extractError(res), task.signal));
     if (res.headers?.get('content-type')?.includes('application/x-ndjson')) {
-      if (!res.body) throw new Error('Model bağlantısı kapandı. İstek otomatik olarak tekrarlanmadı.');
+      if (!res.body) throw new Error(t('error.model.connectionClosed'));
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -142,7 +143,7 @@ const generateContent = async (
             }
             if (event.type === 'status' && ['generating', 'finishing'].includes(event.stage)) reportStage(event.stage);
           }
-          if (done) throw new Error('Model bağlantısı yanıt tamamlanmadan kapandı. İstek otomatik olarak tekrarlanmadı.');
+          if (done) throw new Error(t('error.model.connectionTruncated'));
         }
       } finally { void reader.cancel().catch(() => {}); }
     }

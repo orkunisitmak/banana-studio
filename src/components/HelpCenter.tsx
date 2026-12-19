@@ -20,6 +20,7 @@ import {
 import { HAPPY_WAN_MODE_LABELS } from '../lib/video/happyWan';
 import { HAPPY_WAN_PROMPT_EXAMPLES } from '../lib/video/happyWanPromptGuide';
 import { MUSE_VIDEO_2_MODE_LABELS } from '../lib/video/museVideo2';
+import { t, type TranslationKey } from '../lib/i18n/locale';
 
 const MUSE_PROMPT_EXAMPLES = [
   {
@@ -58,17 +59,17 @@ type HelpSectionId = 'start' | 'references' | 'images' | 'videos' | 'models' | '
 
 const NAV_ITEMS: Array<{
   id: HelpSectionId;
-  label: string;
-  shortLabel: string;
+  labelKey: TranslationKey;
+  shortLabelKey: TranslationKey;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'start', label: 'Hızlı başlangıç', shortLabel: 'Başlangıç', icon: Rocket },
-  { id: 'references', label: 'Referanslar nasıl çalışır?', shortLabel: 'Referanslar', icon: Link2 },
-  { id: 'images', label: 'Görsel üretimi ve edit', shortLabel: 'Görsel', icon: ImageIcon },
-  { id: 'videos', label: 'Video üretimi ve edit', shortLabel: 'Video', icon: Video },
-  { id: 'models', label: 'Doğru modeli seç', shortLabel: 'Modeller', icon: ListChecks },
-  { id: 'prompts', label: 'Prompt ve Enhance', shortLabel: 'Prompt', icon: WandSparkles },
-  { id: 'troubleshooting', label: 'Sorun çözme', shortLabel: 'Sorunlar', icon: AlertTriangle },
+  { id: 'start', labelKey: 'help.nav.start', shortLabelKey: 'help.nav.startShort', icon: Rocket },
+  { id: 'references', labelKey: 'help.nav.references', shortLabelKey: 'help.nav.referencesShort', icon: Link2 },
+  { id: 'images', labelKey: 'help.nav.images', shortLabelKey: 'help.nav.imagesShort', icon: ImageIcon },
+  { id: 'videos', labelKey: 'help.nav.videos', shortLabelKey: 'help.nav.videosShort', icon: Video },
+  { id: 'models', labelKey: 'help.nav.models', shortLabelKey: 'help.nav.modelsShort', icon: ListChecks },
+  { id: 'prompts', labelKey: 'help.nav.prompts', shortLabelKey: 'help.nav.promptsShort', icon: WandSparkles },
+  { id: 'troubleshooting', labelKey: 'help.nav.troubleshooting', shortLabelKey: 'help.nav.troubleshootingShort', icon: AlertTriangle },
 ];
 
 const CodeTag: React.FC<{ children: React.ReactNode; tone?: 'violet' | 'amber' | 'cyan' | 'green' }> = ({ children, tone = 'violet' }) => {
@@ -151,14 +152,14 @@ const PromptExample: React.FC<{ label: string; children: React.ReactNode; result
             aria-label={`Copy ${label}`}
           >
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copied ? 'Kopyalandı' : 'Kopyala'}
+            {copied ? t('help.copied') : t('help.copy')}
           </button>
         )}
       </div>
       <div className="whitespace-pre-wrap px-4 py-4 font-mono text-xs leading-6 text-gray-300 sm:text-[13px]">{children}</div>
       {result && (
         <div className="border-t border-white/[0.07] bg-black/10 px-4 py-3 text-xs leading-5 text-gray-500">
-          <span className="font-semibold text-gray-400">Neden iyi?</span> {result}
+          <span className="font-semibold text-gray-400">{t('help.whyGood')}</span> {result}
         </div>
       )}
     </div>
@@ -229,15 +230,15 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
           <div className="flex min-w-0 items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-500/15 text-violet-300"><CircleQuestionMark className="h-5 w-5" /></div>
             <div className="min-w-0">
-              <h1 id="help-center-title" className="truncate text-base font-bold text-white sm:text-lg">Help Center</h1>
-              <p className="hidden text-xs text-gray-500 sm:block">Kısa fikrini Brainstorm ve Enhance ile üretime hazırla</p>
+              <h1 id="help-center-title" className="truncate text-base font-bold text-white sm:text-lg">{t('help.title')}</h1>
+              <p className="hidden text-xs text-gray-500 sm:block">{t('help.subtitle')}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
             <div className="hidden items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/[0.07] px-3 py-1.5 text-[11px] font-medium text-emerald-300 md:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />7 konu · Görsel + Video
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{t('help.topics')}
             </div>
-            <button ref={closeButtonRef} onClick={onClose} className="grid h-10 w-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-gray-400 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white focus:outline-none focus:ring-2 focus:ring-violet-500" aria-label="Yardım merkezini kapat" title="Kapat (Esc)">
+            <button ref={closeButtonRef} onClick={onClose} className="grid h-10 w-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-gray-400 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white focus:outline-none focus:ring-2 focus:ring-violet-500" aria-label={t('help.close')} title={t('help.closeTitle')}>
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -247,11 +248,11 @@ export const HelpCenter: React.FC<HelpCenterProps> = ({ open, onClose }) => {
           <aside className="shrink-0 border-b border-white/[0.08] bg-[#0b1016] lg:w-72 lg:border-b-0 lg:border-r">
             <div className="custom-scrollbar flex gap-2 overflow-x-auto p-3 lg:block lg:h-full lg:space-y-1 lg:overflow-y-auto lg:p-4">
               <div className="mb-3 hidden px-3 pt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-gray-600 lg:block">Konular</div>
-              {NAV_ITEMS.map(({ id, label, shortLabel, icon: Icon }) => (
+              {NAV_ITEMS.map(({ id, labelKey, shortLabelKey, icon: Icon }) => (
                 <button key={id} onClick={() => goToSection(id)} aria-current={activeSection === id ? 'page' : undefined} className={`flex h-10 shrink-0 items-center gap-2.5 rounded-xl border px-3 text-xs font-semibold transition-colors lg:w-full ${activeSection === id ? 'border-violet-500/30 bg-violet-500/15 text-violet-200' : 'border-white/[0.07] bg-white/[0.02] text-gray-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-white lg:border-transparent lg:bg-transparent'}`}>
                   <Icon className="h-4 w-4 shrink-0" />
-                  <span className="lg:hidden">{shortLabel}</span>
-                  <span className="hidden text-left lg:block">{label}</span>
+                  <span className="lg:hidden">{t(shortLabelKey)}</span>
+                  <span className="hidden text-left lg:block">{t(labelKey)}</span>
                 </button>
               ))}
               <div className="mt-6 hidden rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 lg:block">

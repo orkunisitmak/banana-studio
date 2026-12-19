@@ -51,6 +51,8 @@ import { fetchMediaBlob, originalDownloadExtension, shouldOpenDownloadFallback }
 import { galleryCardLabel, handleCardActivationKey } from '../lib/gallery/cardKeyboard';
 import { getGalleryAspectRatio, getGalleryCardStyle, getGallerySwipeDirection, isGalleryDismissSwipe, getNavigableGalleryMedia, type GallerySwipeStart } from './galleryPresentation';
 import { GALLERY_DRAG_TYPE, GALLERY_DRAG_ID, GALLERY_DRAG_MEDIA_IDS, getDraggedMediaIds, readGalleryDragPayload, getMediaIdsForMove, canMoveGalleryFolder, type GalleryDragPayload } from './galleryDragDrop';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { t, type Locale } from '../lib/i18n/locale';
 
 const GalleryImageEditor = React.lazy(() => import('./GalleryImageEditor').then(module => ({ default: module.GalleryImageEditor })));
 const ImageCompareDialog = React.lazy(() => import('./ImageCompareDialog').then(module => ({ default: module.ImageCompareDialog })));
@@ -129,6 +131,8 @@ interface GalleryProps {
   onOpenAdmin?: () => void;
   onOpenAiSettings?: () => void;
   spendingStatus?: SpendingStatus | null;
+  locale?: Locale;
+  onLocaleChange?: (locale: Locale) => void;
   galleryOwner?: AdminUserSummary | null;
   isReadOnly?: boolean;
   isGalleryLoading?: boolean;
@@ -876,6 +880,8 @@ export const Gallery: React.FC<GalleryProps> = ({
   onOpenAdmin,
   onOpenAiSettings,
   spendingStatus = null,
+  locale,
+  onLocaleChange,
   galleryOwner = null,
   isReadOnly = false,
   isGalleryLoading = false,
@@ -2495,9 +2501,13 @@ export const Gallery: React.FC<GalleryProps> = ({
                 className="hidden h-9 items-center gap-1.5 rounded-xl border border-violet-400/20 bg-violet-500/10 px-2.5 text-xs font-medium text-violet-300 transition-colors hover:bg-violet-500/20 lg:flex"
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                <span>Provider keys</span>
+                <span>{t('nav.providerKeys', undefined, 'Provider keys')}</span>
               </button>
             )}
+
+            <div className="hidden lg:block">
+              <LanguageSwitcher locale={locale} onChange={onLocaleChange} compact />
+            </div>
 
             {onOpenAiSettings && (
               <button
@@ -2578,7 +2588,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   <div className="px-4 py-3 bg-gray-900/50 border-b border-gray-800 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Bell className="w-4 h-4 text-violet-400" />
-                      <span className="text-sm font-semibold text-white">Notifications</span>
+                      <span className="text-sm font-semibold text-white">{t('gallery.notifications')}</span>
                       <span className="text-xs text-gray-500">({toasts.length})</span>
                     </div>
                     {toasts.some(toast => toast.type !== 'loading') && onDismissAllToasts && (
@@ -2596,8 +2606,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                     {toasts.length === 0 ? (
                       <div className="p-8 text-center">
                         <Bell className="w-10 h-10 text-gray-700 mx-auto mb-3" />
-                        <p className="text-sm text-gray-500">No notifications</p>
-                        <p className="text-xs text-gray-600 mt-1">Generation updates will appear here</p>
+                        <p className="text-sm text-gray-500">{t('gallery.noNotifications')}</p>
+                        <p className="text-xs text-gray-600 mt-1">{t('gallery.generationUpdates')}</p>
                       </div>
                     ) : (
                       <div className="p-2 space-y-2">
@@ -2741,6 +2751,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                       </button>
                     )}
 
+                    {/* Language */}
+                    <div className="border-b border-white/[0.07] px-3.5 py-2.5">
+                      <LanguageSwitcher locale={locale} onChange={onLocaleChange} />
+                    </div>
+
                     {/* Workspace Actions */}
                     <div className="space-y-0.5 p-1.5">
                       {onOpenAiSettings && (
@@ -2753,7 +2768,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                         >
                           <Settings className="h-4 w-4 text-gray-400" />
-                          <span>AI settings</span>
+                          <span>{t('nav.aiSettings', undefined, 'AI settings')}</span>
                         </button>
                       )}
                       {isLocalWorkspace() && (
@@ -2766,7 +2781,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
                         >
                           <KeyRound className="h-4 w-4" />
-                          <span>Provider keys</span>
+                          <span>{t('nav.providerKeys', undefined, 'Provider keys')}</span>
                         </button>
                       )}
                       {!isLocalWorkspace() && userProfile?.role === 'admin' && onOpenAdmin && (
@@ -2779,7 +2794,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
                         >
                           <ShieldCheck className="h-4 w-4" />
-                          <span>Workspace admin</span>
+                          <span>{t('nav.workspaceAdmin', undefined, 'Workspace admin')}</span>
                         </button>
                       )}
                       <button
@@ -2791,7 +2806,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-gray-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
                         <CircleQuestionMark className="h-4 w-4 text-gray-400" />
-                        <span>Help Center</span>
+                        <span>{t('nav.helpCenter', undefined, 'Help Center')}</span>
                       </button>
                     </div>
 
@@ -3489,10 +3504,10 @@ export const Gallery: React.FC<GalleryProps> = ({
             onClick={() => setSelectedMediaId(null)}
           >
             <div data-gallery-viewer-toolbar className={`${isEditingSelectedMedia ? 'mb-3 flex w-full shrink-0 justify-end' : 'absolute right-4 top-4 z-50 flex'} items-center gap-2`}>
-              <button ref={detailsToggleRef} type="button" data-gallery-details-toggle aria-label={isDetailsVisible ? 'Hide details' : 'Show details'} aria-expanded={isDetailsVisible} aria-controls="gallery-details-pane" aria-keyshortcuts="Shift+B" title={`${isDetailsVisible ? 'Hide' : 'Show'} details (Shift+B)`}
+              <button ref={detailsToggleRef} type="button" data-gallery-details-toggle aria-label={isDetailsVisible ? t('gallery.hideDetails') : t('gallery.showDetails')} aria-expanded={isDetailsVisible} aria-controls="gallery-details-pane" aria-keyshortcuts="Shift+B" title={`${isDetailsVisible ? t('gallery.hideDetails') : t('gallery.showDetails')} (Shift+B)`}
                 onClick={event => { event.stopPropagation(); setIsDetailsVisible(visible => !visible); }}
                 className="flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/60 px-3 text-xs font-medium text-gray-200 backdrop-blur-sm transition-colors hover:bg-gray-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50">
-                {isDetailsVisible ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}Details
+                {isDetailsVisible ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}{t('gallery.details')}
               </button>
               <button type="button" className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-black/60 text-gray-300 backdrop-blur-sm transition-colors hover:bg-gray-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50" aria-label="Close image viewer" title="Close viewer (Esc)" onClick={event => { event.stopPropagation(); setSelectedMediaId(null); }}><X className="h-5 w-5" /></button>
             </div>
@@ -3585,7 +3600,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
           <div id="gallery-details-pane" data-gallery-details-pane hidden={!isDetailsVisible} className={`w-full md:w-[400px] bg-[#161b22] border-l border-gray-800 ${isDetailsVisible ? 'flex' : 'hidden'} flex-col min-h-[50vh] md:h-full shrink-0 shadow-2xl`}>
             <div className="flex items-center justify-between p-6 border-b border-gray-800">
-              <h3 className="text-sm font-semibold text-white">{isEditingSelectedMedia ? 'Source details' : 'Details'}</h3>
+              <h3 className="text-sm font-semibold text-white">{isEditingSelectedMedia ? t('gallery.sourceDetails') : t('gallery.details')}</h3>
               <button onClick={() => setSelectedMediaId(null)} aria-label="Close details" title="Close details" className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-6">

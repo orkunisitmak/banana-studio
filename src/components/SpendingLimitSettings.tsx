@@ -6,28 +6,29 @@ import {
   formatUsd, loadSpendingStatus, loadWorkspaceSpending, parseLimitInput, saveAccountLimit, saveWorkspaceLimit, spendingShare,
   type AccountLimitMode, type AccountSpending, type SpendingStatus,
 } from '../services/spendingService';
+import { t, type TranslationKey } from '../lib/i18n/locale';
 
-const SOURCE_LABELS: Record<SpendingStatus['source'], string> = {
-  none: 'No limit is set.',
-  workspace: 'Workspace default limit.',
-  account: 'Limit set for this account.',
-  exempt: 'This account is exempt from the workspace limit.',
-  admin: 'Admins are not limited by the workspace default.',
+const SOURCE_LABELS: Record<SpendingStatus['source'], TranslationKey> = {
+  none: 'settings.spending.source.none',
+  workspace: 'settings.spending.source.workspace',
+  account: 'settings.spending.source.account',
+  exempt: 'settings.spending.source.exempt',
+  admin: 'settings.spending.source.admin',
 };
 
 export function SpendingMeter({ status, compact = false }: { status: SpendingStatus; compact?: boolean }) {
   const share = spendingShare(status);
   const blocked = status.blocked || (share != null && share >= 1);
   const tone = share == null ? 'bg-violet-500' : blocked ? 'bg-red-500' : share >= 0.8 ? 'bg-amber-400' : 'bg-emerald-500';
-  const label = status.limitUsd == null ? `${formatUsd(status.spentUsd)} this month` : `${formatUsd(status.spentUsd)} of ${formatUsd(status.limitUsd)} this month`;
+  const label = status.limitUsd == null ? t('settings.spending.thisMonth', { spent: formatUsd(status.spentUsd) }) : t('settings.spending.ofThisMonth', { spent: formatUsd(status.spentUsd), limit: formatUsd(status.limitUsd) });
   const unknown = status.unknownCostRequests;
   const unknownNote = unknown > 0 && (compact
-    ? `Includes ${unknown} estimated`
-    : `Includes ${unknown === 1 ? '1 generation' : `${unknown} generations`} counted at an estimate.`);
+    ? t('settings.spending.includesEstimated', { count: unknown })
+    : unknown === 1 ? t('settings.spending.includesOneEstimated') : t('settings.spending.includesManyEstimated', { count: unknown }));
   return <div className={compact ? 'min-w-0' : 'min-w-0 space-y-1.5'}>
     <p className={`text-xs ${blocked ? 'text-red-300' : 'text-gray-300'}`}>{label}</p>
     {unknownNote && <p className="text-[11px] text-gray-400">{unknownNote}</p>}
-    {share != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={label}
+    {share != null && <div role="meter" aria-label={t('settings.spending.meterLabel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={label}
       className={`${compact ? 'mt-1 h-1 w-24' : 'h-1.5 w-full'} overflow-hidden rounded-full bg-white/10`}>
       <div className={`h-full ${tone}`} style={{ width: `${Math.round(share * 100)}%` }} />
     </div>}
@@ -60,11 +61,11 @@ function LimitForm({ initial, busy, onSave, allowEmpty, label }: { initial: numb
   return <form className="flex min-w-0 items-start gap-2" onSubmit={event => { event.preventDefault(); if (!invalid) onSave(parsed ?? null); }}>
     <label className="min-w-0 flex-1">
       <span className="sr-only">{label}</span>
-      <input inputMode="decimal" value={text} onChange={event => setText(event.target.value)} placeholder={allowEmpty ? 'No limit' : 'Amount in USD'} aria-invalid={invalid}
+      <input inputMode="decimal" value={text} onChange={event => setText(event.target.value)} placeholder={allowEmpty ? t('settings.spending.noLimit') : t('settings.spending.amountUsd')} aria-invalid={invalid}
         className="w-full rounded-lg border border-gray-800 bg-gray-950 px-3 py-2 text-base text-white placeholder:text-gray-600 sm:text-sm focus:border-violet-500 focus:outline-none" />
     </label>
     <button type="submit" disabled={busy || invalid} className="flex shrink-0 items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40">
-      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save
+      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t('common.save')}
     </button>
   </form>;
 }
@@ -78,7 +79,7 @@ function AccountRow({ account, onSaved }: { account: AccountSpending; onSaved: (
   const save = async (limit: number | null) => {
     setBusy(true); setError('');
     try { await saveAccountLimit(account.userId, mode, limit); onSaved(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'The limit could not be saved.'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('settings.spending.saveError')); }
     finally { setBusy(false); }
   };
   const name = account.displayName || account.email || 'Account';
@@ -91,13 +92,13 @@ function AccountRow({ account, onSaved }: { account: AccountSpending; onSaved: (
     <div className="flex min-w-0 flex-wrap items-start gap-2">
       <select value={mode} onChange={event => setMode(event.target.value as AccountLimitMode)} aria-label={`Spending limit for ${name}`}
         className="rounded-lg border border-gray-800 bg-gray-950 px-2 py-2 text-base text-gray-200 sm:text-xs">
-        <option value="inherit">{account.role === 'admin' ? 'Default (unlimited for admins)' : 'Workspace default'}</option>
-        <option value="limit">Custom limit</option>
-        <option value="exempt">No limit</option>
+        <option value="inherit">{account.role === 'admin' ? t('settings.spending.defaultUnlimitedAdmins') : t('settings.spending.workspaceDefault')}</option>
+        <option value="limit">{t('settings.spending.customLimit')}</option>
+        <option value="exempt">{t('settings.spending.noLimit')}</option>
       </select>
       {mode === 'limit'
         ? <div className="min-w-[12rem] flex-1"><LimitForm initial={account.source === 'account' ? account.limitUsd : null} busy={busy} allowEmpty={false} label={`Monthly limit for ${name}`} onSave={save} /></div>
-        : mode !== initialMode && <button type="button" disabled={busy} onClick={() => void save(null)} className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40">Save</button>}
+        : mode !== initialMode && <button type="button" disabled={busy} onClick={() => void save(null)} className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40">{t('common.save')}</button>}
     </div>
     {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
   </li>;
@@ -125,7 +126,7 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
       setStatus(own); setAccounts(list); setError('');
     } catch (cause) {
       if (request !== latest.current) return;
-      setError(cause instanceof Error ? cause.message : 'Spending could not be loaded.');
+      setError(cause instanceof Error ? cause.message : t('settings.spending.loadError'));
     }
   }, [admin, local]);
   useEffect(() => {
@@ -139,25 +140,25 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
     setBusy(true); setError(''); setMessage('');
     try {
       await saveWorkspaceLimit(limit); await reload();
-      setMessage(limit == null ? 'The monthly limit was removed.' : local ? `New generations stop once this month's spend reaches ${formatUsd(limit)}.` : `Members without their own limit stop at ${formatUsd(limit)} a month.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'The limit could not be saved.'); }
+      setMessage(limit == null ? t('settings.spending.limitRemoved') : local ? t('settings.spending.defaultSavedLocal', { amount: formatUsd(limit) }) : t('settings.spending.defaultSavedCloud', { amount: formatUsd(limit) }));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('settings.spending.saveError')); }
     finally { setBusy(false); }
   };
   const editable = local || admin;
   return <fieldset className="mb-6 min-w-0" aria-busy={!status && !error}>
-    <legend className="mb-1 flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-emerald-400" aria-hidden="true" />Monthly spending</legend>
+    <legend className="mb-1 flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-emerald-400" aria-hidden="true" />{t('settings.spending.title')}</legend>
     <p className="mb-4 text-xs text-gray-500">
-      Estimated provider cost of generations this calendar month (UTC). Once the limit is reached, new generations stop; tasks that were already accepted still finish. Providers bill you separately, so their totals can differ slightly.
+      {t('settings.spending.description')}
     </p>
-    {!status && !error && <p role="status" className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</p>}
-    {status && <div className="mb-4 space-y-1"><SpendingMeter status={status} />{!local && <p className="text-xs text-gray-500">{SOURCE_LABELS[status.source]}</p>}</div>}
+    {!status && !error && <p role="status" className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />{t('settings.spending.loading')}</p>}
+    {status && <div className="mb-4 space-y-1"><SpendingMeter status={status} />{!local && <p className="text-xs text-gray-500">{t(SOURCE_LABELS[status.source])}</p>}</div>}
     {status && editable && <div className="mb-4">
-      <p className="mb-2 text-xs font-medium text-gray-300">{local ? 'Monthly budget (USD)' : 'Workspace default per member (USD)'}</p>
-      <LimitForm initial={local ? status.limitUsd : status.workspaceLimitUsd} busy={busy} allowEmpty label={local ? 'Monthly budget in USD' : 'Workspace default monthly limit in USD'} onSave={value => void saveDefault(value)} />
-      <p className="mt-1.5 text-xs text-gray-600">Leave empty for no limit.</p>
+      <p className="mb-2 text-xs font-medium text-gray-300">{local ? t('settings.spending.budget') : t('settings.spending.workspaceLimit')}</p>
+      <LimitForm initial={local ? status.limitUsd : status.workspaceLimitUsd} busy={busy} allowEmpty label={local ? t('settings.spending.budgetLabel') : t('settings.spending.workspaceLimitLabel')} onSave={value => void saveDefault(value)} />
+      <p className="mt-1.5 text-xs text-gray-600">{t('settings.spending.emptyHint')}</p>
     </div>}
     {admin && !local && accounts.length > 0 && <div>
-      <p className="mb-2 text-xs font-medium text-gray-300">Accounts</p>
+      <p className="mb-2 text-xs font-medium text-gray-300">{t('settings.spending.accounts')}</p>
       <ul className="space-y-2">{accounts.map(account => <React.Fragment key={account.userId}><AccountRow account={account} onSaved={() => void reload()} /></React.Fragment>)}</ul>
     </div>}
     {message && <p role="status" className="mt-3 text-xs text-emerald-300">{message}</p>}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2, ShieldAlert, WifiOff } from 'lucide-react';
 import { signInWithGoogle } from '../services/authService';
+import { t } from '../lib/i18n/locale';
 
 export type LoginNotice = 'unauthorized' | 'unavailable' | 'signout-failed';
 
@@ -19,7 +20,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
     try {
       await signInWithGoogle();
     } catch (e: any) {
-      setError(e.message || 'Sign-in failed. Please try again.');
+      setError(e.message || t('login.signInFailed'));
       setIsLoading(false);
     }
   };
@@ -46,7 +47,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
               Banana<span className="text-yellow-400"> Studio</span>
             </h1>
             <p className="text-gray-500 mt-2 text-sm">
-              AI-powered image generation studio
+              {t('login.subtitle')}
             </p>
           </div>
         </div>
@@ -54,10 +55,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
         {/* Sign-in Card */}
         <div className="w-full bg-[#161b22] border border-gray-800 rounded-2xl p-8 shadow-2xl">
           <h2 className="text-lg font-semibold text-white text-center mb-2">
-            Welcome back
+            {t('login.welcome')}
           </h2>
           <p className="text-gray-500 text-sm text-center mb-8">
-            Sign in to access your personal gallery and start creating
+            {t('login.description')}
           </p>
 
           <button
@@ -75,7 +76,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
                 <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
               </svg>
             )}
-            <span>{isLoading ? 'Redirecting...' : 'Continue with Google'}</span>
+            <span>{isLoading ? t('login.redirecting') : t('login.continueGoogle')}</span>
           </button>
 
           {error && (
@@ -88,9 +89,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
             <div role="alert" className="mt-4 p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-start gap-3">
               <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <p className="text-sm font-medium text-amber-400">Access Denied</p>
+                <p className="text-sm font-medium text-amber-400">{t('login.accessDenied')}</p>
                 <p className="text-xs text-amber-400/70 mt-1">
-                  Your account is not authorized. Please contact an administrator to get access.
+                  {t('login.accessDeniedDetail')}
                 </p>
               </div>
             </div>
@@ -100,13 +101,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
             <div role="alert" className="mt-4 p-4 bg-sky-500/10 border border-sky-500/20 rounded-lg flex items-start gap-3">
               <WifiOff className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
               <div>
-                <p className="text-sm font-medium text-sky-400">Can't verify access</p>
+                <p className="text-sm font-medium text-sky-400">{t('login.unavailable')}</p>
                 <p className="text-xs text-sky-400/70 mt-1">
-                  The server could not be reached. Check your connection; we'll retry automatically.
+                  {t('login.unavailableDetail')}
                 </p>
                 {onRetry && (
                   <button onClick={onRetry} className="mt-2 text-xs font-medium text-sky-300 hover:text-sky-200 underline">
-                    Retry now
+                    {t('login.retryNow')}
                   </button>
                 )}
               </div>
@@ -117,12 +118,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
             <div role="alert" className="mt-4 p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-start gap-3">
               <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <p className="text-sm font-medium text-amber-400">Sign-out failed</p>
+                <p className="text-sm font-medium text-amber-400">{t('login.signOutFailed')}</p>
                 <p className="text-xs text-amber-400/70 mt-1">
-                  Your workspace is closed, but the server did not confirm the sign-out. Reload to continue.
+                  {t('login.signOutFailedDetail')}
                 </p>
                 <button onClick={() => window.location.reload()} className="mt-2 text-xs font-medium text-amber-300 hover:text-amber-200 underline">
-                  Reload
+                  {t('login.reload')}
                 </button>
               </div>
             </div>
@@ -131,7 +132,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ notice = null, onRetry
 
         {/* Footer */}
         <p className="text-gray-600 text-xs text-center">
-          Your gallery is accessible only to you and authorized admins
+          {t('login.footer')}
         </p>
       </div>
     </div>

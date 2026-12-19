@@ -1,4 +1,5 @@
 import { BrainstormTextToggle } from './BrainstormTextToggle';
+import { t } from '../lib/i18n/locale';
 import { brainstormSummary } from '../lib/brainstorm/brainstormLabels';
 import { submitOnEnter } from './submitOnEnter';
 import { getReferenceImageLimit, imageReferenceError, toggleWholeImageEditSource } from '../lib/images/imageReferences';
@@ -1420,7 +1421,7 @@ export const Controls: React.FC<ControlsProps> = ({
       const enhancementDraft = latestConfigRef.current;
       if (isMuseVideo2 && (videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading || latestSubmission.current.preferences !== settings.preferences)) return;
       if (enhancementDraft !== config && !(isH3VideoConfig && isH3MetadataOnlyUpdate(config, enhancementDraft))) {
-        setEnhanceError('Enhance sırasında prompt veya ayarlar değişti. Güncel seçimler için yeniden Enhance yap.');
+        setEnhanceError(t('controls.enhance.changed'));
         return;
       }
       if (enhanced) {
@@ -1434,7 +1435,7 @@ export const Controls: React.FC<ControlsProps> = ({
       }
     } catch (e) {
       console.error("Failed to enhance", e);
-      setEnhanceError(e instanceof Error ? e.message : 'Prompt Enhance başarısız oldu. Tekrar dene.');
+      setEnhanceError(e instanceof Error ? e.message : t('controls.enhance.failed'));
     } finally {
       setIsEnhancing(false);
     }
@@ -1781,7 +1782,7 @@ export const Controls: React.FC<ControlsProps> = ({
     if (staged && getBrainstormSampleError(config)) { setBrainstormError(getBrainstormSampleError(config)); return; }
     if (staged && (hasBrainstormSample || isBrainstormPreparing)) return;
     if (staged && (!providerRoute.provider || providerRoute.error)) {
-      setBrainstormError('Önce kullanılabilir bir görsel sağlayıcısı seç.');
+      setBrainstormError(t('controls.brainstorm.noProvider'));
       return;
     }
     const owner = brainstormOwnerRef.current;
@@ -1793,7 +1794,7 @@ export const Controls: React.FC<ControlsProps> = ({
       const pendingPreferences = resolveTextModelPreferences('brainstorm');
       const preferences = pendingPreferences instanceof Promise ? await pendingPreferences : pendingPreferences;
       checkTextSubmission(preferences.model);
-      if (staged && !isCurrent()) throw new Error('Taslak veya seçimler değişti. Güncel seçimlerle yeniden başlat.');
+      if (staged && !isCurrent()) throw new Error(t('controls.brainstorm.draftChanged'));
       resolveImageDraft(config, true);
       const batchId = await onBrainstormGenerate({ settings: config, category: brainstormCategory, ideaCount: brainstormIdeaCount,
         textModel: preferences.model, reasoningEffort: preferences.reasoningEffort, thinkingLevel: preferences.thinkingLevel,
@@ -3679,13 +3680,13 @@ export const Controls: React.FC<ControlsProps> = ({
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               <Lightbulb className="w-4 h-4 text-amber-400" />
-                              <span className="text-sm font-semibold text-white">Brainstorm Ideas</span>
+                              <span className="text-sm font-semibold text-white">{t('controls.brainstorm.title')}</span>
                             </div>
                             <button 
                               onClick={() => {
                                 setIsBrainstormPanelOpen(false);
                               }}
-                              aria-label="Close Brainstorm"
+                              aria-label={t('controls.brainstorm.close')}
                               className="p-1 text-gray-500 hover:text-white rounded transition-colors"
                             >
                               <X className="w-4 h-4" />
@@ -3695,8 +3696,8 @@ export const Controls: React.FC<ControlsProps> = ({
                           {/* Category Selector */}
                           <div className="flex gap-1.5 mt-3 overflow-x-auto no-scrollbar pb-1">
                             {[
-                              { id: 'simple' as BrainstormCategory, label: 'Simple', icon: Sparkles },
-                              { id: 'youtube_thumbnail' as BrainstormCategory, label: 'YouTube', icon: Zap },
+                              { id: 'simple' as BrainstormCategory, label: t('controls.brainstorm.simple'), icon: Sparkles },
+                              { id: 'youtube_thumbnail' as BrainstormCategory, label: t('controls.brainstorm.youtube'), icon: Zap },
                             ].map(cat => (
                               <button
                                 key={cat.id}
@@ -3716,13 +3717,13 @@ export const Controls: React.FC<ControlsProps> = ({
 
                           {/* Idea Count Selector */}
                           <div className="mt-3 flex items-center justify-between bg-gray-900/60 border border-gray-800 rounded-lg px-2 py-1.5">
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Idea Count</span>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">{t('controls.brainstorm.ideaCount')}</span>
                             <div className="flex items-center bg-gray-900 border border-gray-700 rounded-lg overflow-hidden">
                               <button
                                 onClick={() => setBrainstormIdeaCount(prev => Math.max(MIN_BRAINSTORM_IDEAS, prev - 1))}
                                 className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
                                 disabled={brainstormIdeaCount <= MIN_BRAINSTORM_IDEAS}
-                                title={`Minimum ${MIN_BRAINSTORM_IDEAS}`}
+                                title={t('controls.brainstorm.minimum', { count: MIN_BRAINSTORM_IDEAS })}
                               >
                                 <Minus className="w-3.5 h-3.5" />
                               </button>
@@ -3731,7 +3732,7 @@ export const Controls: React.FC<ControlsProps> = ({
                                 onClick={() => setBrainstormIdeaCount(prev => Math.min(MAX_BRAINSTORM_IDEAS, prev + 1))}
                                 className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
                                 disabled={brainstormIdeaCount >= MAX_BRAINSTORM_IDEAS}
-                                title={`Maximum ${MAX_BRAINSTORM_IDEAS}`}
+                                title={t('controls.brainstorm.maximum', { count: MAX_BRAINSTORM_IDEAS })}
                               >
                                 <Plus className="w-3.5 h-3.5" />
                               </button>
@@ -3764,29 +3765,29 @@ export const Controls: React.FC<ControlsProps> = ({
                           <ImageReferenceSummary references={brainstormInputImages} />
                           <p className="text-xs text-gray-400">{brainstormSummary(brainstormIdeaCount, imagesPerIdea, brainstormImageCount)}</p>
                           <fieldset className="rounded-xl border border-white/10 p-3">
-                            <legend className="px-1 text-xs font-medium text-gray-300">Üretim şekli</legend>
+                            <legend className="px-1 text-xs font-medium text-gray-300">{t('controls.brainstorm.modeLegend')}</legend>
                             <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-200">
                               <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'sample_first'}
-                                onChange={() => setBrainstormGenerationMode('sample_first')} className="accent-lime-400" />Önce 1 görsel</label>
+                                onChange={() => setBrainstormGenerationMode('sample_first')} className="accent-lime-400" />{t('controls.brainstorm.firstOnly')}</label>
                               <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'all'}
-                                onChange={() => setBrainstormGenerationMode('all')} className="accent-lime-400" />Hepsini üret</label>
+                                onChange={() => setBrainstormGenerationMode('all')} className="accent-lime-400" />{t('controls.brainstorm.all')}</label>
                             </div>
-                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">İlk görsel ücretsiz önizleme değildir; seçili sağlayıcının ücretine veya plan kotasına tabidir. Toplam adede dahildir.{brainstormImageCount > 1 ? ' Kalanlar için galeride ayrıca onay verirsin.' : ''}</p>}
+                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">{t('controls.brainstorm.firstNote')}{brainstormImageCount > 1 ? t('controls.brainstorm.restNote') : ''}</p>}
                           </fieldset>
-                          <button onClick={handleBrainstorm} aria-label="Generate brainstorm images"
+                          <button onClick={handleBrainstorm} aria-label={t('controls.brainstorm.generateLabel')}
                             disabled={!canBrainstormGenerate || !!brainstormSampleError || brainstormGenerationMode === 'sample_first' && (hasBrainstormSample || isBrainstormPreparing || !providerRoute.provider || !!providerRoute.error)}
-                            title={routeInputError || brainstormSampleError || (!textAvailable ? 'Enable a text model in workspace settings to brainstorm.' : brainstormCommitCostPreview.description)}
+                            title={routeInputError || brainstormSampleError || (!textAvailable ? t('controls.brainstorm.needText') : brainstormCommitCostPreview.description)}
                             className="w-full rounded-xl bg-gradient-to-r from-lime-400 to-emerald-400 px-3 py-3 text-sm font-bold text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:from-gray-800 disabled:to-gray-800 disabled:text-gray-500">
-                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? 'İlk görseli üret' : '1 görsel üret' : `Brainstorm & generate ${brainstormImageCount}`}</span>
+                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? t('controls.brainstorm.generateFirst') : t('controls.brainstorm.generateOne') : t('controls.brainstorm.generateMany', { count: brainstormImageCount })}</span>
                             <span className="mt-1 block text-xs font-medium">{brainstormCommitCostPreview.label}</span>
                           </button>
                           {brainstormSampleError && <p role="status" className="text-xs text-amber-200">{brainstormSampleError}</p>}
-                          <p className="text-xs text-gray-400">Close Brainstorm to generate your prompt directly.</p>
+                          <p className="text-xs text-gray-400">{t('controls.brainstorm.closeHint')}</p>
                           {brainstormCostPreview.note && <p className="text-center text-[10px] text-gray-400">{brainstormCostPreview.note}</p>}
-                          <p className="text-[10px] leading-relaxed text-gray-500">{brainstormCostPreview.basis === 'output' ? 'Output estimate. Prompt, references and Brainstorm text are billed separately.' : 'Image estimate. Brainstorm text usage is billed separately.'}</p>
-                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">İlk görsel akışı galeride. Yeni bir deneme için mevcut denemeyi tamamla veya durdur.</p>}
-                          {isBrainstormPreparing && <p role="status" className="text-xs text-amber-300">Preparing in the gallery. Generate again to start another batch.</p>}
-                          {!hasBrainstormInput && <p className="text-xs text-gray-500">{brainstormCategory === 'simple' ? 'Describe your concept or add reference images.' : 'Add reference images first.'}</p>}
+                          <p className="text-[10px] leading-relaxed text-gray-500">{brainstormCostPreview.basis === 'output' ? t('controls.brainstorm.outputEstimate') : t('controls.brainstorm.imageEstimate')}</p>
+                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">{t('controls.brainstorm.activeAttempt')}</p>}
+                          {isBrainstormPreparing && <p role="status" className="text-xs text-amber-300">{t('controls.brainstorm.preparing')}</p>}
+                          {!hasBrainstormInput && <p className="text-xs text-gray-500">{brainstormCategory === 'simple' ? t('controls.brainstorm.simpleHint') : t('controls.brainstorm.referenceHint')}</p>}
                           {brainstormError && <p role="alert" className="text-xs text-amber-300">{brainstormError}</p>}
                         </div>
                     </div>,
@@ -3804,8 +3805,8 @@ export const Controls: React.FC<ControlsProps> = ({
                     className={`px-2.5 h-full flex items-center gap-1 text-xs font-semibold transition-colors ${
                       !isVideoMode ? 'rounded-lg bg-violet-600 text-white shadow-sm' : 'rounded-lg text-gray-400 hover:bg-white/[0.05] hover:text-white'
                     }`}
-                    title="Image Generation"
-                    aria-label="Image generation"
+                    title={t('controls.imageModeTitle')}
+                    aria-label={t('controls.imageMode')}
                     aria-pressed={!isVideoMode}
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
@@ -3815,8 +3816,8 @@ export const Controls: React.FC<ControlsProps> = ({
                     className={`px-2.5 h-full flex items-center gap-1 text-xs font-semibold transition-colors ${
                       isVideoMode ? 'rounded-lg bg-violet-600 text-white shadow-sm' : 'rounded-lg text-gray-400 hover:bg-white/[0.05] hover:text-white'
                     }`}
-                    title={`Video Generation (${formatVideoModel(selectedVideoModel)})`}
-                    aria-label="Video generation"
+                    title={t('controls.videoModeTitle', { model: formatVideoModel(selectedVideoModel) })}
+                    aria-label={t('controls.videoMode')}
                     aria-pressed={isVideoMode}
                   >
                     <Video className="w-3.5 h-3.5" />

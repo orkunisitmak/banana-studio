@@ -3,6 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { applyCors, requireUser } from './_lib/auth.js';
 import { startOpenAIRequest, startPaidRequest } from './_lib/openaiGuard.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
+import { resolveRequestLocale, translate, type Locale } from '../src/lib/i18n/locale.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { PROVIDER_KEYS, type AIProvider } from '../src/lib/providers.js';
 import { HYDROGEN, NEON, isGeminiTextModel, type TextChatInput } from './_lib/textRouting.js';
@@ -57,7 +58,8 @@ export const geminiErrorMessage = (raw: unknown): string => {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   applyCors(res);
   if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+  let locale: Locale = resolveRequestLocale(req, undefined, 'en');
+  if (req.method !== 'POST') return res.status(405).json({ error: translate(locale, 'server.methodNotAllowed') });
 
   const auth = createTaskDeadline(15_000);
   const user = await requireUser(req, res, auth.signal).finally(() => auth.dispose());
@@ -70,18 +72,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? (JSON.parse(req.body) as GeminiGenerateRequest)
         : (req.body as GeminiGenerateRequest);
   } catch {
-    return res.status(400).json({ error: 'Invalid JSON body' });
+    return res.status(400).json({ error: translate(locale, 'server.invalidJson') });
   }
+  locale = resolveRequestLocale(req, (body as any)?.locale, 'en');
 
   const { model, contents, config: genConfig } = body || ({} as GeminiGenerateRequest);
   if (typeof model !== 'string' || !ALLOWED_MODELS.includes(model)) {
-    return res.status(400).json({ error: 'Unsupported Gemini model' });
+    return res.status(400).json({ error: translate(locale, 'server.gemini.unsupportedModel') });
   }
   if (contents === undefined || contents === null) {
-    return res.status(400).json({ error: 'contents is required' });
+    return res.status(400).json({ error: translate(locale, 'server.gemini.contentsRequired') });
   }
   if (genConfig != null && (typeof genConfig !== 'object' || Array.isArray(genConfig))) {
-    return res.status(400).json({ error: 'Invalid generation config' });
+    return res.status(400).json({ error: translate(locale, 'server.gemini.invalidConfig') });
   }
   const safeConfig: Record<string, unknown> = {};
   const isGeminiText = isGeminiTextModel(model);
@@ -89,14 +92,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // The SDK accepts config.httpOptions.baseUrl and sends the API key to
     // that destination. Browser input must never control SDK transport.
     if (!(isGeminiText ? HYDROGEN_CONFIG_KEYS : ALLOWED_CONFIG_KEYS).includes(key)) {
-      return res.status(400).json({ error: `Unsupported generation config field: ${key}` });
+      return res.status(400).json({ error: translate(locale, 'server.gemini.unsupportedField', { field: key }) });
     }
     if (isGeminiText && key === 'responseModalities' && (!Array.isArray(value) || value.length !== 1 || value[0] !== 'TEXT')) {
-      return res.status(400).json({ error: 'Gemini text models generate text only.' });
+      return res.status(400).json({ error: translate(locale, 'server.gemini.textOnly') });
     }
     if (isGeminiText && key === 'thinkingConfig' && (!value || typeof value !== 'object' || Array.isArray(value)
       || 'thinkingBudget' in value || ('thinkingLevel' in value && !['LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(String(value.thinkingLevel))))) {
-      return res.status(400).json({ error: 'Unsupported thinking configuration.' });
+      return res.status(400).json({ error: translate(locale, 'server.gemini.invalidThinking') });
     }
     safeConfig[key] = value;
   }
@@ -104,31 +107,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const text = isGeminiText;
   const footage = model === HYDROGEN && hasYouTubeFootage(contents);
   if ((footage || !text) && body.provider != null && body.provider !== 'gemini') {
-    return res.status(409).json({ error: 'This operation requires native Gemini.' });
+    return res.status(409).json({ error: translate(locale, 'server.gemini.requiresNative') });
   }
   const brainstorm = text && body.usageContext?.action === 'brainstorm';
   const wardrobe = body.brainstormFormat === 'wardrobe';
   if ((body.brainstormFormat != null && (!brainstorm || !wardrobe)) || (body.brainstormCount != null && (!brainstorm || !isBrainstormCount(body.brainstormCount)))) {
-    return res.status(400).json({ error: 'Invalid brainstorm format or count.' });
+    return res.status(400).json({ error: translate(locale, 'server.gemini.invalidBrainstorm') });
   }
   const vendor = await admitProvider(req, res, model, footage || !text ? 'gemini' : body.provider, footage ? 'youtube' : undefined);
   if (!vendor) return;
   if (vendor !== 'gemini' && (!text || (vendor !== 'fal' && vendor !== 'evolink' && vendor !== 'openrouter'))) {
-    return res.status(409).json({ error: 'Unsupported Gemini route.' });
+    return res.status(409).json({ error: translate(locale, 'server.gemini.unsupportedRoute') });
   }
   const apiKey = process.env[PROVIDER_KEYS[vendor]]?.trim();
-  if (!apiKey) return res.status(503).json({ error: `Configure the ${vendor} key before generating.` });
+  if (!apiKey) return res.status(503).json({ error: translate(locale, 'server.provider.configureKey', { provider: vendor }) });
   let chat: TextChatInput | undefined;
   if (vendor !== 'gemini') {
     try { chat = buildGeminiChat(contents, safeConfig, brainstorm, wardrobe, body.brainstormCount); }
-    catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid chat input.' }); }
+    catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : translate(locale, 'server.gemini.invalidChat') }); }
   }
   const guard = vendor === 'openrouter' ? await startOpenAIRequest(req, res, user, 'text', undefined, 'OpenRouter')
     : await startPaidRequest(req, res, user, text ? 'text' : 'image', vendor);
   if (!guard) return;
 
   const startedAt = Date.now();
-  const provider = createTaskDeadline(250_000, undefined, 'Gemini yanıt süresi aşıldı. İstek otomatik olarak tekrarlanmadı. Yeniden deneyebilirsin.');
+  const provider = createTaskDeadline(250_000, undefined, translate(locale, 'server.gemini.timeout'));
   // Negotiate the same status/result protocol as the text proxy. Heartbeats
   // prevent a long video read from becoming a silent, idle HTTP connection.
   // Existing clients continue to receive the original JSON response.

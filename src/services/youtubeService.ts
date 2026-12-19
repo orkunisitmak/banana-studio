@@ -1,5 +1,6 @@
 import { supabase } from './authService';
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
+import { localeHeaders } from '../lib/i18n/locale';
 
 const YOUTUBE_PROXY_ENDPOINT = '/api/youtube';
 const YOUTUBE_STATUS_ENDPOINT = '/api/youtube-status';
@@ -126,7 +127,7 @@ const apiFetch = async (
   const task = createTaskDeadline(20_000, options.signal, 'YouTube lookup timed out. Please try again.');
   try {
     task.signal.throwIfAborted();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...localeHeaders() };
     try {
       const { data } = await waitForTask(supabase.auth.getSession(), task.signal);
       const token = data?.session?.access_token;

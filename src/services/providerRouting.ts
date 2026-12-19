@@ -1,6 +1,7 @@
 import { supabase } from './authService';
 import { isProviderChoice, parseHostedProviderSettings, parseProviderPreferences, resolveProvider, upgradeProviderPreferences, type ProviderAvailability, type ProviderChoice, type ProviderSettings } from '../lib/providers';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
+import { localeHeaders } from '../lib/i18n/locale';
 
 const currentUserId = async () => {
   const { data, error } = await supabase.auth.getSession();
@@ -70,7 +71,7 @@ export async function saveWorkspaceProviderPolicy(model:string, value:ProviderCh
 export async function getProviderAvailability(signal?: AbortSignal): Promise<ProviderAvailability> {
   const { data } = await supabase.auth.getSession();
   const response = await fetch('/api/gemini-status', { cache: 'no-store', signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    headers: { Authorization: `Bearer ${data.session?.access_token || ''}` } });
+    headers: { Authorization: `Bearer ${data.session?.access_token || ''}`, ...localeHeaders() } });
   if (!response.ok) throw new Error('Provider availability could not be checked. No generation was submitted.');
   return (await response.json()).providers || {};
 }

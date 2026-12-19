@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { waitForTask } from '../../src/lib/shared/asyncTask.js';
+import { resolveRequestLocale, translate } from '../../src/lib/i18n/locale.js';
 import { getCloudWorkspaceConfig } from './workspaceConfig.js';
 
 // Token verification and caller-scoped queries need only the public key. Keep
@@ -54,10 +55,11 @@ export async function requireUser(
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  const locale = resolveRequestLocale(req, undefined, 'en');
   const token = getBearerToken(req);
 
   if (!token) {
-    res.status(401).json({ error: 'Missing authorization token' });
+    res.status(401).json({ error: translate(locale, 'server.auth.missingToken') });
     return null;
   }
 
@@ -66,13 +68,13 @@ export async function requireUser(
     const pending = authClient().auth.getUser(token);
     const { data, error } = await (signal ? waitForTask(pending, signal) : pending);
     if (error || !data.user) {
-      res.status(401).json({ error: 'Invalid or expired session' });
+      res.status(401).json({ error: translate(locale, 'server.auth.invalidSession') });
       return null;
     }
     authenticated = true;
     const email = data.user.email?.trim().toLowerCase();
     if (!email || !data.user.email_confirmed_at || data.user.is_anonymous === true) {
-      res.status(403).json({ error: 'Application access required' });
+      res.status(403).json({ error: translate(locale, 'server.auth.accessRequired') });
       return null;
     }
 
@@ -88,21 +90,21 @@ export async function requireUser(
       .maybeSingle();
     const { data: authorized, error: authorizationError } = await (signal ? waitForTask(membership, signal) : membership);
     if (authorizationError) {
-      res.status(503).json({ error: 'Unable to verify application access. Try again shortly.' });
+      res.status(503).json({ error: translate(locale, 'server.auth.verifyUnavailable') });
       return null;
     }
     if (authorized?.email?.trim().toLowerCase() !== email) {
-      res.status(403).json({ error: 'Application access required' });
+      res.status(403).json({ error: translate(locale, 'server.auth.accessRequired') });
       return null;
     }
     return { id: data.user.id, email };
   } catch (err: any) {
     if (signal?.aborted) {
-      res.status(504).json({ error: 'Oturum doğrulama süresi aşıldı. Sayfayı yenileyip yeniden dene.' });
+      res.status(504).json({ error: translate(locale, 'server.auth.verifyTimeout') });
       return null;
     }
     console.error('Auth verification failed:', err?.message || err);
-    res.status(authenticated ? 503 : 401).json({ error: authenticated ? 'Unable to verify application access. Try again shortly.' : 'Authentication failed' });
+    res.status(authenticated ? 503 : 401).json({ error: translate(locale, authenticated ? 'server.auth.verifyUnavailable' : 'server.auth.failed') });
     return null;
   }
 }
@@ -121,7 +123,7 @@ export async function requireAdmin(
     .maybeSingle();
 
   if (error || data?.role !== 'admin') {
-    res.status(403).json({ error: 'Admin access required' });
+    res.status(403).json({ error: translate(resolveRequestLocale(req, undefined, 'en'), 'server.auth.adminRequired') });
     return null;
   }
 

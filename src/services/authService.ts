@@ -8,6 +8,7 @@ import { calculateOpenAITextCost, isOpenAITextModel } from '../lib/prompts/opena
 import { OPENROUTER_TEXT_MODEL, calculateOpenRouterTextCost } from '../lib/prompts/openrouterText';
 import type { UserProfile, AdminUserSummary } from '../types';
 import { notifySpendingChanged } from '../lib/admin/spendingEvents';
+import { localeHeaders } from '../lib/i18n/locale';
 
 const runtime = getWorkspaceConfig();
 const workspaceConfig = runtime.mode === 'cloud' ? getCloudPublicConfig() : null;
@@ -385,7 +386,7 @@ export const getProviderUsageSummary = async (): Promise<ProviderUsageSummary> =
   if (!token) throw new Error('No authenticated session');
 
   const response = await fetch('/api/provider-usage', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...localeHeaders() },
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error || 'Provider usage is unavailable');

@@ -13,6 +13,7 @@ import { estimateImageProgress } from '../lib/images/imageProgress';
 import { createReferenceUploader } from '../lib/references/referenceUploadCache';
 import type { Session } from '@supabase/supabase-js';
 import { validateImageGenerationReferences } from '../lib/images/imagePrompting';
+import { localeHeaders } from '../lib/i18n/locale';
 import { imageReferenceError } from '../lib/images/imageReferences';
 import { imageGenerationQueue, createImageStageNotifier, type ImageSubmissionStage } from '../lib/images/imageGenerationQueue';
 
@@ -50,7 +51,7 @@ const assertImageSession = async (userId: string): Promise<void> => {
 export const recoverOpenAIImage = async (media: GeneratedMedia): Promise<GeneratedMedia> => {
   const session = await getImageSession();
   const response = await fetch('/api/openai-image-recover', {
-    method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json', ...localeHeaders() },
     body: JSON.stringify({ id: media.id }),
   });
   const data = await response.json().catch(() => null);
@@ -166,7 +167,7 @@ export const generateOpenAIImage = async (
       let response: Response;
       try {
         response = await fetch('/api/openai-image-enqueue', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, ...localeHeaders() },
           // The enqueue function stops at 60 s. A request still open after that
           // takes the reconnect path below, so the card cannot stay preparing.
           signal: AbortSignal.timeout(75_000),

@@ -2,9 +2,10 @@ import { AspectRatio, GenerationConfig, ImageModelId, ReferenceImage, Resolution
 import { uploadBase64ToPublicUrl, refreshMediaAccessUrl } from './storageService';
 import { supabase } from './authService';
 import { buildNanoBananaRequest } from '../lib/images/nanoBanana21';
+import { localeHeaders } from '../lib/i18n/locale';
 
 const getAuthHeaders = async (): Promise<Record<string, string>> => {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...localeHeaders() };
   try {
     const { data } = await supabase.auth.getSession();
     const token = data?.session?.access_token;

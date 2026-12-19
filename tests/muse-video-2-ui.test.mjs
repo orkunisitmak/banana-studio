@@ -28,7 +28,10 @@ const modules = {
       state[i] = { deps, cleanup: run() };
     }
     export const useEffect = () => {}, useMemo = fn => fn(), useCallback = fn => fn;
-    export default { useState, useRef, useLayoutEffect, useEffect, useMemo, useCallback };
+    export const Component = class { constructor(props) { this.props = props; } };
+    export const lazy = fn => ({ $$typeof: 'lazy', fn });
+    export const Suspense = Symbol.for('react.suspense');
+    export default { useState, useRef, useLayoutEffect, useEffect, useMemo, useCallback, Component, lazy, Suspense };
   `,
   'react/jsx-runtime': `export const Fragment = Symbol(), jsx = (type, props) => ({ type, props }), jsxs = jsx;`,
   'react-dom': 'export const createPortal = node => node, flushSync = fn => fn();',

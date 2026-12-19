@@ -8,7 +8,7 @@ import { Gallery } from './components/Gallery';
 import { HistoryPanel } from './components/HistoryPanel';
 import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
-import { AdminPanel } from './components/AdminPanel';
+import { LazyDialogErrorBoundary } from './components/LazyDialogErrorBoundary';
 import { useToast } from './components/Toast';
 import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
@@ -51,6 +51,8 @@ import { mergeReconciledGalleryCosts } from './lib/gallery/galleryBillingRefresh
 import { describeMediaCount } from './lib/gallery/deleteConfirmation';
 import { createPromptPreparation } from './lib/prompts/promptPreparation';
 import { resolveTextModelPreferences } from './lib/prompts/textModels';
+
+const AdminPanel = React.lazy(() => import('./components/AdminPanel').then(module => ({ default: module.AdminPanel })));
 
 class DeletedVideoError extends Error { constructor() { super('The video was deleted.'); } }
 
@@ -177,6 +179,8 @@ const AuthorizedWorkspace: React.FC<{
     failStalePendingVideo(supabase, userId, id, message, now));
   const updateImageStatus = withWorkspaceSession(workspaceStorage.updateImageStatus);
   const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [isAdminPanelLoaded, setIsAdminPanelLoaded] = useState(false);
+  useEffect(() => { if (isAdminPanelOpen) setIsAdminPanelLoaded(true); }, [isAdminPanelOpen]);
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
   const spendingStatus = useSpendingStatus(isLocalWorkspace() || !!userProfile);
   const [adminGalleryUser, setAdminGalleryUser] = useState<AdminUserSummary | null>(null);
@@ -1994,12 +1998,18 @@ const AuthorizedWorkspace: React.FC<{
 
       <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
       {/* Admin Panel */}
-      {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
-        isOpen={isAdminPanelOpen}
-        onClose={() => setIsAdminPanelOpen(false)}
-        onViewUserGallery={handleViewUserGallery}
-        onBillingReconciled={refreshReconciledGalleryBilling}
-      />}
+      {!isLocalWorkspace() && userProfile?.role === 'admin' && isAdminPanelLoaded && (
+        <LazyDialogErrorBoundary>
+          <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[150] grid place-items-center bg-black/70 text-sm text-gray-200 backdrop-blur-sm">Loading admin panel…</div>}>
+            <AdminPanel
+              isOpen={isAdminPanelOpen}
+              onClose={() => setIsAdminPanelOpen(false)}
+              onViewUserGallery={handleViewUserGallery}
+              onBillingReconciled={refreshReconciledGalleryBilling}
+            />
+          </React.Suspense>
+        </LazyDialogErrorBoundary>
+      )}
 
       <Gallery
         key={adminGalleryUser?.user_id || 'own-gallery'}

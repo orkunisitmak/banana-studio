@@ -36,7 +36,7 @@ Use an empty project reserved for this application. The baseline creates tables 
 
 1. Open [the baseline SQL file](../../supabase/migrations/20261019123903_banana_studio_baseline.sql). On GitHub, use **Raw** or the copy button to copy the **entire file**.
 2. In your new Supabase project, open **SQL Editor → New query**.
-3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order. Include the [GPT-6.3 Astra migration](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) for text model and provider preferences and the [Muse Video 2 migration](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) for saving its provider preference. For an existing installation, apply only the migrations not already installed.
+3. Paste the SQL and select **Run**. Run the baseline once on the new project, then apply **each subsequent file** in [migrations](../../supabase/migrations/) in filename order. Include the [GPT-6.3 Astra migration](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) for text model and provider preferences, the [Muse Video 2 migration](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) for saving its provider preference and the [usage retention migration](../../supabase/migrations/20261219120000_usage_retention.sql) for prompt anonymization and the scheduled retention sweep. For an existing installation, apply only the migrations not already installed.
 4. In **Table Editor**, check for tables such as `profiles`, `generations`, `folders` and `authorized_emails`.
 5. In **Storage**, confirm the `media` bucket is **private**. The [image output access migration](../../supabase/migrations/20261128121000_image_output_access.sql) grants access to server-saved results, including GIF/SVG and Seedream outputs; do not make the bucket public to work around a missing migration. Serve user media from a separate storage origin that does not receive application cookies.
 
@@ -123,7 +123,7 @@ The script deliberately refuses its placeholder and unverified/nonexistent accou
 2. Choose an image model and match its route to a configured key. For example, use Sunburst on fal.ai or explicitly select OpenAI if using `OPENAI_API_KEY`.
 3. Submit one test image with your own prompt. This is a real provider request and uses your provider's balance.
 4. Verify that the result finishes, stays in the gallery after refresh and can be downloaded.
-5. Check that Vercel lists the `banana-image-jobs` queue trigger and the `/api/image-job-sweep` Cron from `vercel.json`.
+5. Check that Vercel lists the `banana-image-jobs` queue trigger and the `/api/image-job-sweep` and `/api/usage-retention-sweep` Crons from `vercel.json`.
 6. If using YouTube, configure the [lookup and footage credentials](models.md#creative-text-and-youtube-footage), then test lookup and analysis separately.
 
 Your web workspace is now usable from its URL on Windows, Mac and mobile browsers. It is independent of the standalone desktop database. As its owner, monitor provider usage, storage, backups and hosting limits.

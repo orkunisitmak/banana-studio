@@ -1,6 +1,6 @@
 import { isProviderChoice, upgradeModelId, upgradeProviderPreferences } from '../../src/lib/providers.ts';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceQuery } from '../shared/query.mjs';
@@ -32,6 +32,12 @@ const unknownCostReserve = row => {
   const raw = row.image_count == null || row.image_count === '' ? 1 : Number(row.image_count);
   const count = Number.isFinite(raw) ? Math.max(1, Math.trunc(raw)) : 1;
   return unit * count;
+};
+const usagePromptDigest = prompt => createHash('sha256').update(prompt, 'utf8').digest('hex');
+const normalizeUsageLog = row => {
+  if (typeof row.prompt !== 'string') return row;
+  const prompt = row.prompt.slice(0, 500);
+  return { ...row, prompt, prompt_digest: usagePromptDigest(prompt) };
 };
 const clone = value => JSON.parse(JSON.stringify(value));
 const ownField = (row, field) => {
@@ -255,7 +261,8 @@ export class LocalWorkspace {
         const old=written.get(rowId)??this.get(table,rowId);
         if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});
         if(old&&plan.ignoreDuplicates===true)continue;
-        written.set(rowId,{created_at:Date.now(),user_id:this.user.id,...old,...cloned,id:rawId});
+        const row={created_at:Date.now(),user_id:this.user.id,...old,...cloned,id:rawId};
+        written.set(rowId,table==='usage_logs'?normalizeUsageLog(row):row);
       }
       rows=[...written.values()];
       for(const row of rows)this.put(table,row.id,row);
@@ -283,7 +290,7 @@ export class LocalWorkspace {
         const patch=clone(plan.value);
         for(const [index,row] of rows.entries()) {
           if(Object.hasOwn(patch,'id')&&patch.id!==row.id)throw new Error('Row IDs cannot change.');
-          rows[index]={...row,...patch};
+          rows[index]=table==='usage_logs'?normalizeUsageLog({...row,...patch}):{...row,...patch};
           this.put(table,row.id,rows[index]);
         }
       } else if(operation==='delete') {
@@ -364,6 +371,18 @@ export class LocalWorkspace {
       const limit=args.p_limit_usd==null?null:Number(args.p_limit_usd);
       if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isFinite(limit)||limit<0||limit>1000000)))throw new Error('Invalid spending limit.');
       this.setting('spendingLimit',{monthlyLimitUsd:args.p_mode==='limit'?limit:null});return this.spendingStatus();
+    }
+    if(name==='anonymize_my_usage_prompt'){
+      return this.#transaction(()=>{
+        const redactedAt=new Date().toISOString();let affected=0;
+        for(const {id,payload} of this.db.prepare("SELECT id,payload FROM records WHERE collection='usage_logs'").iterate()){
+          const row=JSON.parse(payload);
+          if(row.user_id!==this.user.id||typeof row.prompt!=='string')continue;
+          this.put('usage_logs',id,{...row,prompt:null,prompt_digest:row.prompt_digest||usagePromptDigest(row.prompt),prompt_redacted_at:row.prompt_redacted_at||redactedAt});
+          affected++;
+        }
+        return affected;
+      });
     }
     if(name==='get_gallery_search_people') {
       const page=this.db.prepare(`SELECT id,payload FROM records WHERE collection='generations'

@@ -36,7 +36,7 @@ Bu uygulamaya ayrılmış boş bir proje kullan. Başlangıç SQL'i sabit adlarl
 
 1. [Başlangıç SQL dosyasını](../../supabase/migrations/20261019123903_banana_studio_baseline.sql) aç. GitHub'daki **Raw** veya kopyalama düğmesiyle **dosyanın tamamını** kopyala.
 2. Yeni Supabase projen içinde **SQL Editor → New query** aç.
-3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. [GPT-6.3 Astra migration’ı](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) kayıtlı seçimleri değiştirmeden model ve sağlayıcı tercihlerine Astra desteği ekler. [Muse Video 2 migration’ı](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) bu modelin sağlayıcı tercihini kaydetmeni sağlar. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
+3. SQL'i yapıştır ve **Run** seç. Yeni projede başlangıç dosyasını bir kez çalıştır, ardından [migrations klasöründeki](../../supabase/migrations/) **sonraki her dosyayı** dosya adı sırasıyla uygula. [GPT-6.3 Astra migration’ı](../../supabase/migrations/20261213183000_gpt_6_3_astra.sql) kayıtlı seçimleri değiştirmeden model ve sağlayıcı tercihlerine Astra desteği ekler. [Muse Video 2 migration’ı](../../supabase/migrations/20261217120000_muse_video_2_provider_preference.sql) bu modelin sağlayıcı tercihini kaydetmeni sağlar. [Kullanım saklama migration’ı](../../supabase/migrations/20261219120000_usage_retention.sql) prompt anonimleştirmeyi ve zamanlanmış saklama temizliğini ekler. Mevcut kurulumda yalnızca daha önce uygulanmamış dosyaları çalıştır.
 4. **Table Editor** bölümünde `profiles`, `generations`, `folders`, `authorized_emails` gibi tabloları kontrol et.
 5. **Storage** bölümünde `media` alanının **private / özel** olduğunu doğrula. [Görsel çıktı erişim kuralı](../../supabase/migrations/20261128121000_image_output_access.sql), sunucunun kaydettiği GIF/SVG ve Seedream çıktıları dahil sonuçlara erişimi düzenler. Eksik migration'ı telafi etmek için alanı herkese açma. Kullanıcı medyasını uygulama çerezlerini almayan ayrı bir depolama adresinden sun.
 
@@ -123,7 +123,7 @@ Script, örnek adresi ve doğrulanmamış/bulunmayan hesapları özellikle redde
 2. Görsel modelini seçip rotasını tanımlı anahtarla eşleştir. Örneğin Sunburst için fal.ai kullan veya `OPENAI_API_KEY` kullanacaksan açıkça OpenAI seç.
 3. Kendi promptunla tek bir test görseli gönder. Bu gerçek sağlayıcı isteğidir, bakiyenden kullanım yapar.
 4. Sonucun tamamlandığını, sayfayı yenileyince galeride kaldığını ve indirildiğini doğrula.
-5. Vercel'de `vercel.json` içindeki `banana-image-jobs` kuyruk tetikleyicisinin ve `/api/image-job-sweep` Cron'unun göründüğünü kontrol et.
+5. Vercel'de `vercel.json` içindeki `banana-image-jobs` kuyruk tetikleyicisinin ve `/api/image-job-sweep` ile `/api/usage-retention-sweep` Cron'larının göründüğünü kontrol et.
 6. YouTube kullanacaksan [arama ve görüntü analizi anahtarlarını](models.md#yaratıcı-metin-ve-youtube-görüntülerinin-analizi) tanımla; arama ve analizi ayrı ayrı dene.
 
 Web alanın artık adresinden Windows, Mac ve mobil tarayıcılarla kullanılabilir. Bağımsız masaüstü veritabanından ayrıdır. Alan sahibi olarak servis kullanımını, depolamayı, yedekleri ve barındırma limitlerini takip et.

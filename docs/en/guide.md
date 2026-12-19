@@ -156,4 +156,10 @@ Some generations have no recorded cost, for example Nano Banana 2.1 or a GPT Ima
 
 The limit is a guardrail for normal use, not a hard billing cap. It is checked on the server before every paid request, but it adds up Banana Studio's own usage records. For OpenAI image, H3 and text requests the server writes that record. For fal.ai images, EvoLink, Seedance and Gemini the app writes it after the generation, so a modified client could leave it out. Your provider bills separately, and its invoice can differ from these estimates.
 
+## Usage data and retention
+
+Usage records keep the account, action, model, image count, estimated cost, date, up to 500 characters of prompt text, a SHA-256 prompt digest and a prompt-redaction timestamp. They are used for billing totals, monthly spending limits and administrator usage reports. In the hosted workspace, prompt excerpts are removed automatically after 30 days, and raw usage rows are deleted after 400 days while daily per-model cost totals are kept privately. Provider task IDs are kept for 365 days unless a saved generation still references them.
+
+Open **AI settings → Usage data and retention** to remove prompt text from all of your own usage records immediately. Billing totals and counts stay unchanged. Only administrators can delete usage rows. See [Data boundaries](../../SECURITY.md) for the full policy.
+
 Next: [Desktop](desktop.md) · [Keys](models.md) · [Web deployment](deploy.md) · [Development](development.md) · [Security](../../SECURITY.md)

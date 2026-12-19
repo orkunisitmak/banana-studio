@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { TextModelSettings } from './TextModelSettings';
 import { ProviderRoutingSettings } from './ProviderRoutingSettings';
 import { SpendingLimitSettings } from './SpendingLimitSettings';
+import { UsageDataControls } from './UsageDataControls';
 
 export { useSpendingStatus } from './SpendingLimitSettings';
 
@@ -30,7 +31,7 @@ export function WorkspaceSettingsDialog({ open, onClose }: { open: boolean; onCl
             <X size={20} />
           </button>
         </div>
-        {open && <><TextModelSettings /><SpendingLimitSettings /><ProviderRoutingSettings /></>}
+        {open && <><TextModelSettings /><SpendingLimitSettings /><UsageDataControls /><ProviderRoutingSettings /></>}
       </section>
     </dialog>
   );

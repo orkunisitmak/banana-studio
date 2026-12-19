@@ -158,4 +158,10 @@ Bazı üretimlerin maliyeti kaydedilmez; örneğin Nano Banana 2.1 ya da sağlay
 
 Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. OpenAI görsel, H3 ve metin isteklerinde bu kaydı sunucu yazar. fal.ai görsel, EvoLink, Seedance ve Gemini isteklerinde ise kaydı uygulama üretimden sonra yazar; değiştirilmiş bir istemci bu kaydı atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
 
+## Kullanım verileri ve saklama
+
+Kullanım kayıtları hesabı, işlemi, modeli, görsel sayısını, tahmini maliyeti, tarihi, en fazla 500 karakterlik prompt metnini, SHA-256 prompt özetini ve prompt anonimleştirme zamanını saklar. Bu kayıtlar faturalama toplamları, aylık harcama limitleri ve yönetici kullanım raporları için kullanılır. Web sürümünde prompt parçaları 30 gün sonra otomatik olarak kaldırılır; ham kullanım satırları 400 gün sonra silinir ve yalnızca günlük model başına maliyet toplamları özel olarak saklanır. Sağlayıcı görev kimlikleri, kayıtlı bir üretim tarafından hâlâ referans verilmiyorsa 365 gün sonra silinir.
+
+Kendi kullanım kayıtlarındaki prompt metnini hemen kaldırmak için **AI settings → Usage data and retention** bölümünü aç. Faturalama toplamları ve sayılar değişmez. Kullanım satırlarını yalnızca yöneticiler silebilir. Tam politika için [Veri sınırları](../../SECURITY.md) dosyasına bak.
+
 Devam et: [Masaüstü](desktop.md) · [Anahtarlar](models.md) · [Web kurulumu](deploy.md) · [Geliştirme](development.md) · [Güvenlik](../../SECURITY.md)

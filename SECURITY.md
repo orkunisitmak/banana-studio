@@ -16,6 +16,14 @@ AI features require network access. Prompts and selected references are sent to 
 
 Local files are not database-encrypted; protect your OS account and backups with FileVault or Windows device encryption/BitLocker. Deleting a local file does not recall copies already sent to a provider or downloaded elsewhere.
 
+## Usage data and retention
+
+In a hosted workspace, `usage_logs` stores the account ID, action, model, image count, estimated cost, creation time and, when supplied, up to 500 characters of prompt text plus a SHA-256 prompt digest and a prompt-redaction timestamp. The records exist to show billing totals, enforce monthly spending limits and let administrators review usage; prompt text is never needed for those totals. Prompt excerpts are automatically removed after 30 days, and raw usage rows are deleted after 400 days. Before deletion, only daily per-model totals (request count, image count, known cost and unknown-cost count) are kept in a private aggregate table. The hosted scheduled job `/api/usage-retention-sweep` runs daily and uses the service role; retention periods can be changed with the server-only `USAGE_PROMPT_RETENTION_DAYS`, `USAGE_RAW_RETENTION_DAYS` and `PROVIDER_TASK_RETENTION_DAYS` variables.
+
+`provider_tasks` holds the provider, task ID, account ID and creation time used to verify task ownership and authorize saved media. It stores no prompt text. Task records without a saved generation reference are deleted after 365 days; referenced records remain while the generation exists.
+
+Signed-in account owners can remove prompt text from all of their own usage records immediately from **AI settings → Usage data and retention**. This keeps billing totals, model counts and dates unchanged and cannot read or change another account's records. Only administrators can delete usage rows outright. In the desktop app the same anonymization control clears prompt text from the local SQLite workspace; local usage records remain on the device until the user anonymizes them or deletes the workspace.
+
 ## Releases
 
 Release artifacts must pass source, history, bundle and independent secret scans. Community releases deliberately use local ad hoc code signatures and do not provide Apple Developer ID signing or notarization. Users approve the app through macOS Privacy & Security on first launch. The application does not disable Gatekeeper, SIP or system-wide protections. The optional notarized distribution path still requires Developer ID, notarization and stapling.

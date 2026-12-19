@@ -32,7 +32,7 @@ const workspaceDialogBundle = await build({
     name: 'workspace-dialog-harness',
     setup(builder) {
       builder.onResolve({ filter: /^(react|react\/jsx-runtime|lucide-react)$/ }, args => ({ path: args.path, namespace: 'harness' }));
-      builder.onResolve({ filter: /\/(TextModelSettings|ProviderRoutingSettings|SpendingLimitSettings)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'harness' }));
+      builder.onResolve({ filter: /\/(TextModelSettings|ProviderRoutingSettings|SpendingLimitSettings|UsageDataControls)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'harness' }));
       builder.onLoad({ filter: /.*/, namespace: 'harness' }, args => {
         if (args.path === 'react') {
           return {
@@ -66,6 +66,7 @@ const workspaceDialogBundle = await build({
             export const TextModelSettings = () => ({ type: 'div', props: { 'data-settings': 'text' } });
             export const ProviderRoutingSettings = () => ({ type: 'div', props: { 'data-settings': 'routing' } });
             export const SpendingLimitSettings = () => ({ type: 'div', props: { 'data-settings': 'spending' } });
+            export const UsageDataControls = () => ({ type: 'div', props: { 'data-settings': 'usage-data' } });
             export const useSpendingStatus = () => null;
           `,
         };

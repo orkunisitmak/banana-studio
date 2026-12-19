@@ -53,7 +53,7 @@ async function admitRequest(req: VercelRequest, res: VercelResponse, user: Authe
   try {
     result = await db.rpc('start_openai_request', {
       p_id: id, p_user_id: user.id, p_session_id: session, p_kind: kind,
-      p_generation_id: generationId || null,
+      p_generation_id: generationId || null, p_provider: provider,
     }).abortSignal(AbortSignal.timeout(5_000));
   } catch { result = { error: true }; }
   if (result.error || !result.data || typeof result.data.allowed !== 'boolean') {
@@ -65,14 +65,23 @@ async function admitRequest(req: VercelRequest, res: VercelResponse, user: Authe
       res.status(409).json({ code:'GENERATION_EXISTS', error:'This generation already has a saved request. Recover it instead of generating again.' });
       return null;
     }
+    if (result.data.reason === 'spending') {
+      const spentUsd = Number(result.data.spentUsd) || 0, limitUsd = Number(result.data.limitUsd) || 0;
+      res.status(402).json({
+        code: 'SPENDING_LIMIT', reason: 'limit', spentUsd, limitUsd, unknownCostRequests: 0,
+        error: `Monthly spending limit reached ($${spentUsd.toFixed(2)} of $${limitUsd.toFixed(2)}). New generations resume next month or after the limit is raised.`,
+      });
+      return null;
+    }
     const forbidden = result.data.reason === 'session';
     const retryAfter = Number.isFinite(result.data.retry_after) && result.data.retry_after > 0 ? result.data.retry_after : 60;
-    if (!forbidden) res.setHeader('Retry-After', String(result.data.retry_after || 60));
+    if (!forbidden) res.setHeader('Retry-After', String(retryAfter));
     res.status(forbidden ? 403 : 429).json({ error: forbidden
       ? 'Your session is no longer authorized. Sign in again.'
       : `${provider} request limit reached. Wait before trying again.`,
-      ...(!forbidden && kind === 'image' && ['rate', 'daily'].includes(result.data.reason)
+      ...(!forbidden && kind === 'image' && ['rate', 'daily', 'monthly'].includes(result.data.reason)
         ? { code: 'IMAGE_CAPACITY_WAIT', providerRequestSent: false, retryAfter } : {}),
+      ...(!forbidden ? { retryAfter } : {}),
     });
     return null;
   }
@@ -90,6 +99,7 @@ async function admitRequest(req: VercelRequest, res: VercelResponse, user: Authe
         const { error } = await db.rpc('finish_openai_request', {
           p_id: id, p_outcome: outcome, p_provider_request_id: safeRequestId,
           p_provider_status: Number.isInteger(providerStatus) && providerStatus! >= 100 && providerStatus! <= 599 ? providerStatus : null,
+          p_provider: provider,
         }).abortSignal(AbortSignal.timeout(5_000));
         if (error) console.warn(`[${prefix}] id=${id} stage=ledger_unconfirmed`);
       } catch { console.warn(`[${prefix}] id=${id} stage=ledger_unconfirmed`); }

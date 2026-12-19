@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 // Real routes and the real admission guard over a fake ledger. Only auth, the
 // task registry, usage records and the provider's HTTP endpoint are faked.
 const stubs = {
-  auth: `export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createUserScopedClient=()=>({rpc:name=>name==='get_spending_status'?Promise.resolve(globalThis.__spending(name)):{abortSignal:async()=>name==='get_provider_preferences'?{data:globalThis.__prefs,error:null}:{error:'Unknown RPC'}}});
+  auth: `export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createUserScopedClient=()=>({rpc:name=>name==='get_spending_status'?Promise.resolve(globalThis.__spending(name)):{abortSignal:async()=>name==='get_provider_preferences'?{data:globalThis.__prefs,error:null}:{error:'Unknown RPC'}},from:()=>({insert:()=>({abortSignal:async()=>({error:null})})})});
 export const createServiceRoleClient=()=>process.env.SUPABASE_SERVICE_ROLE_KEY?{rpc:(name,args)=>({abortSignal:async()=>globalThis.__ledger(name,args)})}:null;`,
   providerTasks: `export const prepareTaskRegistry=async()=>globalThis.__registry;export const registerProviderTask=async()=>{};export const requireProviderTask=async()=>true;export const isGenerationId=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(v);export const requireSavedVideo=async()=>true;export const saveGenerationTask=async()=>true;`,
   h3Usage: 'export const recordH3Usage=async()=>{};',
@@ -42,6 +42,15 @@ const ROUTES = [
   { name: 'Seedance on OpenRouter', entry: 'api/seedance-video.ts', kind: 'image', body: { ...seedance, provider: 'openrouter' } },
   { name: 'Seedance on EvoLink', entry: 'api/seedance-video.ts', kind: 'image', body: { ...seedance, provider: 'evolink' } },
   { name: 'Gemini text', entry: 'api/gemini-generate.ts', kind: 'text', pin:'gemini', body: { model: 'gemini-4-hydrogen', contents: { parts: [{ text: 'hi' }] } } },
+  { name: 'Gemini text on fal', entry: 'api/gemini-generate.ts', kind: 'text', model:'gemini-4-hydrogen', pin:'fal', body: { model: 'gemini-4-hydrogen', contents: { parts: [{ text: 'hi' }] } } },
+  { name: 'Gemini text on OpenRouter', entry: 'api/gemini-generate.ts', kind: 'text', model:'gemini-4-hydrogen', pin:'openrouter', body: { model: 'gemini-4-hydrogen', contents: { parts: [{ text: 'hi' }] } } },
+  { name: 'Gemini text on EvoLink', entry: 'api/gemini-generate.ts', kind: 'text', model:'gemini-4-hydrogen', pin:'evolink', body: { model: 'gemini-4-hydrogen', contents: { parts: [{ text: 'hi' }] } } },
+  { name: 'OpenAI text', entry: 'api/openai-text-generate.ts', kind: 'text', model:'gpt-6.2-sol', pin:'openai', body: { model: 'gpt-6.2-sol', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
+  { name: 'Responses text on EvoLink', entry: 'api/openai-text-generate.ts', kind: 'text', model:'gpt-6.2-sol', pin:'evolink', body: { model: 'gpt-6.2-sol', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
+  { name: 'OpenRouter text', entry: 'api/openrouter-text-generate.ts', kind: 'text', model:'claude-opus-5.5', pin:'openrouter', body: { model: 'claude-opus-5.5', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
+  { name: 'OpenRouter text on fal', entry: 'api/openrouter-text-generate.ts', kind: 'text', model:'gpt-6.2-sol', pin:'fal', body: { model: 'gpt-6.2-sol', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
+  { name: 'OpenRouter text on EvoLink', entry: 'api/openrouter-text-generate.ts', kind: 'text', model:'claude-opus-5.5', pin:'evolink', body: { model: 'claude-opus-5.5', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
+  { name: 'Anthropic text', entry: 'api/anthropic-text-generate.ts', kind: 'text', model:'claude-opus-5.5', pin:'anthropic', body: { model: 'claude-opus-5.5', contents: { parts: [{ text: 'hi' }] }, usageContext: { action: 'enhance', prompt: 'hi' } } },
   { name: 'Gemini image', entry: 'api/gemini-generate.ts', kind: 'image', pin:'gemini', body: { model: 'gemini-3-pro-image-preview', contents: { parts: [{ text: 'hi' }] } } },
   { name: 'Gemini Nano Banana 2.1', entry: 'api/gemini-generate.ts', kind: 'image', pin:'gemini', body: { model: 'gemini-nano-banana-2.1', contents: { parts: [{ text: 'hi' }] } } },
 ].filter(route => existsSync(new URL(`../${route.entry}`, import.meta.url)));
@@ -49,7 +58,26 @@ const handlers = new Map();
 for (const route of ROUTES) if (!handlers.has(route.entry)) handlers.set(route.entry, await load(route.entry));
 
 const token = `h.${Buffer.from(JSON.stringify({ session_id: '00000000-0000-4000-8000-000000000001' })).toString('base64url')}.s`;
-const accepted = () => new Response(JSON.stringify({ request_id: 'r1', id: 't1', candidates: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', 'x-request-id': 'req_1', 'request-id': 'req_1' } });
+const sse = () => {
+  const events = [
+    ['message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ];
+  return new Response(events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream', 'request-id': 'req_1', 'x-request-id': 'req_1' } });
+};
+const accepted = (url) => {
+  const target = String(url);
+  if (target.includes('api.anthropic.com')) return sse();
+  if (target.includes('/v1/responses')) return json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 10, output_tokens: 2 } });
+  if (target.includes('/v1/messages')) return json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, output_tokens: 2 } });
+  if (target.includes('/chat/completions')) return json({ id: 'chat_1', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.01 } });
+  return json({ request_id: 'r1', id: 't1', candidates: [] });
+};
 const refused = () => new Response(JSON.stringify({ error: { message: 'no' } }), { status: 400, headers: { 'content-type': 'application/json' } });
 
 // Sends one POST and reports the response, the provider calls and the ledger calls.
@@ -63,7 +91,7 @@ const post = async (route, { allowed = true, reason = 'daily', provider = accept
     ledger.push({ name, ...args });
     return { data: name === 'start_openai_request' ? { allowed, reason, retry_after: 3600 } : null, error: null };
   };
-  const names = { FAL_KEY: 'k', EVOLINK_API_KEY: 'k', OPENROUTER_API_KEY: 'k', GEMINI_API_KEY: 'k', SUPABASE_SERVICE_ROLE_KEY: 'k', ...env };
+  const names = { FAL_KEY: 'k', OPENAI_API_KEY: 'k', EVOLINK_API_KEY: 'k', OPENROUTER_API_KEY: 'k', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', SUPABASE_SERVICE_ROLE_KEY: 'k', ...env };
   const saved = Object.fromEntries(Object.keys(names).map(name => [name, process.env[name]]));
   const savedFetch = globalThis.fetch;
   const calls = [];
@@ -112,6 +140,7 @@ for (const route of ROUTES) {
     assert.equal(started.length, 1);
     assert.equal(started[0].p_kind, route.kind);
     assert.equal(started[0].p_user_id, 'u1');
+    assert.ok(typeof started[0].p_provider === 'string' && started[0].p_provider.length > 0, 'admission records the provider');
     assert.deepEqual(finished.map(row => row.p_outcome), ['completed']);
   });
 
@@ -138,7 +167,7 @@ for (const route of ROUTES) {
   });
 
   test(`${route.name}: the OpenAI and OpenRouter switches do not close this route`, async () => {
-    if (route.name.includes('OpenRouter')) return;
+    if (/OpenAI|OpenRouter|Anthropic/.test(route.name)) return;
     const { res, calls } = await post(route, { env: { OPENAI_ENABLED: 'false', OPENROUTER_ENABLED: 'false', VERCEL_ENV: 'preview' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(calls.length, 1);

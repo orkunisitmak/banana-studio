@@ -96,6 +96,9 @@ const bundle = await build({
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `
       export const applyCors=()=>{};
       export const createServiceRoleClient=()=>null;
+      export const createUserScopedClient=()=>({rpc:async(name)=>({data:name==='get_request_admission_status'?{userId:'admin-1',
+        minute:{used:1,limit:60,remaining:59},day:{used:2,limit:400,remaining:398},month:{used:3,limit:8000,remaining:7997},active:{used:0,limit:24,remaining:24},
+        workspace:{minute:{used:4,limit:150,remaining:146},day:{used:5,limit:1200,remaining:1195},month:{used:6,limit:24000,remaining:23994},active:{used:1,limit:48,remaining:47}}}:null,error:null})});
       export const requireAdmin=async(req,res)=>{
         if(!globalThis.__providerUsageTest.admin){res.status(403).json({error:'Forbidden'});return null;}
         return {id:'admin-1'};
@@ -167,6 +170,8 @@ test('provider usage remains admin-only, is not cached, and missing billing keys
   assert.equal(result.body.fal, null); assert.equal(result.body.falStatus, 'needs_admin_key');
   assert.match(result.body.warnings.join(' '), /BILLING preset.*FAL_ADMIN_KEY/);
   assert.equal(falCalls().length, 0); assert.equal(result.body.evolink.usedUsdApprox, 1);
+  assert.equal(result.body.admission.workspace.month.limit, 24000);
+  assert.equal(result.body.admission.workspace.month.remaining, 23994);
 });
 
 test('fal inference-key 403 explains billing permissions, while an explicit billing-key failure stays distinct', async () => {

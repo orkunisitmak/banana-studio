@@ -343,7 +343,23 @@ export const getAdminTotalGenerations = async () => {
   return count || 0;
 };
 
+export interface RequestAdmissionWindow { used: number; limit: number; remaining: number }
+export interface RequestAdmissionStatus {
+  userId: string;
+  minute: RequestAdmissionWindow;
+  day: RequestAdmissionWindow;
+  month: RequestAdmissionWindow;
+  active: RequestAdmissionWindow;
+  workspace: {
+    minute: RequestAdmissionWindow;
+    day: RequestAdmissionWindow;
+    month: RequestAdmissionWindow;
+    active: RequestAdmissionWindow;
+  };
+}
+
 export interface ProviderUsageSummary {
+  admission?: RequestAdmissionStatus | null;
   evolink: null | {
     usedCredits: number | null;
     remainingCredits: number | null;

@@ -26,6 +26,11 @@ export const UNKNOWN_COST_RESERVE_USD = Object.freeze({
   'gpt-image-2.6-sunburst': 1.00,
   'gpt-image-2.6-flare': 1.00,
 });
+// Mirrors public.start_openai_request and public.get_request_admission_status.
+export const ADMISSION_LIMITS = Object.freeze({
+  user: Object.freeze({ minute: 60, day: 400, month: 8000, active: 24 }),
+  workspace: Object.freeze({ minute: 150, day: 1200, month: 24000, active: 48 }),
+});
 const unknownCostReserve = row => {
   const unit = typeof row.model === 'string' && Object.hasOwn(UNKNOWN_COST_RESERVE_USD, row.model)
     ? UNKNOWN_COST_RESERVE_USD[row.model] : UNKNOWN_COST_FALLBACK_USD;
@@ -360,6 +365,10 @@ export class LocalWorkspace {
     // A local workspace has one person, so its monthly budget applies to them
     // directly; unlike the hosted workspace there is no admin exemption.
     if(name==='get_spending_status')return this.spendingStatus();
+    if(name==='get_request_admission_status'){
+      if(args?.p_user_id != null && args.p_user_id !== this.user.id)throw new Error('Unsupported workspace account.');
+      return this.requestAdmissionStatus();
+    }
     if(name==='set_spending_limit'){
       const limit=args.p_limit_usd==null?null:Number(args.p_limit_usd);
       if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isFinite(limit)||limit<0||limit>1000000)))throw new Error('Invalid spending limit.');
@@ -393,6 +402,51 @@ export class LocalWorkspace {
     const limit=this.setting('spendingLimit')?.monthlyLimitUsd??null;
     return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&spent>=limit};
   }
+  requestAdmissionStatus(now=Date.now()) {
+    const entries=this.db.prepare('SELECT payload FROM ledger').all().map(row=>JSON.parse(row.payload));
+    const date=new Date(now);
+    const monthStart=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1);
+    const count=(since,inclusive,activeOnly)=>entries.filter(entry=>{
+      if(typeof entry.at!=='number')return false;
+      if(inclusive?entry.at<since:entry.at<=since)return false;
+      return !activeOnly||entry.state==='accepted';
+    }).length;
+    const used={
+      minute:count(now-60_000,false,false),
+      day:count(now-86_400_000,false,false),
+      month:count(monthStart,true,false),
+      active:count(now-300_000,false,true),
+    };
+    const shape=(limits,source)=>({
+      minute:{used:source.minute,limit:limits.minute,remaining:Math.max(0,limits.minute-source.minute)},
+      day:{used:source.day,limit:limits.day,remaining:Math.max(0,limits.day-source.day)},
+      month:{used:source.month,limit:limits.month,remaining:Math.max(0,limits.month-source.month)},
+      active:{used:source.active,limit:limits.active,remaining:Math.max(0,limits.active-source.active)},
+    });
+    // A local workspace has one account; workspace totals and personal totals match it.
+    return {userId:this.user.id,...shape(ADMISSION_LIMITS.user,used),workspace:shape(ADMISSION_LIMITS.workspace,used)};
+  }
+  #admitRequest({id,kind,generationId,provider}) {
+    const now=Date.now();
+    if(kind==='image'&&generationId) {
+      const pending=this.db.prepare(`SELECT 1 FROM ledger WHERE json_extract(payload,'$.generationId')=?
+        AND json_extract(payload,'$.kind')='image' AND json_extract(payload,'$.state') IS NOT 'rejected' LIMIT 1`);
+      if(pending.get(generationId)||this.job(generationId)?.dispatchedAt)return {allowed:false,reason:'duplicate'};
+    }
+    const status=this.requestAdmissionStatus(now);
+    const date=new Date(now);
+    const nextMonth=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1);
+    if(status.month.used>=ADMISSION_LIMITS.user.month||status.workspace.month.used>=ADMISSION_LIMITS.workspace.month)
+      return {allowed:false,reason:'monthly',retry_after:Math.max(1,Math.ceil((nextMonth-now)/1000))};
+    if(status.day.used>=ADMISSION_LIMITS.user.day||status.workspace.day.used>=ADMISSION_LIMITS.workspace.day)
+      return {allowed:false,reason:'daily',retry_after:3600};
+    if(status.minute.used>=ADMISSION_LIMITS.user.minute||status.workspace.minute.used>=ADMISSION_LIMITS.workspace.minute
+      ||status.active.used>=ADMISSION_LIMITS.user.active||status.workspace.active.used>=ADMISSION_LIMITS.workspace.active)
+      return {allowed:false,reason:'rate',retry_after:60};
+    const safeProvider=typeof provider==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$/.test(provider)?provider:'unknown';
+    this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(id,JSON.stringify({id,kind,generationId,provider:safeProvider,state:'accepted',at:now}));
+    return {allowed:true};
+  }
   job(id,value) {
     if(value!==undefined) {
       this.db.prepare('INSERT OR REPLACE INTO jobs VALUES (?,?)').run(id,JSON.stringify(value));
@@ -419,15 +473,9 @@ export class LocalWorkspace {
   workerRpc(name,a) { return this.#transaction(()=>this.workerOperation(name,a)); }
   workerOperation(name,a) {
     if(name==='start_openai_request') {
-      if(a.p_kind==='image'&&a.p_generation_id) {
-        const pending=this.db.prepare(`SELECT 1 FROM ledger WHERE json_extract(payload,'$.generationId')=?
-          AND json_extract(payload,'$.kind')='image' AND json_extract(payload,'$.state') IS NOT 'rejected' LIMIT 1`);
-        if(pending.get(a.p_generation_id)||this.job(a.p_generation_id)?.dispatchedAt)return {allowed:false,reason:'duplicate'};
-      }
-      this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(a.p_id,JSON.stringify({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,state:'accepted',at:Date.now()}));
-      return {allowed:true};
+      return this.#admitRequest({id:a.p_id,kind:a.p_kind,generationId:a.p_generation_id,provider:a.p_provider});
     }
-    if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted')this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
+    if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted'){const provider=typeof a.p_provider==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$/.test(a.p_provider)?a.p_provider:null;this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status,provider:(!entry.provider||entry.provider==='unknown')&&provider?provider:entry.provider}),a.p_id);}return true; }
     if(name==='enqueue_image_job') {
       if(a.p_user_id!=null&&a.p_user_id!==this.user.id)return {error:'session'};
       const existing=this.job(a.p_id);
@@ -469,7 +517,14 @@ export class LocalWorkspace {
         if(row.status!=='completed')this.put('generations',job.id,{...row,status:'failed',metadata:{...row.metadata,error:'Preparing this image did not finish after several attempts. No generation was submitted. Try again, or use fewer or smaller references.',imageJobState:'failed'}});
         return {action:'stop'};
       }
-      job.prepareAttempts=(job.prepareAttempts||0)+1;job.claim=a.p_claim;job.claimedAt=Date.now();job.audit=randomUUID();job.state='preparing';this.db.prepare('INSERT INTO ledger VALUES (?,?)').run(job.audit,JSON.stringify({id:job.audit,generationId:job.id,kind:'image',state:'accepted',at:Date.now()}));this.job(job.id,job);return {action:'prepare',payload:this.materialize(job.payload),audit:job.audit,claim:job.claim};
+      const nextAudit=randomUUID();
+      const admission=this.#admitRequest({id:nextAudit,kind:'image',generationId:job.id,provider:job.payload?.provider});
+      if(!admission.allowed) {
+        const retryAfter=Number(admission.retry_after)||60;
+        job.retryAt=Date.now()+retryAfter*1000;this.job(job.id,job);
+        return {action:'wait',retryAfter};
+      }
+      job.prepareAttempts=(job.prepareAttempts||0)+1;job.claim=a.p_claim;job.claimedAt=Date.now();job.audit=nextAudit;job.state='preparing';this.job(job.id,job);return {action:'prepare',payload:this.materialize(job.payload),audit:job.audit,claim:job.claim};
     }
     if(name==='dispatch_image_job') {
       if(job.claim!==a.p_claim||job.dispatchedAt||job.state!=='preparing'||!(job.claimedAt>Date.now()-120_000))return false;

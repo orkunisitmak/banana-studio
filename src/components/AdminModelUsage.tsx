@@ -107,6 +107,16 @@ export const AdminProviderUsage = ({ usage }: { usage: ProviderUsageSummary | nu
       </div>
     </details>}
   </div>}
+  {usage?.admission && <div className="mt-4 border-t border-gray-800 pt-3 text-xs">
+    <h4 className="font-semibold text-sky-300">Workspace request admission</h4>
+    <p className="mt-1 text-[10px] text-gray-500">Remaining paid-provider requests from the shared rolling limits.</p>
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-gray-400">
+      <span>{usage.admission.workspace.minute.remaining} / {usage.admission.workspace.minute.limit} per minute</span>
+      <span>{usage.admission.workspace.day.remaining} / {usage.admission.workspace.day.limit} daily</span>
+      <span>{usage.admission.workspace.month.remaining} / {usage.admission.workspace.month.limit} monthly</span>
+      <span>{usage.admission.workspace.active.remaining} / {usage.admission.workspace.active.limit} concurrent</span>
+    </div>
+  </div>}
   {usage?.evolink && <div className="mt-4 border-t border-gray-800 pt-3 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-amber-300">EvoLink · account totals</h4><span className="font-mono text-gray-200">{usage.evolink.usedUsdApprox == null ? 'Unknown' : `≈ ${money(usage.evolink.usedUsdApprox)}`}</span></div>
     <p className="mt-1 text-[10px] text-gray-500">These credits cover the entire EvoLink account, not an individual model.</p>

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { applyCors, createServiceRoleClient, requireAdmin } from './_lib/auth.js';
+import { applyCors, createServiceRoleClient, createUserScopedClient, requireAdmin } from './_lib/auth.js';
 import { H3_MAX_ENDPOINTS } from '../src/lib/video/h3Max.js';
 import { reconcileH3Usage } from './_lib/h3Usage.js';
 import { isFalBillingEndpointId } from './_lib/falBillingCosts.js';
@@ -291,11 +291,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const normalizeKey = (key?: string) => key?.trim().replace(/^Key\s+/i, '').trim() || '';
   const billingKey = normalizeKey(process.env.FAL_ADMIN_KEY) || normalizeKey(process.env.FAL_KEY);
   const serviceDb = createServiceRoleClient();
-  const [evolinkResult, falResult, openaiResult, h3Result] = await Promise.allSettled([
+  const loadAdmission = async () => {
+    const { data, error } = await createUserScopedClient(req).rpc('get_request_admission_status');
+    if (error) throw new Error(error.code === 'PGRST202' || error.code === '42883'
+      ? 'Request admission status is not installed yet.' : 'Request admission status is unavailable.');
+    return data;
+  };
+  const [evolinkResult, falResult, openaiResult, h3Result, admissionResult] = await Promise.allSettled([
     loadEvoLinkUsage(),
     loadFalUsage(),
     loadOpenAIUsage(),
     billingKey && serviceDb ? reconcileH3Usage(serviceDb, billingKey) : Promise.resolve(null),
+    loadAdmission(),
   ]);
 
   const evolink = evolinkResult.status === 'fulfilled' ? evolinkResult.value : null;
@@ -318,5 +325,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const h3Reconciliation = h3Result.status === 'fulfilled' ? h3Result.value : null;
   if (h3Reconciliation) warnings.push(...h3Reconciliation.warnings);
   else if (h3Result.status === 'rejected') warnings.push('H3 request billing could not be reconciled. Retry refresh.');
-  return res.status(200).json({ evolink, fal, falStatus, openai, openaiStatus, h3Reconciliation, warnings });
+
+  const admission = admissionResult.status === 'fulfilled' ? admissionResult.value : null;
+  if (admissionResult.status === 'rejected') warnings.push(admissionResult.reason?.message || 'Request admission status is unavailable.');
+  return res.status(200).json({ evolink, fal, falStatus, openai, openaiStatus, h3Reconciliation, admission, warnings });
 }

@@ -667,3 +667,65 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+-- Provider-neutral admission records the provider, checks the monthly budget in
+-- the same transaction and exposes remaining request quota to administrators.
+SET ROLE service_role;
+DO $$
+DECLARE
+  member uuid := '00000000-0000-4000-8000-000000000002';
+  session uuid := '00000000-0000-4000-8000-0000000000a2';
+  admitted jsonb;
+  request_id uuid := gen_random_uuid();
+BEGIN
+  admitted := public.start_openai_request(request_id,member,session,'image',NULL,'fal.ai');
+  IF NOT (admitted->>'allowed')::boolean THEN RAISE EXCEPTION 'Provider admission failed: %',admitted; END IF;
+  IF NOT EXISTS(SELECT FROM private.openai_requests WHERE id=request_id AND user_id=member AND provider='fal.ai' AND outcome='accepted') THEN
+    RAISE EXCEPTION 'Admission provider was not recorded';
+  END IF;
+  PERFORM public.finish_openai_request(request_id,'completed',NULL,200,'OpenAI');
+  IF NOT EXISTS(SELECT FROM private.openai_requests WHERE id=request_id AND outcome='completed' AND provider='fal.ai') THEN
+    RAISE EXCEPTION 'Terminal result changed the recorded provider';
+  END IF;
+  BEGIN
+    PERFORM public.start_openai_request(gen_random_uuid(),member,session,'image',NULL,'bad"provider');
+    RAISE EXCEPTION 'Invalid provider accepted';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+SELECT set_config('request.jwt.claims','{"email":"owner@example.invalid"}',true);
+DO $$
+DECLARE
+  s jsonb;
+  member uuid := '00000000-0000-4000-8000-000000000002';
+BEGIN
+  s := public.get_request_admission_status(member);
+  IF s->>'userId' IS DISTINCT FROM member::text OR (s->'minute'->>'limit')::int <> 60
+    OR (s->'day'->>'limit')::int <> 400 OR (s->'month'->>'limit')::int <> 8000
+    OR (s->'active'->>'limit')::int <> 24 OR (s->'workspace'->'month'->>'limit')::int <> 24000
+    OR (s->'workspace'->'minute'->>'limit')::int <> 150 OR (s->'workspace'->'day'->>'limit')::int <> 1200
+    OR (s->'workspace'->'active'->>'limit')::int <> 48 THEN
+    RAISE EXCEPTION 'Admission status is incorrect: %',s;
+  END IF;
+  PERFORM public.set_spending_limit('account',member,'limit',0);
+END $$;
+RESET ROLE;
+SET ROLE service_role;
+DO $$
+DECLARE
+  admitted jsonb;
+  member uuid := '00000000-0000-4000-8000-000000000002';
+  session uuid := '00000000-0000-4000-8000-0000000000a2';
+BEGIN
+  admitted := public.start_openai_request(gen_random_uuid(),member,session,'image',NULL,'fal.ai');
+  IF (admitted->>'allowed')::boolean OR admitted->>'reason' IS DISTINCT FROM 'spending' THEN
+    RAISE EXCEPTION 'Monthly spend ceiling was not enforced atomically: %',admitted;
+  END IF;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',true);
+SELECT public.set_spending_limit('account','00000000-0000-4000-8000-000000000002','inherit',NULL);
+RESET ROLE;

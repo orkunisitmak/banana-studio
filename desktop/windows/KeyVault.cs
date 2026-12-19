@@ -10,7 +10,8 @@ internal static class KeyVault
         ("OPENAI_API_KEY", "OpenAI"), ("OPENROUTER_API_KEY", "OpenRouter"),
         ("ANTHROPIC_API_KEY", "Anthropic"),
         ("GEMINI_API_KEY", "Google Gemini"), ("FAL_KEY", "fal.ai"),
-        ("EVOLINK_API_KEY", "EvoLink"), ("YOUTUBE_API_KEY", "YouTube Data API")
+        ("EVOLINK_API_KEY", "EvoLink"), ("IMAGINE_API_KEY", "ImagineArt"),
+        ("YOUTUBE_API_KEY", "YouTube Data API")
     ];
     private const string Prefix = "com.bananastudio.provider-keys/";
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

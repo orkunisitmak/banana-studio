@@ -69,6 +69,7 @@ An environment variable is a named setting supplied to the application by Vercel
 | `CRON_SECRET` | A fresh random secret, preferably at least 32 characters, generated with your password manager | Yes |
 | `FAL_KEY` | fal.ai key | Required for Muse Video 2 (fal.ai only); covers default image, creative text and video routes (except MAGI-2) and some video preprocessing |
 | `EVOLINK_API_KEY` | EvoLink key | Required for MAGI-2; alternative for Seedance, H3 Max and creative text |
+| `IMAGINE_API_KEY` | ImagineArt API key | Required for ImagineArt's own image models; optional ImagineArt route for existing image models |
 | `OPENAI_API_KEY` | OpenAI key | Direct route for Sunburst images, GPT-6.3 Astra and GPT-6.2 Sol |
 | `OPENROUTER_API_KEY` | OpenRouter key | Alternative for supported images, creative text and Seedance modes |
 | `ANTHROPIC_API_KEY` | Anthropic key | Direct route for Claude Opus 5.5 |

@@ -22,11 +22,16 @@ Kabul edilen iş, sağlayıcısı ve görev kimliğiyle saklanır. Rotayı deği
 
 | Tür | Model | Auto sırası (ilk sağlayıcı aynı zamanda varsayılandır) |
 | --- | --- | --- |
-| Görsel | Nano Banana 3 | fal.ai |
-| Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
-| Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
-| Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
-| Görsel | Seedream 5.5 | fal.ai |
+| Görsel | Nano Banana 3 | fal.ai → ImagineArt |
+| Görsel | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter → ImagineArt |
+| Görsel | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter → ImagineArt |
+| Görsel | GPT Image 2.6 Sunburst | fal.ai → OpenAI → ImagineArt |
+| Görsel | Seedream 5.5 | fal.ai → ImagineArt |
+| Görsel | [ImagineArt 2.0](#imagineart) | ImagineArt |
+| Görsel | [ImagineArt 2.0 Edit](#imagineart) | ImagineArt |
+| Görsel | [ImagineArt 1.5](#imagineart) | ImagineArt |
+| Görsel | [ImagineArt 1.5 Pro](#imagineart) | ImagineArt |
+| Görsel | [Z-Image Turbo](#imagineart) | ImagineArt |
 | Video | Seedance 2.5 | fal.ai → EvoLink → OpenRouter |
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
@@ -65,6 +70,27 @@ Referans eklemek yeni görsele yön verir; **Edit area** seçeneğini kendiliği
 - **Prompt rehberi:** **Enhance** ve **Brainstorm**, Google’ın [Nano Banana 3 dokümantasyonuna](https://ai.google.dev/gemini-api/docs/image-generation) uygun olarak sahneyi özneler, kamera/kadraj, ışık ve materyallerle betimler; şeffaf arka planda sahte dama/renkli fon yerine gerçek alfa şeffaflığı ister ve seçili moda (`edit`, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception`, `video-to-image`) göre referans/katman/hedef yönergesi hazırlar.
 
 **Seedream 5.5** ile görsel üretebilir, sırasını belirlediğin en fazla on referans görselle düzenleme yapabilir veya **Layerize** ile tek bir kaynaktan katman çıkarabilirsin. Katman sayısına taban görsel de dahildir. Şeffaf çıktı için PNG gerekir. Katman çıkarma ayrı görseller üretir; kaynak üzerinde korumalı alan düzenlemesi yapmaz.
+
+### ImagineArt
+
+**ImagineArt**, `https://api.imagine.art/v1` adresinde kendi API anahtarınla kullanılan bir görsel rotasıdır. Anahtarı web sunucusunda `IMAGINE_API_KEY` olarak veya masaüstünde **Provider keys** bölümünde (macOS Anahtar Zinciri ya da Windows Credential Manager) sakla. İstekler sunucuda `Authorization: Bearer` ile gönderilir. ImagineArt üretimi asenkron çalışır: uygulama işi gönderir, kabul edilen görev kimliğini sağlayıcıyla birlikte kaydeder ve `GET /generations/{id}/status` ile durumu kontrol eder. Kabul edilen iş; sayfa yenilense veya rota değişse de ImagineArt görev kimliğini korur ve otomatik olarak yeniden gönderilmez. Tamamlanan görsel özel galeriye indirilir; sağlayıcı hataları kesindir ve ikinci bir ücretli gönderimi tetiklemez.
+
+ImagineArt kendi görsel modellerini ve Banana Studio'daki mevcut modellerin varyantlarını sunar. Mevcut bir görsel modeli için **Provider routing** içinde **ImagineArt** seç; ya da ImagineArt'ın kendi modellerinden birini seç. ImagineArt'ın kendi modelleri yalnızca ImagineArt rotasına gönderilir.
+
+| ImagineArt modeli | API kimliği | Girdiler | Görsel başına genel kredi / USD |
+| --- | --- | --- | --- |
+| ImagineArt 2.0 | `imagineart-2.0` | `prompt`, `aspect_ratio` | 15 kredi / 0,045 $ |
+| ImagineArt 2.0 Edit | `imagineart-2.0-edit` | `prompt`, `aspect_ratio`, 1–3 `image_urls` | 25 kredi / 0,075 $ |
+| ImagineArt 1.5 | `imagineart-1.5` | `prompt`, `aspect_ratio` | 10 kredi / 0,030 $ |
+| ImagineArt 1.5 Pro | `imagineart-1.5-pro` | `prompt`, `aspect_ratio` | 18 kredi / 0,054 $ |
+| Z-Image Turbo | `z-image-turbo` | `prompt`, `aspect_ratio` | 5 kredi / 0,015 $ |
+
+Mevcut modeller ImagineArt'ın üretim/düzenleme varyantlarına eşlenir: Nano Banana Pro → `nano-banana-pro` / `nano-banana-pro-edit`, Nano Banana 2.1 → `nano-banana-2.1` / `nano-banana-2.1-edit`, Nano Banana 3 → `nano-banana-3` / `nano-banana-3-edit`, Seedream 5.5 → `seedream-5.5` / `seedream-5.5-edit`, GPT Image 2.6 Sunburst → `gpt-image-2.6-sunburst` / `gpt-image-2.6-sunburst-edit`. Referans eklemek düzenleme varyantını seçer ve `image_urls` olarak gönderilir (mevcut modellerde en fazla 10, ImagineArt 2.0 Edit'te 1–3).
+
+- **Kesin girdiler:** ImagineArt yalnızca belgelenen model girdilerini kabul eder. Desteklenmeyen seçenekler sessizce atılmak yerine gönderimden önce reddedilir. Prompt sınırı 2.000 karakterdir; referans URL'leri kimlik bilgisi içermeyen, en fazla 2.048 karakterlik herkese açık HTTPS adresleri olmalıdır (masaüstündeki yerel referanslar ImagineArt Files API ile yüklenir). Yerel referans yüklemeleri ve çıktılar PNG, JPEG ya da WebP olmalıdır; çıktılar özel galeriye kaydedilir.
+- **Çözünürlük ve oran sınırları:** ImagineArt'ın kendi modellerinde `resolution` girdisi yoktur; uygulamada 1K seç. Mevcut modeller ImagineArt'ın çözünürlük kümesini kabul eder: Nano Banana Pro ve Nano Banana 3 1K/2K/4K, Nano Banana 2.1 1K, Seedream 5.5 1K/2K, GPT Image 2.6 Sunburst 1K/2K. Uygulamadaki tüm en-boy oranları desteklenir.
+- **Desteklenmeyen ayarlar:** Korumalı Edit alanı, GPT Image 2.6 SVG/GIF/kalite/boyut seçenekleri, Seedream Layerize/damga/çoklu görsel seçenekleri ve Nano Banana 3'ün özel modları, düşünme seviyeleri, arama, sistem promptu, PDF/video girdileri ve çoklu görsel seçenekleri sağlayıcı isteğinden önce reddedilir. Bu özellikler için fal.ai/OpenAI/EvoLink seç.
+- **Maliyetler:** Önizlemeler ve kullanım kayıtları ImagineArt'ın genel maliyet tablosunu kullanır (`GET /cost` ve `GET /cost/rate`, kredi başına 0,003 $). Tamamlanan görev `credits` döndürürse bu gerçek kredi tutarı kaydedilir; aksi hâlde seçilen model ve çözünürlük için tablo değeri kullanılır. Ayrıntılar: [ImagineArt API dokümanları](https://platform.imagine.art/docs).
 
 ## Video farkları
 
@@ -239,6 +265,7 @@ Sağlayıcının panelinde bir anahtar oluştur ve masaüstünde ilgili alana ka
 | --- | --- | --- |
 | fal.ai | `FAL_KEY` | [Anahtar paneli](https://fal.ai/dashboard/keys) |
 | EvoLink | `EVOLINK_API_KEY` | [EvoLink hesabı](https://evolink.ai) |
+| ImagineArt | `IMAGINE_API_KEY` | [ImagineArt API platformu](https://platform.imagine.art/docs) |
 | OpenAI | `OPENAI_API_KEY` | [API anahtarları](https://platform.openai.com/api-keys) |
 | OpenRouter | `OPENROUTER_API_KEY` | [API anahtarları](https://openrouter.ai/settings/keys) |
 | Anthropic | `ANTHROPIC_API_KEY` | [Claude Console API anahtarları](https://console.anthropic.com/settings/keys) |
@@ -253,6 +280,7 @@ YouTube için kendi Google Cloud projeni oluştur/seç, **YouTube Data API v3** 
 | --- | --- |
 | Görsel, yaratıcı metin ve desteklenen videolar için tek fatura | `FAL_KEY` ekle; modelleri fal.ai'da bırak. MAGI-2 ve görüntü analizi için başka sağlayıcılar gerekir. |
 | Yalnızca MAGI-2 | `EVOLINK_API_KEY` ekle; MAGI-2'yi EvoLink'te bırak. |
+| ImagineArt'ın kendi modelleri veya ImagineArt görsel rotası | `IMAGINE_API_KEY` ekle; mevcut görsel modelleri için **Provider routing** içinde ImagineArt'ı seç ya da bir ImagineArt modeli seç. |
 | Doğrudan Gemini ile Nano, görsel ve video Enhance, Brainstorm | `GEMINI_API_KEY` ekle; Nano ve Gemini 4 Hydrogen için Google Gemini’yi seç. Üç metin aracının menüsünde de Gemini 4 Hydrogen seç. |
 | Doğrudan OpenAI ile Sunburst, görsel ve video Enhance, Brainstorm | `OPENAI_API_KEY` ekle; Sunburst ve GPT-6.3 Astra için OpenAI rotasını seç. GPT-6.2 Sol kullanmak istersen onun da rotasını ayarla ve ilgili araçta Sol’u seç. |
 | YouTube analizi ve yeni kapak fikirleri | Arama için YouTube Data API'yi, görüntüler için doğrudan Gemini'yi yapılandır; ardından metin ve görsel rotalarını seç. |

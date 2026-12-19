@@ -4,6 +4,7 @@ import { estimateNanoBanana21OutputCost, NANO_BANANA_21_MODEL } from './nanoBana
 import { estimateNanoBanana3OutputCost, getNanoBanana3OutputCountBounds, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3';
 import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55';
 import { getSeedreamCostBounds } from './seedreamPricing';
+import { getImagineArtImageCost, isImagineArtImageModel, isImagineArtOwnImageModel } from './imagineArt';
 
 const dollars = (value: number) => `$${value > 0 && value < 0.001 ? value.toPrecision(3) : value.toFixed(value > 0 && value < 1 ? 3 : 2)}`;
 export interface ImageCostPreview {
@@ -95,7 +96,20 @@ export const getImageCostPreview = (config: CostConfig, count = config.count, hi
       description: 'Choose a positive whole number of images before estimating generation cost.',
       note: '', basis: 'unknown' };
   }
-  if (config.imageProvider && config.imageProvider !== 'fal' && !(isOpenAIImageModel(config.imageModel) && config.imageProvider === 'openai')) return { min: null, max: null, label: 'Provider usage-based', description: 'This route uses the selected provider’s billing. Actual cost is shown when returned; another provider’s estimate is not used.', note: '', basis: 'unknown' };
+  if (config.imageProvider && config.imageProvider !== 'fal' && config.imageProvider !== 'imagineart' && !(isOpenAIImageModel(config.imageModel) && config.imageProvider === 'openai')) return { min: null, max: null, label: 'Provider usage-based', description: 'This route uses the selected provider’s billing. Actual cost is shown when returned; another provider’s estimate is not used.', note: '', basis: 'unknown' };
+  if ((config.imageProvider === 'imagineart' && isImagineArtImageModel(config.imageModel)) || isImagineArtOwnImageModel(config.imageModel)) {
+    const unit = getImagineArtImageCost(config.imageModel, config.resolution);
+    const total = unit == null ? null : Number((unit * count).toFixed(6));
+    return {
+      min: total, max: total,
+      label: total == null ? 'Usage-based' : `~${dollars(total)}`,
+      note: 'Public ImagineArt cost table',
+      description: total == null
+        ? 'ImagineArt cost could not be estimated for these settings.'
+        : `Estimated ImagineArt charge for ${count} image${count === 1 ? '' : 's'} at $0.003 per credit from ImagineArt's public cost table. Actual credits are recorded when the task completes.`,
+      basis: total == null ? 'unknown' : 'fixed',
+    };
+  }
   if (config.imageModel === SEEDREAM_MODEL) {
     const options = { ...DEFAULT_SEEDREAM_OPTIONS, ...config.seedreamOptions };
     const layerize = options.mode === 'layerize';

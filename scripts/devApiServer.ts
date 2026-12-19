@@ -15,8 +15,8 @@ const serverSettings = [
   'SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
   'FAL_KEY', 'FAL_ADMIN_KEY', 'OPENAI_ADMIN_KEY', 'OPENAI_PROJECT_ID', 'YOUTUBE_API_KEY',
   'PROVIDER_USAGE_START_DATE', 'VERCEL_ENV',
-  ...['OPENAI', 'OPENROUTER', 'GEMINI', 'EVOLINK', 'ANTHROPIC'].map(provider => `${provider}_API_KEY`),
-  ...['OPENAI', 'OPENROUTER', 'GEMINI', 'EVOLINK', 'ANTHROPIC', 'FAL'].map(provider => `${provider}_ENABLED`),
+  ...['OPENAI', 'OPENROUTER', 'GEMINI', 'EVOLINK', 'ANTHROPIC', 'IMAGINE'].map(provider => `${provider}_API_KEY`),
+  ...['OPENAI', 'OPENROUTER', 'GEMINI', 'EVOLINK', 'ANTHROPIC', 'FAL', 'IMAGINEART'].map(provider => `${provider}_ENABLED`),
 ];
 const bodyLimit = 4.5 * 1024 * 1024;
 class BodyError extends Error {

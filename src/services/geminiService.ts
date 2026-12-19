@@ -12,6 +12,7 @@ import { generateOpenAIImage, type ImageGenerationContext } from "./openaiImageS
 import { getSunburstReferences, isOpenAIImageModel } from "../lib/images/openaiImage";
 import { SEEDREAM_MODEL } from '../lib/images/seedreamModel';
 import { NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
+import { isImagineArtOwnImageModel } from '../lib/images/imagineArt';
 import { applyBrainstormTextPolicy, buildBrainstormTextInstruction } from '../lib/prompts/brainstormText';
 import { assembleSunburstBrainstormIdea, buildReferenceGenerationRule, buildSunburstGuidance, prepareImagePromptResult, buildYouTubeCameraGazeRule, buildYouTubeWardrobeRule, buildYouTubeEditorialRule, buildYouTubeStyleReferenceRule, describeSunburstReference, getSunburstEditIntent, isYouTubeChannelBannerPrompt, isYouTubeThumbnailPrompt, normalizeSunburstPrompt, preserveSunburstEditBrief, preserveSunburstSourceBrief, preserveSunburstThumbnailBrief, stripLegacyOutputCanvas, type ImagePromptSettings } from "../lib/images/imagePrompting";
 import { logUsage } from "./authService";
@@ -72,7 +73,7 @@ const isSupportedImageModel = (model: unknown): model is ImageModelId => {
     || model === 'gemini-3.1-flash-image-preview'
     || model === 'gemini-nano-banana-2.1'
     || model === NANO_BANANA_3_MODEL
-    || model === 'seedream-5.5' || isOpenAIImageModel(model);
+    || model === 'seedream-5.5' || isOpenAIImageModel(model) || isImagineArtOwnImageModel(model);
 };
 
 /**
@@ -1080,6 +1081,7 @@ export const generateMedia = async (
 
   if (selectedImageModel === 'seedream-5.5') return generateOpenAIImage(config,config.prompt.trim(),context,onProgress);
   if (selectedImageModel === NANO_BANANA_3_MODEL) return generateOpenAIImage(config, config.prompt.trim(), context, onProgress);
+  if (isImagineArtOwnImageModel(selectedImageModel)) return generateOpenAIImage(config, config.prompt.trim(), context, onProgress);
   const requestPrompt = config.prompt.trim() || (!isOpenAIImageModel(selectedImageModel) && config.referenceImages?.length
     ? 'Create a new image using the attached references.' : config.prompt);
   return generateOpenAIImage({ ...config, imageModel: selectedImageModel }, normalizeSunburstPrompt(requestPrompt, config.referenceImages || []), context, onProgress);

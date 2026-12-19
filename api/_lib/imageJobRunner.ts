@@ -15,12 +15,15 @@ import {
 import { getSunburstEditIntent, moveEditSourceFirst, prepareNanoBanana3Generation } from '../../src/lib/images/imagePrompting.js';
 import { copyEditRegion, editRegionPixels, isValidEditRegion } from '../../src/lib/images/imageEditRegion.js';
 import { buildBinaryEditMask, readEditSource } from './protectedImageEdit.js';
-import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
+import { canonicalMediaUrl, completeGeneratedImage, imageSha256, signedMediaUrl } from './imageStorage.js';
 import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
 import { providerImageUrl } from './providerMedia.js';
 import { readFalImageStatus } from './falImageStatus.js';
+import { readImageDimensions } from './imageDimensions.js';
+import { buildImagineArtImageRequest, imagineArtUsageCost } from '../../src/lib/images/imagineArt.js';
+import { downloadImagineArtImage, ImagineArtError, readImagineArtImageStatus, submitImagineArtImage, uploadImagineArtDataUrl } from './imagineArt.js';
 
 export class ImageJobWait extends Error {
   constructor(readonly afterSeconds:number) { super('Image job is waiting for capacity'); }
@@ -77,7 +80,7 @@ const checkpointImage = async (db:any,job:ImageJobMessage,audit:string,metadata:
 
 /** After dispatch, only query existing task state or inspect storage. Never send another generation request. */
 const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
-  const {data:row,error} = await db.from('generations').select('status,metadata,image_model,task_id').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+  const {data:row,error} = await db.from('generations').select('status,metadata,image_model,task_id,resolution,prompt').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
   if (error) throw new Error('Saved image state is unavailable.');
   // The job cannot be reclaimed once closed. Record its audit first, then
   // merge only new facts so concurrent gallery changes survive reconciliation.
@@ -103,6 +106,82 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
     if (http !== 200 || body.status === 'RUNNING') throw new ImageJobWait(http !== 200 ? 30 : 5);
     // The completed manifest, including storage_path, is already in the row.
     return finish(body.status === 'SUCCEEDED',{requestId:row.task_id,status:http,message:body.error});
+  }
+  if (row?.metadata?.generationProvider === 'imagineart' && row.task_id) {
+    const apiKey = process.env.IMAGINE_API_KEY?.trim();
+    const task = row.task_id;
+    const elapsed = Date.now() - new Date(claim.dispatchedAt).getTime();
+    if (!apiKey || process.env.IMAGINEART_ENABLED === 'false') {
+      if (elapsed < 900_000) throw new ImageJobWait(30);
+      return finish(false,{requestId:task,status:503,message:'The saved ImagineArt provider is unavailable. The accepted task ID was retained; no new request was sent.'});
+    }
+    const {data:registered,error:lookup} = await db.from('provider_tasks').select('user_id').eq('provider','imagineart').eq('task_id',task).maybeSingle();
+    if (lookup) throw new ImageJobWait(10);
+    if (!registered || registered.user_id !== job.userId) {
+      return finish(false,{message:'The saved ImagineArt task could not be authorized. No new request was sent.'});
+    }
+    const report = await readImagineArtImageStatus(apiKey, task);
+    if (report.http !== 200) {
+      if (elapsed < 900_000) throw new ImageJobWait(report.retryAfterSeconds || 30);
+      return finish(false,{requestId:task,status:report.http,message:report.body.error || 'ImagineArt could not confirm the accepted task. The task ID was retained; no new request was sent.'});
+    }
+    if (report.body.status === 'RUNNING') {
+      if (elapsed >= 900_000) return finish(false,{requestId:task,status:200,message:'ImagineArt did not finish the accepted task in time. The task ID was retained; check provider usage before generating again.'});
+      throw new ImageJobWait(5);
+    }
+    if (report.body.status !== 'SUCCEEDED') {
+      return finish(false,{requestId:task,status:200,message:report.body.error || 'ImagineArt image generation failed. The accepted task ID was retained; no new generation was submitted.'});
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await downloadImagineArtImage(report.body.output![0]);
+    } catch (error) {
+      if (error instanceof ImagineArtError && /storage limit|no longer available/i.test(error.message)) {
+        return finish(false,{requestId:task,status:200,message:error.message});
+      }
+      if (elapsed < 900_000) throw new ImageJobWait(10);
+      return finish(false,{requestId:task,status:502,message:'ImagineArt completed the task, but its image could not be retrieved. The task ID was retained; no new generation was submitted.'});
+    }
+    const formats: Array<['png' | 'jpg' | 'webp', string]> = [['png','image/png'],['jpg','image/jpeg'],['webp','image/webp']];
+    const matched = formats.find(([extension]) => completeGeneratedImage(bytes, extension));
+    if (!matched) return finish(false,{requestId:task,status:200,message:'ImagineArt returned an invalid or unsupported image. The task ID was retained; no new generation was submitted.'});
+    const [extension, mime] = matched;
+    const storagePath = `openai/${job.userId}/${job.id}.${extension}`;
+    const {error:uploadError} = await db.storage.from('media').upload(storagePath, bytes, { contentType: mime, upsert: true });
+    if (uploadError) throw new ImageJobWait(10);
+    const usage = imagineArtUsageCost(report.body.credits, row.image_model, row.metadata?.imagineArtResolution || row.resolution);
+    const existingMetadata = row.metadata || {};
+    const completedAt = Date.now();
+    const nextMetadata = {
+      ...existingMetadata,
+      error: null,
+      generationProvider: 'imagineart',
+      imagineArtRequestId: task,
+      imagineArtCredits: report.body.credits ?? null,
+      imageStoragePath: storagePath,
+      imageOutputBytes: bytes.length,
+      imageOutputSize: readImageDimensions(bytes) || undefined,
+      imageOutputSha256: imageSha256(bytes),
+      generationCompletedAt: completedAt,
+      generationStartedAt: existingMetadata.generationStartedAt ?? completedAt,
+      generationTime: Math.max(1, Math.round((completedAt - Number(existingMetadata.generationStartedAt ?? completedAt)) / 1000)),
+      ...(usage ? { generationCost: usage } : {}),
+    };
+    const {data:updated,error:saveError} = await db.from('generations').update({ status:'completed', storage_path:storagePath, url:'', metadata:nextMetadata })
+      .eq('id',job.id).eq('user_id',job.userId).eq('status','processing').select('id').maybeSingle();
+    if (saveError) throw new ImageJobWait(10);
+    if (!updated) {
+      const {data:latest} = await db.from('generations').select('status').eq('id',job.id).eq('user_id',job.userId).maybeSingle();
+      if (latest?.status !== 'completed') throw new ImageJobWait(5);
+    } else {
+      const {error:usageError} = await db.from('usage_logs').insert({
+        user_id: job.userId, action: 'generate', model: row.image_model,
+        prompt: String(row.prompt || existingMetadata.imageGenerationPrompt || '').slice(0, 500),
+        image_count: 1, estimated_cost: usage?.usd ?? null,
+      });
+      if (usageError) console.warn('ImagineArt usage could not be recorded.');
+    }
+    return finish(true,{requestId:task,status:200});
   }
   const elapsed=Date.now()-new Date(claim.dispatchedAt).getTime();
   if (elapsed<330_000) throw new ImageJobWait(Math.max(1,Math.ceil((330_000-elapsed)/1000)));
@@ -155,6 +234,62 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
       await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,
         p_error:'A reference is unavailable or was removed. Attach that image again. No generation was submitted.'});
       return;
+    }
+    if (claim.payload.provider === 'imagineart') {
+      const apiKey = process.env.IMAGINE_API_KEY?.trim();
+      if (!apiKey || process.env.IMAGINEART_ENABLED === 'false') {
+        await guard.finish('rejected');
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:null,p_error:'The saved ImagineArt provider is unavailable. No generation was submitted.'});
+        return;
+      }
+      const {error:tracking} = await db.from('provider_tasks').select('task_id').limit(0);
+      if (tracking) throw new Error('Private task tracking is unavailable.');
+      const prompt = normalizeReferencePrompt(claim.payload.prompt, references);
+      let request: { model: string; input: Record<string, unknown> };
+      try {
+        const urls = await Promise.all(references.map(async ref => {
+          const url = await providerImageUrl(db, ref.data);
+          return url.startsWith('data:') ? await uploadImagineArtDataUrl(apiKey, url) : url;
+        }));
+        request = buildImagineArtImageRequest({
+          model: claim.payload.model, prompt, aspectRatio: claim.payload.aspectRatio, resolution: claim.payload.resolution,
+          imageUrls: urls, options: claim.payload.options, seedreamOptions: claim.payload.seedreamOptions, nanoBanana3Options: claim.payload.nanoBanana3Options,
+          hasEditRegion: claim.payload.referenceImages.some((ref: any) => ref.editRegion != null),
+        });
+      } catch (error) {
+        await guard.finish('rejected');
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:null,p_error:(error as Error).message || 'A reference could not be prepared for ImagineArt. No generation was submitted.'});
+        return;
+      }
+      const metadata = {
+        generationProvider: 'imagineart', providerModel: request.model, imagineArtModel: request.model,
+        imagineArtResolution: claim.payload.resolution, imageOperation: claim.payload.imageOperation,
+        imageGenerationReferenceIds: references.map(ref => ref.id), imageGenerationPrompt: prompt, generationStartedAt: Date.now(),
+      };
+      dispatched = await rpc(db,'dispatch_image_job',{p_id:job.id,p_claim:token,p_metadata:metadata}) === true;
+      if (!dispatched) throw new ImageJobWait(5);
+      let accepted;
+      try {
+        accepted = await submitImagineArtImage(apiKey, request);
+      } catch (error) {
+        const status = error instanceof ImagineArtError ? error.status : undefined;
+        await guard.finish('failed', null, status);
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:null,p_error:'Could not confirm the ImagineArt submission. Check provider usage before generating again.'});
+        return;
+      }
+      const task = accepted.id;
+      try { await registerProviderTask(db,'imagineart',task,job.userId); }
+      catch (error) {
+        await guard.finish('failed', task, accepted.status);
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{imagineArtRequestId:task},p_error:'The accepted ImagineArt task could not be registered (' + task + '). No new request was sent.'});
+        throw error;
+      }
+      if (!await bindFalTask(db,job,task)) {
+        await guard.finish('failed', task, accepted.status);
+        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{imagineArtRequestId:task},p_error:'Could not save the registered ImagineArt task (' + task + '). Contact an administrator before retrying.'});
+        return;
+      }
+      return observeDispatchedJob(db,job,{claim:token,audit:claim.audit,dispatchedAt:Date.now()});
     }
     if (claim.payload.model === SEEDREAM_MODEL) {
       if (claim.payload.provider !== 'fal' || !process.env.FAL_KEY?.trim() || process.env.FAL_ENABLED === 'false') {

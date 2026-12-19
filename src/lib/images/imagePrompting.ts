@@ -17,8 +17,8 @@ import { hasYouTubeCameraGaze, stripYouTubeCameraGaze, YOUTUBE_CAMERA_GAZE_RULE 
 
 export type ImagePromptSettings = Pick<GenerationConfig, 'imageModel' | 'aspectRatio' | 'resolution' | 'openaiImageOptions' | 'imagePromptCategory' | 'originalPrompt' | 'seedreamOptions' | 'nanoBanana3Options'> & Partial<Pick<GenerationConfig, 'imageOperation' | 'brainstormNoText'>>;
 type EditIntentSettings = Partial<Pick<GenerationConfig, 'originalPrompt' | 'imageOperation' | 'imageModel' | 'nanoBanana3Options'>>;
-const WHOLE_IMAGE_EDIT_MODELS = 'Whole-image Edit is available with GPT Image 2.6, Nano Banana 2.1, and Nano Banana 3. Draw an Edit area to edit with this model.';
-export const supportsWholeImageEdit = (model: GenerationConfig['imageModel']): boolean => model === 'gemini-nano-banana-2.1' || model === NANO_BANANA_3_MODEL || isOpenAIImageModel(model);
+const WHOLE_IMAGE_EDIT_MODELS = 'Whole-image Edit is available with GPT Image 2.6, Nano Banana 2.1, Nano Banana 3, and ImagineArt 2.0 Edit. Draw an Edit area to edit with this model.';
+export const supportsWholeImageEdit = (model: GenerationConfig['imageModel']): boolean => model === 'gemini-nano-banana-2.1' || model === NANO_BANANA_3_MODEL || model === 'imagineart-2.0-edit' || isOpenAIImageModel(model);
 
 // UI mentions and provider inputs use the same upload order.
 // Quoted copy and ordinary prose must survive without whitespace/word rewrites.
@@ -465,11 +465,17 @@ const CATEGORY_DIRECTION: Record<BrainstormCategory, string> = {
 
 const CHANNEL_BANNER_DIRECTION = 'Create channel banner concepts following the stated brief and selected canvas. An old banner used as an example supplies only the roles requested by the brief; replacing it does not require preserving its text treatment, reflections, layout or colors. Include every required experience or scene in each complete concept, rather than choosing a subset. If the same person appears in multiple adventures, keep the same identity in every appearance. Do not apply video-thumbnail duration-overlay clearance or invent a video hook or slogan.';
 
+const IMAGINEART_TARGET_NAMES = new Map<string, string>([
+  ['imagineart-2.0', 'ImagineArt 2.0'], ['imagineart-2.0-edit', 'ImagineArt 2.0 Edit'],
+  ['imagineart-1.5', 'ImagineArt 1.5'], ['imagineart-1.5-pro', 'ImagineArt 1.5 Pro'], ['z-image-turbo', 'Z-Image Turbo'],
+]);
+
 const getImagePromptTargetName = (settings: ImagePromptSettings): string => settings.imageModel === SEEDREAM_MODEL
   ? 'Seedream 5.5' : settings.imageModel === NANO_BANANA_3_MODEL
     ? 'Nano Banana 3' : isOpenAIImageModel(settings.imageModel)
       ? 'GPT Image 2.6 Sunburst' : settings.imageModel === 'gemini-nano-banana-2.1' ? 'Nano Banana 2.1'
-        : settings.imageModel === 'gemini-3.1-flash-image-preview' ? 'Nano Banana 2' : 'Nano Banana Pro';
+        : settings.imageModel === 'gemini-3.1-flash-image-preview' ? 'Nano Banana 2'
+          : IMAGINEART_TARGET_NAMES.get(settings.imageModel) || 'Nano Banana Pro';
 
 function buildSeedreamGuidance(task: 'enhance' | 'brainstorm' | 'variation', references: ReferenceImage[], settings: ImagePromptSettings, count: number, category?: BrainstormCategory): string {
   const mode = settings.seedreamOptions?.mode || 'text-to-image';

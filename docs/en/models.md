@@ -22,11 +22,16 @@ An accepted job keeps its provider and task identity. Changing the route, switch
 
 | Kind | Model | Routes in Auto order (first is also the default) |
 | --- | --- | --- |
-| Image | Nano Banana 3 | fal.ai |
-| Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter |
-| Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter |
-| Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI |
-| Image | Seedream 5.5 | fal.ai |
+| Image | Nano Banana 3 | fal.ai → ImagineArt |
+| Image | Nano Banana Pro | fal.ai → Google Gemini → OpenRouter → ImagineArt |
+| Image | Nano Banana 2.1 | fal.ai → Google Gemini → OpenRouter → ImagineArt |
+| Image | GPT Image 2.6 Sunburst | fal.ai → OpenAI → ImagineArt |
+| Image | Seedream 5.5 | fal.ai → ImagineArt |
+| Image | [ImagineArt 2.0](#imagineart) | ImagineArt |
+| Image | [ImagineArt 2.0 Edit](#imagineart) | ImagineArt |
+| Image | [ImagineArt 1.5](#imagineart) | ImagineArt |
+| Image | [ImagineArt 1.5 Pro](#imagineart) | ImagineArt |
+| Image | [Z-Image Turbo](#imagineart) | ImagineArt |
 | Video | Seedance 2.5 | fal.ai → EvoLink → OpenRouter |
 | Video | MiniMax H3 Max | fal.ai → EvoLink |
 | Video | Gemini Omni 1.2 Flash | fal.ai |
@@ -65,6 +70,27 @@ Attaching a reference guides a new image; it does not automatically enable **Edi
 - **Prompting guide:** **Enhance** and **Brainstorm** follow Google’s [Nano Banana 3 prompting guide](https://ai.google.dev/gemini-api/docs/image-generation)—narrative scene phrasing (subject, framing, camera, lighting, materials), indexed reference grounding, clean alpha transparency without faux checkerboards, and mode-tailored rules for `edit`, `svg-layering`, `layer-decomposition`, `segment`, `dense-perception` and `video-to-image`.
 
 **Seedream 5.5** can generate images, edit with up to ten ordered reference images, or extract layers from one source with **Layerize**. The layer count includes the base image. Transparent output requires PNG. Layer extraction returns assets; it is not a protected edit of the original.
+
+### ImagineArt
+
+**ImagineArt** is a bring-your-own-key image route at `https://api.imagine.art/v1`. Save the key as `IMAGINE_API_KEY` on the hosted server or in **Provider keys** on desktop (macOS Keychain or Windows Credential Manager). Requests use `Authorization: Bearer` and stay server-side. ImagineArt generations are asynchronous: the app submits the job, stores the accepted task ID with the provider and polls `GET /generations/{id}/status`. An accepted job keeps its ImagineArt task identity across reloads and route changes, and it is never resubmitted automatically. Promote/ready outputs are downloaded into the private gallery; provider failures are terminal and never trigger a second paid submission.
+
+ImagineArt exposes its own image models and variants of models already in Banana Studio. Select **ImagineArt** in **Provider routing** for an existing image model, or select one of ImagineArt's own models. ImagineArt's own models are routed only to ImagineArt.
+
+| ImagineArt model | API ID | Inputs | Public credits / USD per image |
+| --- | --- | --- | --- |
+| ImagineArt 2.0 | `imagineart-2.0` | `prompt`, `aspect_ratio` | 15 credits / $0.045 |
+| ImagineArt 2.0 Edit | `imagineart-2.0-edit` | `prompt`, `aspect_ratio`, 1–3 `image_urls` | 25 credits / $0.075 |
+| ImagineArt 1.5 | `imagineart-1.5` | `prompt`, `aspect_ratio` | 10 credits / $0.030 |
+| ImagineArt 1.5 Pro | `imagineart-1.5-pro` | `prompt`, `aspect_ratio` | 18 credits / $0.054 |
+| Z-Image Turbo | `z-image-turbo` | `prompt`, `aspect_ratio` | 5 credits / $0.015 |
+
+Existing models map to ImagineArt's generate/edit variants: Nano Banana Pro → `nano-banana-pro` / `nano-banana-pro-edit`, Nano Banana 2.1 → `nano-banana-2.1` / `nano-banana-2.1-edit`, Nano Banana 3 → `nano-banana-3` / `nano-banana-3-edit`, Seedream 5.5 → `seedream-5.5` / `seedream-5.5-edit`, and GPT Image 2.6 Sunburst → `gpt-image-2.6-sunburst` / `gpt-image-2.6-sunburst-edit`. References select the edit variant and are sent as `image_urls` (up to 10 for existing models, 1–3 for ImagineArt 2.0 Edit).
+
+- **Strict inputs:** ImagineArt accepts only documented model inputs. Unsupported options are rejected before submission instead of being silently dropped. Prompts are limited to 2,000 characters; reference URLs must be public HTTPS URLs up to 2,048 characters without credentials (local desktop references are uploaded through ImagineArt's Files API). Local reference uploads and outputs must be PNG, JPEG or WebP; outputs are saved privately to the gallery.
+- **Resolution/ratio limits:** ImagineArt's own models do not expose a `resolution` input, so select 1K in the app. Existing models accept their ImagineArt resolution set: Nano Banana Pro and Nano Banana 3 1K/2K/4K, Nano Banana 2.1 1K, Seedream 5.5 1K/2K, GPT Image 2.6 Sunburst 1K/2K. All app aspect ratios are supported.
+- **Unsupported settings:** Protected Edit area, GPT Image 2.6 SVG/GIF/quality/size options, Seedream Layerize/watermark/batching options, and Nano Banana 3 specialized modes, thinking levels, search, system prompts, PDF/video inputs and multi-image options are rejected before any provider request. Choose fal.ai/OpenAI/EvoLink for those features.
+- **Costs:** Previews and usage logs use ImagineArt's public cost table (`GET /cost` and `GET /cost/rate`, $0.003 per credit). When a completed task returns `credits`, that actual credit amount is recorded; otherwise the table value for the selected model and resolution is used. See [ImagineArt API docs](https://platform.imagine.art/docs).
 
 ## Video differences
 
@@ -237,6 +263,7 @@ Create a key in the provider's dashboard and save it in the matching desktop fie
 | --- | --- | --- |
 | fal.ai | `FAL_KEY` | [Key dashboard](https://fal.ai/dashboard/keys) |
 | EvoLink | `EVOLINK_API_KEY` | [EvoLink account](https://evolink.ai) |
+| ImagineArt | `IMAGINE_API_KEY` | [ImagineArt API platform](https://platform.imagine.art/docs) |
 | OpenAI | `OPENAI_API_KEY` | [API keys](https://platform.openai.com/api-keys) |
 | OpenRouter | `OPENROUTER_API_KEY` | [API keys](https://openrouter.ai/settings/keys) |
 | Anthropic | `ANTHROPIC_API_KEY` | [Claude Console API keys](https://console.anthropic.com/settings/keys) |
@@ -251,6 +278,7 @@ For YouTube, create/select your own Google Cloud project, enable **YouTube Data 
 | --- | --- |
 | One billing account for images, creative text and supported video | Add `FAL_KEY`; leave the models on fal.ai. MAGI-2 and footage analysis need other providers. |
 | MAGI-2 only | Add `EVOLINK_API_KEY`; leave MAGI-2 on EvoLink. |
+| ImagineArt own models or an ImagineArt image route | Add `IMAGINE_API_KEY`; select ImagineArt in **Provider routing** for existing image models, or choose an ImagineArt model. |
 | Nano images + Gemini Enhance / Brainstorm with a direct key | Add `GEMINI_API_KEY`; route Nano Banana Pro or 2.1 and Gemini 4 Hydrogen to Google Gemini. Select Hydrogen for the global text model, Enhance image prompt, Enhance video prompt and Brainstorm. |
 | Direct GPT images + GPT text | Add `OPENAI_API_KEY`; route Sunburst and GPT-6.3 Astra to OpenAI. For the global text model, select Astra or route GPT-6.2 Sol to OpenAI and select Sol. |
 | YouTube analysis + new thumbnail concepts | Configure YouTube Data API for search and direct Gemini for footage, then select your creative text and image routes. |

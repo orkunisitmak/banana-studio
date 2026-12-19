@@ -18,6 +18,7 @@ import { normalizePromptPreparation } from '../../src/lib/prompts/promptPreparat
 import { normalizeYouTubeSource } from '../../src/lib/youtube/youtubeSource.js';
 import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
 import { MediaAccessError } from '../../src/lib/references/mediaAccess.js';
+import { resolveImagineArtApiModel, validateImagineArtImageRequest } from '../../src/lib/images/imagineArt.js';
 
 export class ImageJobInputError extends Error {}
 const invalid = (message: string): never => { throw new ImageJobInputError(message); };
@@ -52,6 +53,7 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   if (body.options != null && (typeof body.options !== 'object' || Array.isArray(body.options))) invalid('Invalid image options.');
   let provider;
   try { provider = chooseProvider(body.model, body.provider); } catch (error) { return invalid((error as Error).message); }
+  const imagineart = provider === 'imagineart';
   const options = getOpenAIImageOptions(isOpenAIImageModel(body.model) ? body.options : undefined, body.model);
   const optionError = validateOpenAIImageOptions(options, body.model) || validateOpenAIImageSize(getOpenAIImageSize({ ...body, openaiImageOptions: options }), options.outputFormat);
   if (optionError) invalid(optionError);
@@ -81,6 +83,14 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
       ...(ref.editRegion ? { editRegion: copyEditRegion(ref.editRegion) } : {}) };
   });
   if (new Set(refs.map(ref=>ref.id)).size !== refs.length) invalid('Reference IDs must be unique.');
+  if (imagineart) {
+    const error = validateImagineArtImageRequest({
+      model: body.model, prompt: body.prompt, aspectRatio: body.aspectRatio, resolution: body.resolution,
+      imageUrls: refs.map(ref => ref.data), options, seedreamOptions, nanoBanana3Options,
+      hasEditRegion: refs.some(ref => ref.editRegion != null), validateUrls: false,
+    });
+    if (error) invalid(error);
+  }
   const requestedOperation = getRequestedImageOperation(body.imageOperation, refs) ?? invalid('Invalid image action.');
   const imageOperation = seedream ? (seedreamOptions!.mode === 'text-to-image' ? 'generate' : 'edit')
     : nb3 ? (nanoBanana3Options!.mode === 'edit' ? 'edit' : 'generate')
@@ -152,10 +162,20 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   try {
     prepared = seedream ? { prompt: seedreamOptions.mode === 'edit' ? normalizeReferencePrompt(payload.prompt,refs) : payload.prompt, referenceImages: refs }
       : nb3 ? prepareNanoBanana3Generation(payload.prompt, refs, { ...payload, imageModel: NANO_BANANA_3_MODEL, nanoBanana3Options })
+      : imagineart ? { prompt: normalizeReferencePrompt(payload.prompt, refs), referenceImages: refs }
       : prepareSunburstGeneration(payload.prompt, refs, { ...payload, imageModel: body.model, openaiImageOptions: options });
   } catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid prompt references.'); }
   if (prepared.prompt.length > maxPromptLength) invalid('Shorten the prompt to leave room for reference instructions.');
-  const metadata = { generationProvider: provider, providerModel: payload.model, originalPrompt: payload.originalPrompt, youtubeSource: payload.youtubeSource, promptPreparation: payload.promptPreparation,
+  if (imagineart) {
+    const error = validateImagineArtImageRequest({
+      model: body.model, prompt: prepared.prompt, aspectRatio: body.aspectRatio, resolution: body.resolution,
+      imageUrls: refs.map(ref => ref.data), options, seedreamOptions, nanoBanana3Options,
+      hasEditRegion: refs.some(ref => ref.editRegion != null), validateUrls: false,
+    });
+    if (error) invalid(error);
+  }
+  const providerModel = imagineart ? resolveImagineArtApiModel(payload.model, refs.length > 0) : payload.model;
+  const metadata = { generationProvider: provider, providerModel, originalPrompt: payload.originalPrompt, youtubeSource: payload.youtubeSource, promptPreparation: payload.promptPreparation,
     imageOperation, seedreamOptions, nanoBanana3Options, openaiImageOptions: isOpenAIImageModel(payload.model) ? options : undefined, imagePromptCategory: payload.imagePromptCategory,
     imageGenerationPrompt: prepared.prompt, imageGenerationReferenceIds: prepared.referenceImages.map(ref=>ref.id),
     imageRequestedSize: isOpenAIImageModel(payload.model) ? getOpenAIImageSize({ ...payload, openaiImageOptions: options }) : seedream ? undefined : nb3 ? `${nanoBanana3Options!.resolution} · ${nanoBanana3Options!.aspectRatio}` : `${payload.resolution} · ${payload.aspectRatio}` };

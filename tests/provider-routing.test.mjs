@@ -49,14 +49,16 @@ test('every key combination selects only a configured route for the same model',
     assert.throws(() => resolveProvider('gpt-image-2.5-sunburst', provider, {openai:true,fal:true,openrouter:true,codex:true}), /Unsupported/);
     assert.throws(() => resolveProvider('seedance-2.0', provider, {openai:true,fal:true,openrouter:true,evolink:true}), /Unsupported/);
   }
-  assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai']);
-  assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal']);
+  assert.deepEqual(MODEL_ROUTES['gpt-image-2.6-sunburst'], ['fal','openai','imagineart']);
+  assert.deepEqual(MODEL_ROUTES['gemini-nano-banana-3'], ['fal','imagineart']);
+  assert.deepEqual(MODEL_ROUTES['imagineart-2.0'], ['imagineart']);
+  assert.deepEqual(MODEL_ROUTES['z-image-turbo'], ['imagineart']);
   assert.deepEqual(MODEL_ROUTES['gpt-6.3-astra'], ['fal','evolink','openai','openrouter']);
   assert.deepEqual(MODEL_ROUTES['happy-wan'], ['fal']);
   assert.deepEqual(MODEL_ROUTES['muse-video-2'], ['fal']);
   assert.throws(()=>resolveProvider('__proto__','auto',{fal:true}),/Unsupported/);
   for (const [model,routes] of Object.entries(MODEL_ROUTES)) {
-    assert.equal(routes[0],model === 'magi-2' ? 'evolink' : 'fal');
+    assert.equal(routes[0],model === 'magi-2' ? 'evolink' : model.startsWith('imagineart-') || model === 'z-image-turbo' ? 'imagineart' : 'fal');
     assert.throws(()=>resolveProvider(model,'off',Object.fromEntries(routes.map(route=>[route,true]))),/turned off/);
     if(routes.length>1)assert.throws(()=>resolveProvider(model,undefined,{[routes[1]]:true}),/Auto/, 'default is pinned; only explicit Auto may choose another provider');
   }

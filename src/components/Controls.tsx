@@ -49,6 +49,7 @@ import { getYouTubeDraftKey, prepareYouTubeBrainstormDraft, type YouTubeBrainsto
 
 import { SeedreamSettings } from './SeedreamSettings';
 import { DEFAULT_SEEDREAM_OPTIONS, getSeedreamDraftError, SEEDREAM_MODEL, type SeedreamOptions } from '../lib/images/seedream55';
+import { IMAGINEART_OWN_IMAGE_MODELS, isImagineArtImageModel, validateImagineArtImageRequest } from '../lib/images/imagineArt';
 import { NanoBanana3Settings } from './NanoBanana3Settings';
 import {
   getNanoBanana3DraftError,
@@ -1722,6 +1723,10 @@ export const Controls: React.FC<ControlsProps> = ({
   });
   const updateImageModel = (imageModel: GenerationConfig['imageModel']) => {
     if (!enabled(imageModel)) return;
+    if ((IMAGINEART_OWN_IMAGE_MODELS as readonly string[]).includes(imageModel)) {
+      onChange(current => ({ ...current, imageModel, resolution: '1K' }));
+      return;
+    }
     if (imageModel === NANO_BANANA_3_MODEL) {
       onChange(current => {
         const nextOptions = normalizeNanoBanana3Options({
@@ -1753,7 +1758,7 @@ export const Controls: React.FC<ControlsProps> = ({
     try {
       const resolved = resolveImageOperation(config);
       return resolved.referenceImages.some(ref => ref.editScope === 'image') && !supportsWholeImageEdit(config.imageModel)
-        ? 'Draw an Edit area on the source image, or choose GPT Image 2.6, Nano Banana 2.1, or Nano Banana 3 to edit the whole image.' : null;
+        ? 'Draw an Edit area on the source image, or choose GPT Image 2.6, Nano Banana 2.1, Nano Banana 3 or ImagineArt 2.0 Edit to edit the whole image.' : null;
     } catch (error) {
       return error instanceof Error ? error.message : IMAGE_EDIT_SOURCE_REQUIRED;
     }
@@ -1773,6 +1778,14 @@ export const Controls: React.FC<ControlsProps> = ({
   const referenceError = config.mode === 'image' ? imageReferenceError(config.imageModel, config.referenceImages) : null;
   const seedreamError = isSeedream ? getSeedreamDraftError(config.seedreamOptions, config.prompt, config.referenceImages, isBrainstormActive) : null;
   const nanoBanana3Error = isNanoBanana3 ? getNanoBanana3DraftError(nb3, config.prompt, config.referenceImages, isBrainstormActive) : null;
+  const imagineArtError = config.mode === 'image' && providerRoute.provider === 'imagineart' && isImagineArtImageModel(config.imageModel)
+    ? validateImagineArtImageRequest({
+      model: config.imageModel, prompt: config.prompt, aspectRatio: config.aspectRatio, resolution: config.resolution,
+      imageUrls: config.referenceImages.map(ref => ref.data), options: openaiImageOptions,
+      seedreamOptions: isSeedream ? seedream : undefined, nanoBanana3Options: isNanoBanana3 ? nb3 : undefined,
+      hasEditRegion: config.referenceImages.some(ref => ref.editRegion != null), validateUrls: false,
+    })
+    : null;
   const hasBrainstormInput = brainstormCategory === 'simple' || config.youtubeSource
     ? Boolean(config.prompt.trim() || config.referenceImages.length) : config.referenceImages.length > 0;
   const handleBrainstorm = async () => {
@@ -2633,7 +2646,10 @@ export const Controls: React.FC<ControlsProps> = ({
         { label: 'Extend', value: 'extend' },
       ].map(option => providerRoute.provider === 'openrouter' && option.value !== 'generate' ? { ...option, disabled: true } : option);
   const aspectRatioOptions = [ { label: '1:1', value: '1:1' }, { label: '3:4', value: '3:4' }, { label: '4:3', value: '4:3' }, { label: '9:16', value: '9:16' }, { label: '16:9', value: '16:9' } ];
-  const resolutionOptions = [ { label: '1K', value: '1K' }, { label: '2K', value: '2K' }, { label: '4K', value: '4K' } ];
+  const imagineArtNoResolution = (IMAGINEART_OWN_IMAGE_MODELS as readonly string[]).includes(config.imageModel);
+  const resolutionOptions = imagineArtNoResolution
+    ? [ { label: '1K', value: '1K' } ]
+    : [ { label: '1K', value: '1K' }, { label: '2K', value: '2K' }, { label: '4K', value: '4K' } ];
   const videoAspectRatioOptions = usesSourceFrameAspectRatio
     ? [{ label: 'Source frame', value: 'adaptive' }]
     : selectedVideoModel === OMNI_MODEL
@@ -2705,10 +2721,10 @@ export const Controls: React.FC<ControlsProps> = ({
   const isSunburst = isOpenAIImageModel(config.imageModel);
   const routeInputError = routeMessage || (isVideoMode && config.videoProvider !== providerRoute.provider ? 'Updating video route…' : null);
   const videoInputError = isVideoMode ? videoDraftError({ ...config, videoProvider: providerRoute.provider }) : null;
-  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && hasBrainstormInput);
+  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !imagineArtError && !sunburstError && !imageEditError && hasBrainstormInput);
   const canGenerate = !routeInputError && !isDraftLoading && !uploadingReferenceVideos && !hasStaleEnhancedPrompt && (isVideoMode
     ? !videoInputError && !readingReferences
-    : !isBrainstormActive && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || nb3PromptOptional || (!isSunburst && !isNanoBanana3 && config.referenceImages.length > 0)));
+    : !isBrainstormActive && !referenceError && !seedreamError && !nanoBanana3Error && !imagineArtError && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || nb3PromptOptional || (!isSunburst && !isNanoBanana3 && config.referenceImages.length > 0)));
 
   if (isMinimized) {
     return (
@@ -2731,7 +2747,7 @@ export const Controls: React.FC<ControlsProps> = ({
     );
   }
 
-  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
+  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || imagineArtError || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
   const modelInputHint = isLayerize
     ? 'Layerize separates one image into a base and PNG layers. Leave the prompt empty for automatic separation, or target elements with normalized <bbox>left top right bottom</bbox> tags.'
     : isSeedream && seedream.mode === 'edit' ? 'All attached images are sent in order. Identify sources in your instructions (for example, “replace the object in Figure 1 with the one in Figure 2”).'

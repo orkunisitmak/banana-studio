@@ -3,6 +3,7 @@ import { ASTRA_TEXT_MODEL, OPENAI_TEXT_MODEL, getOpenAITextModelLabel, type Open
 import { getImagePromptContextKey, GPT_IMAGE_26_SUNBURST_MODEL, isImagePromptContextCurrent, isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from './lib/images/openaiImage.js';
 import { SEEDREAM_MODEL, type SeedreamOptions, type SeedreamResult } from './lib/images/seedream55.js';
 import { NANO_BANANA_3_MODEL, type NanoBanana3Options, type NanoBanana3Result } from './lib/images/nanoBanana3.js';
+import { IMAGINEART_15_MODEL, IMAGINEART_15_PRO_MODEL, IMAGINEART_20_EDIT_MODEL, IMAGINEART_20_MODEL, IMAGINEART_Z_IMAGE_TURBO_MODEL, getImagineArtImageCost, isImagineArtOwnImageModel, type ImagineArtOwnImageModelId } from './lib/images/imagineArt.js';
 import { getMagi2AspectRatios, MAGI2_MODEL, type Magi2Mode } from './lib/video/magi2.js';
 export { MAGI2_MODEL, type Magi2Mode };
 export { MAGI2_ENDPOINTS } from './lib/video/magi2.js';
@@ -20,7 +21,7 @@ export type { H3MaxMode, H3MaxOptions, H3MaxSelection } from './lib/video/h3Max.
 export type AspectRatio = '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
 export type Resolution = '1K' | '2K' | '4K';
 /** Retired model IDs remain readable in historical gallery rows. */
-export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | typeof NANO_BANANA_3_MODEL | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | typeof RETIRED_GPT_IMAGE_25_MODEL | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL;
+export type ImageModelId = 'gemini-3-pro-image-preview' | 'gemini-nano-banana-2.1' | typeof NANO_BANANA_3_MODEL | 'gemini-3.1-flash-image-preview' | 'gpt-image-2-beta' | typeof RETIRED_GPT_IMAGE_25_MODEL | 'gpt-image-2.6-flare' | typeof GPT_IMAGE_26_SUNBURST_MODEL | typeof SEEDREAM_MODEL | ImagineArtOwnImageModelId;
 export type ImageOperation = 'generate' | 'edit';
 export interface OpenAIImageOptions {
   quality: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -72,6 +73,11 @@ export const IMAGE_MODEL_OPTIONS: { label: string; value: ImageModelId }[] = [
   { label: 'Nano Banana 3', value: NANO_BANANA_3_MODEL },
   { label: 'GPT Image 2.6 Sunburst', value: GPT_IMAGE_26_SUNBURST_MODEL },
   { label: 'Seedream 5.5', value: SEEDREAM_MODEL },
+  { label: 'ImagineArt 2.0', value: IMAGINEART_20_MODEL },
+  { label: 'ImagineArt 2.0 Edit', value: IMAGINEART_20_EDIT_MODEL },
+  { label: 'ImagineArt 1.5', value: IMAGINEART_15_MODEL },
+  { label: 'ImagineArt 1.5 Pro', value: IMAGINEART_15_PRO_MODEL },
+  { label: 'Z-Image Turbo', value: IMAGINEART_Z_IMAGE_TURBO_MODEL },
 ];
 
 /** Resolve new drafts without relabeling or rewriting saved generations. */
@@ -469,6 +475,10 @@ export const estimateImageCost = (
   // Historical costs cannot be inferred without Sunburst quality/size. New
   // generation previews use getImageCostPreview with the full settings.
   if (isStoredOpenAIImageModel(model) || model === SEEDREAM_MODEL) return count === 0 ? 0 : null;
+  if (isImagineArtOwnImageModel(model)) {
+    const cost = getImagineArtImageCost(model, resolution);
+    return cost == null ? null : cost * count;
+  }
   // Nano Banana 2.1 and 3 bill actual input, thinking and image-output tokens.
   // The queue does not expose them; never reuse Nano Banana 2's flat fees.
   if (model === 'gemini-nano-banana-2.1' || model === NANO_BANANA_3_MODEL) return count === 0 ? 0 : null;

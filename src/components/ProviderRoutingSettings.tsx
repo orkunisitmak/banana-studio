@@ -115,6 +115,6 @@ export function ProviderRoutingSettings() {
       <p className="my-3 text-xs text-gray-400">Apply a provider or turn a model off for everyone. Let people choose restores their saved routes. A personal Off still blocks new requests.</p>
       {Object.keys(MODELS).map(model => <div key={model} className="mb-3"><p className="mb-1 text-sm">{MODELS[model]}</p><RouteControl workspace route={modelRoute(model,settings,availability)} showError={false} /></div>)}
     </details>}
-    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. Muse Video 2 runs only on fal.ai. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.</p>
+    <p className="text-xs leading-relaxed text-gray-500">Models default to fal.ai, except MAGI-2 on EvoLink. ImagineArt models run only on ImagineArt; existing image models can also be routed to ImagineArt. Muse Video 2 runs only on fal.ai. Seedance 2.5 Relaxed is available through EvoLink. YouTube lookup uses a separate YouTube Data API key.</p>
   </section>;
 }

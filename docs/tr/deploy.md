@@ -69,6 +69,7 @@ Ortam değişkeni, Vercel'in uygulamaya verdiği isimli bir ayardır. Kurulum ek
 | `CRON_SECRET` | Parola yöneticinle ürettiğin yeni rastgele sır; tercihen en az 32 karakter | Evet |
 | `FAL_KEY` | fal.ai anahtarı | Muse Video 2 için gerekli (yalnızca fal.ai); MAGI-2 dışındaki varsayılan görsel, yaratıcı metin ve video rotaları ile bazı video ön işlemlerini kapsar. |
 | `EVOLINK_API_KEY` | EvoLink anahtarı | MAGI-2 için gerekli; Seedance, H3 Max ve yaratıcı metin için alternatif |
+| `IMAGINE_API_KEY` | ImagineArt API anahtarı | ImagineArt'ın kendi görsel modelleri için gerekli; mevcut görsel modeller için isteğe bağlı ImagineArt rotası |
 | `OPENAI_API_KEY` | OpenAI anahtarı | Sunburst görselleri, GPT-6.3 Astra ve GPT-6.2 Sol için doğrudan rota |
 | `OPENROUTER_API_KEY` | OpenRouter anahtarı | Desteklenen görsel, yaratıcı metin ve Seedance modları için alternatif |
 | `ANTHROPIC_API_KEY` | Anthropic anahtarı | Claude Opus 5.5 için doğrudan rota |

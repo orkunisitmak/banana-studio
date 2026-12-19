@@ -1,21 +1,26 @@
 /** First route is the default. Explicit Auto chooses a configured route before
  * submission; accepted work stays pinned to its original provider. */
-export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink';
+export type AIProvider = 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'fal' | 'evolink' | 'imagineart';
 /** Historical receipts can name a provider that no longer accepts submissions. */
 export type StoredAIProvider = AIProvider | 'codex';
 export type ProviderChoice = AIProvider | 'auto' | 'off';
 export const PROVIDER_LABELS: Record<StoredAIProvider, string> = {
-  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', codex: 'ChatGPT plan (Codex)',
+  openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic', gemini: 'Google Gemini', fal: 'fal.ai', evolink: 'EvoLink', imagineart: 'ImagineArt', codex: 'ChatGPT plan (Codex)',
 };
 export const PROVIDER_KEYS: Record<AIProvider, string> = {
-  openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY', fal: 'FAL_KEY', evolink: 'EVOLINK_API_KEY',
+  openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', anthropic: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY', fal: 'FAL_KEY', evolink: 'EVOLINK_API_KEY', imagineart: 'IMAGINE_API_KEY',
 };
 export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
-  'gpt-image-2.6-sunburst': ['fal', 'openai'],
-  'seedream-5.5': ['fal'],
-  'gemini-3-pro-image-preview': ['fal', 'gemini', 'openrouter'],
-  'gemini-nano-banana-2.1': ['fal', 'gemini', 'openrouter'],
-  'gemini-nano-banana-3': ['fal'],
+  'gpt-image-2.6-sunburst': ['fal', 'openai', 'imagineart'],
+  'seedream-5.5': ['fal', 'imagineart'],
+  'gemini-3-pro-image-preview': ['fal', 'gemini', 'openrouter', 'imagineart'],
+  'gemini-nano-banana-2.1': ['fal', 'gemini', 'openrouter', 'imagineart'],
+  'gemini-nano-banana-3': ['fal', 'imagineart'],
+  'imagineart-2.0': ['imagineart'],
+  'imagineart-2.0-edit': ['imagineart'],
+  'imagineart-1.5': ['imagineart'],
+  'imagineart-1.5-pro': ['imagineart'],
+  'z-image-turbo': ['imagineart'],
   'claude-opus-5.5': ['fal', 'evolink', 'anthropic', 'openrouter'],
   'gpt-6.2-sol': ['fal', 'evolink', 'openai', 'openrouter'],
   'gpt-6.3-astra': ['fal', 'evolink', 'openai', 'openrouter'],

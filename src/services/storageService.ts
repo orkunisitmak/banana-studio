@@ -18,6 +18,7 @@ import { getSavedMuseVideo2Settings } from '../lib/gallery/recreateDraft';
 import { videoTaskProvider } from '../lib/video/videoProviderName';
 import { resolveHappyWanTier } from '../lib/video/happyWan';
 import { NANO_BANANA_3_MODEL } from '../lib/images/nanoBanana3Model';
+import { encodeCanvasImage } from './imageCompression';
 
 const DB_NAME = 'NanoGenDB';
 const STORE_NAME = 'images';
@@ -790,9 +791,9 @@ export const compressImage = (dataUrl: string, maxWidth = 1024, quality = 0.85):
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      // Return as JPEG for smaller size
-      const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-      resolve(compressedDataUrl);
+      // Keep alpha as WebP; opaque photos stay small JPEGs.
+      const { data, mimeType } = encodeCanvasImage(canvas, quality);
+      resolve(`data:${mimeType};base64,${data}`);
     };
     img.onerror = (e) => reject(e);
     img.src = dataUrl;

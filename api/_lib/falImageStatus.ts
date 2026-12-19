@@ -3,6 +3,7 @@ import { isSeedreamEndpoint, type SeedreamResult } from '../../src/lib/images/se
 import { archiveSeedreamResult, readArchivedSeedreamResult, SeedreamArchiveRejected } from './seedreamResultStorage.js';
 import { isNanoBanana3Endpoint, type NanoBanana3Result } from '../../src/lib/images/nanoBanana3.js';
 import { archiveNanoBanana3Result, NanoBanana3ArchiveRejected, readArchivedNanoBanana3Result } from './nanoBanana3ResultStorage.js';
+import { isBackgroundRemovalEndpoint } from '../../src/lib/images/backgroundRemoval.js';
 
 const FAL_QUEUE_BASE = 'https://queue.fal.run';
 /**
@@ -160,7 +161,9 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
     // Omni and Happy Wan video results return { video: { url } }.
     const videoUrl = (resultData?.video as { url?: unknown } | undefined)?.url;
     const video = typeof videoUrl === 'string' && /^https?:\/\//i.test(videoUrl) ? [videoUrl] : [];
-    const output = images.length ? images : video;
+    const cutoutUrl = isBackgroundRemovalEndpoint(endpoint) ? (resultData?.image as { url?: unknown } | undefined)?.url : undefined;
+    const cutout = typeof cutoutUrl === 'string' && /^https?:\/\//i.test(cutoutUrl) ? [cutoutUrl] : [];
+    const output = images.length ? images : cutout.length ? cutout : video;
     if (!output.length) return report(502, { error: 'fal.ai returned no media in the completed result' });
     return report(200, { status: 'SUCCEEDED', output, progress: 1 });
   }

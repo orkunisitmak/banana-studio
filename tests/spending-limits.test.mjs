@@ -355,7 +355,7 @@ test('SpendingMeter notes generations counted at an estimate', async () => {
 // that admits before checking the limit, fails here.
 test('every paid route reaches the spending check through the shared admission', () => {
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-  const paid = ['anthropic-text-generate', 'evolink-generate', 'fal-h3-video', 'fal-image-generate', 'fal-video-scale', 'gemini-generate',
+  const paid = ['anthropic-text-generate', 'evolink-generate', 'fal-h3-video', 'fal-image-generate', 'fal-remove-background', 'fal-video-scale', 'gemini-generate',
     'openai-image-generate', 'openai-text-generate', 'openrouter-text-generate', 'seedance-video'];
   const admitting = fs.readdirSync(path.join(root, 'api')).filter(name => name.endsWith('.ts'))
     .filter(name => /\bstart(?:Paid|OpenAI)Request\(req/.test(read(`api/${name}`))).map(name => name.replace(/\.ts$/, ''));

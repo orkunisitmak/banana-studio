@@ -32,6 +32,7 @@ const ROUTES = [
   { name: 'fal image', entry: 'api/fal-image-generate.ts', kind: 'image', model:'gemini-3-pro-image-preview', pin:'fal', body: { endpoint: 'fal-ai/nano-banana-pro', input: { prompt: 'a cat' } } },
   { name: 'Seedream', entry:'api/fal-image-generate.ts', kind:'image', model:'seedream-5.5', pin:'fal', body:{endpoint:'bytedance/seedream/v5.5/text-to-image',input:{prompt:'a cat'}} },
   { name: 'fal video scale', entry: 'api/fal-video-scale.ts', kind: 'image', model:'seedance-2.5', pin:'evolink', body: { videoUrl: 'https://example.com/a.mp4', width: 640, height: 360 } },
+  { name: 'Remove background', entry: 'api/fal-remove-background.ts', kind: 'image', model: 'background-removal', pin: 'fal', body: { imageUrl: 'https://example.com/source.png' } },
   { name: 'MiniMax H3 video', entry: 'api/fal-h3-video.ts', kind: 'image', model:'minimax-h3', pin:'fal', body: { prompt: 'a cat', mode: 'text_to_video' } },
   { name: 'Omni video', entry:'api/fal-h3-video.ts', kind:'image', pin:'fal', body:{videoModel:'gemini-omni-1.2-flash',mode:'text_to_video',prompt:'a cat',duration:5,aspectRatio:'16:9',resolution:'720p'} },
   { name: 'Happy Wan video', entry:'api/fal-h3-video.ts', kind:'image', pin:'fal', body:{videoModel:'happy-wan',mode:'text_to_video',prompt:'a cat',duration:5,aspectRatio:'16:9',resolution:'1080p',audio:true,enableSafetyChecker:true} },

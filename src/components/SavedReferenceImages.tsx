@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, FolderOpen, Globe2, Loader2, Pencil, Plus, X } from 'lucide-react';
+import { ArrowLeft, FolderOpen, Globe2, Loader2, Pencil, Plus, Scissors, X } from 'lucide-react';
 import type { SavedReferenceImage } from '../types';
 import { saveReferenceImage } from '../services/storageService';
+import { removeBackground } from '../services/backgroundRemovalService';
 import { SavedVisibilityControl } from './SavedVisibilityControl';
 
 export const SavedReferenceImages: React.FC<{
@@ -14,9 +15,26 @@ export const SavedReferenceImages: React.FC<{
 }> = ({ images, onAdd, onSaved, onRemove, onDragStart, onDragEnd }) => {
   const [editing, setEditing] = useState<SavedReferenceImage | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const removeBackgroundFrom = async (image: SavedReferenceImage) => {
+    if (busy) return;
+    setBusy(true); setRemovingId(image.id); setError('');
+    try {
+      const dataUrl = await removeBackground({ data: image.data, mimeType: image.mimeType });
+      const saved = await saveReferenceImage({
+        id: crypto.randomUUID(),
+        data: dataUrl,
+        mimeType: 'image/png',
+        name: `${image.name || 'Reference'} cutout`.slice(0, 80),
+        createdAt: Date.now(),
+      });
+      if (mounted.current) onSaved(saved);
+    } catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not remove background.'); }
+    finally { if (mounted.current) { setBusy(false); setRemovingId(null); } }
+  };
   const save = async () => {
     if (!editing || busy) return;
     setBusy(true); setError('');
@@ -48,6 +66,7 @@ export const SavedReferenceImages: React.FC<{
         </button>
         {image.isShared && <span title="All users" className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/70 p-0.5 text-violet-200"><Globe2 className="h-3 w-3" /></span>}
         {image.canEdit !== false && <>
+          <button type="button" disabled={busy} aria-label={`Remove background from saved reference ${image.name || index + 1}`} title="Remove background" onClick={() => void removeBackgroundFrom(image)} className="absolute left-0.5 top-0.5 grid h-7 w-7 place-items-center rounded bg-black/70 text-white hover:bg-violet-600 disabled:cursor-not-allowed disabled:opacity-40">{removingId === image.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Scissors className="h-3 w-3" />}</button>
           <button type="button" disabled={busy} aria-label={`Edit saved reference ${image.name || index + 1}`} onClick={() => { setEditing({ ...image }); setError(''); }} className="absolute right-0.5 top-0.5 grid h-7 w-7 place-items-center rounded bg-black/70 text-white hover:bg-violet-600"><Pencil className="h-3 w-3" /></button>
           <button type="button" disabled={busy} aria-label={`Remove saved reference ${image.name || index + 1}`} onClick={() => void remove(image.id)} className="absolute bottom-0.5 right-0.5 grid h-6 w-6 place-items-center rounded bg-black/70 text-red-300 hover:bg-red-600 hover:text-white"><X className="h-3 w-3" /></button>
         </>}

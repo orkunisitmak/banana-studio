@@ -9,6 +9,7 @@ const EVENT = 'banana-provider-routes-changed';
 const MODELS: Record<string,string> = Object.fromEntries(
   [...IMAGE_MODEL_OPTIONS,...VIDEO_MODEL_OPTIONS,...TEXT_MODEL_OPTIONS].map(({value,label}) => [value,label]),
 );
+MODELS['background-removal'] = 'Remove Background';
 interface SettingsSnapshot extends ProviderSettings { loading: boolean; userId?: string; error?: string }
 const emptySettings: ProviderSettings = {preferences:{},personal:{},policy:{},canManage:false};
 interface AvailabilitySnapshot { available: ProviderAvailability; error?: string }

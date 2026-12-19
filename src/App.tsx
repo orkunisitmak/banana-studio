@@ -51,6 +51,8 @@ import { mergeReconciledGalleryCosts } from './lib/gallery/galleryBillingRefresh
 import { describeMediaCount } from './lib/gallery/deleteConfirmation';
 import { createPromptPreparation } from './lib/prompts/promptPreparation';
 import { resolveTextModelPreferences } from './lib/prompts/textModels';
+import { removeBackground } from './services/backgroundRemovalService';
+import { BACKGROUND_REMOVAL_ENDPOINT } from './lib/images/backgroundRemoval';
 
 class DeletedVideoError extends Error { constructor() { super('The video was deleted.'); } }
 
@@ -1800,6 +1802,40 @@ const AuthorizedWorkspace: React.FC<{
     return id;
   };
 
+  const handleRemoveBackground = async (source: GeneratedMedia): Promise<void> => {
+    await assertWorkspaceSession();
+    if (adminGalleryUser) throw new Error('This gallery is read-only.');
+    if (source.mediaType !== 'image') throw new Error('Background removal is available for images only.');
+    const url = await workspaceStorage.refreshMediaAccessUrl(source.url, true).catch(() => source.url);
+    const dataUrl = await removeBackground({ data: url, mimeType: 'image/png' });
+    await assertWorkspaceSession();
+    const id = crypto.randomUUID();
+    const prompt = source.prompt?.trim();
+    const media: GeneratedMedia = {
+      id,
+      url: dataUrl,
+      prompt: prompt ? `${prompt} — background removed` : 'Background removed',
+      aspectRatio: source.aspectRatio,
+      resolution: source.resolution,
+      imageModel: source.imageModel,
+      imageOperation: 'edit',
+      generationProvider: 'fal',
+      providerModel: BACKGROUND_REMOVAL_ENDPOINT,
+      falEndpoint: BACKGROUND_REMOVAL_ENDPOINT,
+      createdAt: Date.now(),
+      referenceImages: [],
+      folderId: source.folderId ?? null,
+      isFavorite: false,
+      mediaType: 'image',
+      status: 'completed',
+    };
+    const saved = await saveImage(media);
+    const savedMedia = saved ? mergeSavedMedia(media, saved) : { ...media, syncStatus: 'local-only' as const };
+    await assertWorkspaceSession();
+    setGeneratedMedia(previous => [savedMedia, ...previous]);
+    toast.success('Background removed', 'Transparent PNG added to the gallery.');
+  };
+
   // The limit is checked against the latest config inside the updater. flushSync
   // runs that pure updater now, so exactly one toast reports what happened.
   const handleUseAsReference = async (media: GeneratedMedia, signal?: AbortSignal) => {
@@ -2020,6 +2056,7 @@ const AuthorizedWorkspace: React.FC<{
           return await handleGenerate(editConfig, true) as string[];
         }}
         onSaveCapturedFrame={handleSaveCapturedFrame}
+        onRemoveBackground={adminGalleryUser ? undefined : handleRemoveBackground}
         onCancelBrainstorm={handleCancelBrainstorm}
         brainstormReview={!adminGalleryUser && brainstormReview ? <BrainstormSampleReview key={brainstormReview.id}
           state={brainstormReview} sample={generatedMedia.find(media => media.id === brainstormReview.sampleId)}

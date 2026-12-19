@@ -26,6 +26,7 @@ export const MODEL_ROUTES: Record<string, readonly AIProvider[]> = {
   'gemini-omni-1.2-flash': ['fal'],
   'happy-wan': ['fal'],
   'muse-video-2': ['fal'],
+  'background-removal': ['fal'],
   'magi-2': ['evolink'],
 };
 export const isProviderChoice = (model: string, choice: unknown): choice is ProviderChoice => (

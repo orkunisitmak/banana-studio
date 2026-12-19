@@ -2991,8 +2991,9 @@ export const Controls: React.FC<ControlsProps> = ({
                             {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config} fileDropRef={peopleFileDrop}
                               addDisabled={isH3VideoConfig && h3State.mode !== 'reference_to_video' ? 'Choose Reference to Video Max to add a saved person, or attach individual photos for this action.' : !isH3VideoConfig && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame) ? 'Remove frame roles before adding people.' : undefined}
                               onAdd={person => onChange(addSavedPersonToDraft(config, person, maxReferenceImages))}
-                              onSaved={() => {}} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}
-                              onSaved={image => setRefGallery(current => current.map(item => item.id === image.id ? image : item))}
+                              onSaved={() => {}}
+                              onCutoutSaved={image => setRefGallery(current => current.some(item => item.id === image.id) ? current : [image, ...current])} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}
+                              onSaved={image => setRefGallery(current => current.some(item => item.id === image.id) ? current.map(item => item.id === image.id ? image : item) : [image, ...current])}
                               onRemove={handleDeleteFromGallery} onDragStart={handleGalleryItemDragStart} onDragEnd={handleGalleryItemDragEnd} />}
 
                         </div>,

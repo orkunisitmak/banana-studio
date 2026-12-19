@@ -1,10 +1,11 @@
 import { getSavedPersonDraftGroup } from '../lib/references/personReferences';
 import { readSavedPhoto } from '../lib/references/savedReferenceFiles';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Globe2, ImagePlus, Loader2, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, Check, Globe2, ImagePlus, Loader2, Pencil, Plus, Scissors, Trash2, Users, X } from 'lucide-react';
 import { SavedVisibilityControl } from './SavedVisibilityControl';
 import type { GenerationConfig, ReferenceImage, SavedPerson, SavedPersonSummary, SavedReferenceImage } from '../types';
-import { getSavedPeople, getSavedPeopleCovers, getSavedPerson, removeSavedPerson, savePerson } from '../services/storageService';
+import { getSavedPeople, getSavedPeopleCovers, getSavedPerson, removeSavedPerson, savePerson, saveReferenceImage } from '../services/storageService';
+import { removeBackground } from '../services/backgroundRemovalService';
 
 export type SavedPersonSeed = { groupId: number; savedPersonId?: string; name: string; photos: SavedPerson['photos']; isMe: boolean };
 
@@ -19,13 +20,15 @@ export const SavedPeople: React.FC<{
   addDisabled?: string;
   onAdd: (person: SavedPerson) => void;
   onSaved: (person: SavedPerson, groupId?: number) => void;
-}> = ({ references, draft, gallery, seed, fileDropRef, addDisabled, onAdd, onSaved }) => {
+  onCutoutSaved?: (image: SavedReferenceImage) => void;
+}> = ({ references, draft, gallery, seed, fileDropRef, addDisabled, onAdd, onSaved, onCutoutSaved }) => {
   const [people, setPeople] = useState<SavedPersonSummary[]>([]);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [coverState, setCoverState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [removed, setRemoved] = useState<SavedPerson | null>(null);
@@ -135,6 +138,27 @@ export const SavedPeople: React.FC<{
     } catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not remove person.'); }
     finally { if (mounted.current) setBusy(false); }
   };
+  const removeBackgroundFrom = async (person: SavedPersonSummary) => {
+    if (busy || removingId) return;
+    const cover = covers[person.id];
+    if (!cover) { setError('This person’s portrait has not loaded yet. Retry in a moment.'); return; }
+    setRemovingId(person.id); setError('');
+    try {
+      const dataUrl = await removeBackground({ data: cover, mimeType: 'image/png' });
+      const saved = await saveReferenceImage({
+        id: crypto.randomUUID(),
+        data: dataUrl,
+        mimeType: 'image/png',
+        name: `${person.name} cutout`.slice(0, 80),
+        createdAt: Date.now(),
+      });
+      if (!mounted.current) return;
+      onCutoutSaved?.(saved);
+      setNotice(`${person.name} cutout saved to references`);
+      setRemoved(null);
+    } catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not remove background.'); }
+    finally { if (mounted.current) setRemovingId(null); }
+  };
   const undo = async () => {
     if (!removed || busy) return;
     setBusy(true); setError('');
@@ -223,6 +247,7 @@ export const SavedPeople: React.FC<{
               {person.isShared && <span className="mt-0.5 flex items-center justify-center gap-1 text-[9px] text-gray-400"><Globe2 className="h-2.5 w-2.5" />All users</span>}
               <span className="mt-0.5 block text-[10px] text-violet-300">{isOpening ? 'Loading…' : linked ? 'Update photos' : 'Add person'}</span>
             </button>
+            {person.canEdit !== false && <button type="button" disabled={busy || removingId !== null || !cover} title={`Remove background from ${person.name}`} aria-label={`Remove background from ${person.name}`} onClick={() => void removeBackgroundFrom(person)} className="absolute left-0.5 top-0.5 grid h-8 w-8 place-items-center rounded-lg bg-black/65 text-white transition-colors hover:bg-violet-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-40">{removingId === person.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Scissors className="h-3.5 w-3.5" />}</button>}
             {person.canEdit !== false && <button type="button" disabled={busy} title={`Edit ${person.name}`} aria-label={`Edit saved ${person.name}`} onClick={() => void edit(person)} className="absolute right-0.5 top-0.5 grid h-8 w-8 place-items-center rounded-lg bg-black/65 text-white transition-colors hover:bg-violet-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-40"><Pencil className="h-3.5 w-3.5" /></button>}
           </div>; })}
         </div>

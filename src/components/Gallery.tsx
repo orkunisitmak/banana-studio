@@ -16,7 +16,7 @@ import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, REC
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
-import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
+import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut, Scissors } from 'lucide-react';
 import { SpendingMeter } from './SpendingLimitSettings';
 import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
@@ -108,6 +108,7 @@ interface GalleryProps {
   onGenerateVariation?: (image: GeneratedMedia) => void;
   onEditGenerate?: (config: GenerationConfig) => Promise<string[]>;
   onSaveCapturedFrame?: (request: CapturedFrameSaveRequest) => Promise<string>;
+  onRemoveBackground?: (image: GeneratedMedia) => Promise<void>;
   imageEditTextModel?: TextModelId;
   onCancelBrainstorm?: (batchId: string) => void;
   brainstormReview?: React.ReactNode;
@@ -859,6 +860,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   onGenerateVariation,
   onEditGenerate,
   onSaveCapturedFrame,
+  onRemoveBackground,
   imageEditTextModel,
   onCancelBrainstorm,
   brainstormReview,
@@ -1941,6 +1943,21 @@ export const Gallery: React.FC<GalleryProps> = ({
   // Download menu state - tracks which image has download options open
   const [downloadMenuId, setDownloadMenuId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<{ id: string; message: string } | null>(null);
+  const [backgroundRemovalId, setBackgroundRemovalId] = useState<string | null>(null);
+  const [backgroundError, setBackgroundError] = useState<{ id: string; message: string } | null>(null);
+  const handleRemoveBackground = async (event: React.MouseEvent, media: GeneratedMedia) => {
+    event.stopPropagation();
+    if (!onRemoveBackground || backgroundRemovalId) return;
+    setBackgroundError(null);
+    setBackgroundRemovalId(media.id);
+    try {
+      await onRemoveBackground(media);
+    } catch (error) {
+      setBackgroundError({ id: media.id, message: error instanceof Error ? error.message : 'Background could not be removed.' });
+    } finally {
+      setBackgroundRemovalId(null);
+    }
+  };
   const failDownload = (media: GeneratedMedia, error: unknown) => {
     if (shouldOpenDownloadFallback(error)) window.open(media.url, '_blank');
     else setDownloadError({ id: media.id, message: (error as Error).message });
@@ -2030,6 +2047,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   // Reset download menu when selected media changes
   useEffect(() => {
     setDownloadMenuId(null);
+    setBackgroundError(null);
   }, [selectedMediaId]);
 
   const navigateUp = (e?: React.MouseEvent) => {
@@ -3238,6 +3256,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                 setSelectedMediaId(media.id);
               }
             };
+            const hasBackgroundRemoval = Boolean(onRemoveBackground && media.mediaType !== 'video');
+            const cardActionColumns = isReadOnly ? 'grid-cols-1 gap-1'
+              : aspectRatio < 1 ? 'grid-cols-2 gap-1'
+                : hasBackgroundRemoval ? (onEditGenerate && media.mediaType !== 'video' ? 'grid-cols-6 gap-1.5' : 'grid-cols-5 gap-2')
+                  : onEditGenerate && media.mediaType !== 'video' ? 'grid-cols-5 gap-2' : 'grid-cols-4 gap-2';
 
             return (
               <div
@@ -3410,10 +3433,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className={`grid ${isReadOnly ? 'grid-cols-1 gap-1' : aspectRatio < 1 ? 'grid-cols-2 gap-1' : onEditGenerate && media.mediaType !== 'video' ? 'grid-cols-5 gap-2' : 'grid-cols-4 gap-2'}`}>
+                      <div className={`grid ${cardActionColumns}`}>
                         {!isReadOnly && (
                           <>
                             {onEditGenerate && isComparableImage(media) && <button type="button" onClick={(e) => { e.stopPropagation(); setEditingMediaId(media.id); setSelectedMediaId(media.id); }} aria-label={`Edit image ${media.id}`} className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-lime-400/90 hover:bg-lime-300 rounded-lg text-black transition-colors backdrop-blur-sm flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-300`} title="Edit image"><Pencil className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} /></button>}
+                            {hasBackgroundRemoval && <button type="button" onClick={(e) => void handleRemoveBackground(e, media)} disabled={backgroundRemovalId !== null} aria-label={`Remove background from image ${media.id}`} title="Remove background" className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-gray-800/80 hover:bg-violet-600 rounded-lg text-white/90 hover:text-white transition-colors backdrop-blur-sm flex items-center justify-center disabled:cursor-not-allowed disabled:opacity-40`}>{backgroundRemovalId === media.id ? <Loader2 className={`${aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} animate-spin`} /> : <Scissors className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} />}</button>}
                             <button onClick={(e) => { e.stopPropagation(); onRecreate(media); }} className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-gray-800/80 hover:bg-violet-600 rounded-lg text-white/90 hover:text-white transition-colors backdrop-blur-sm flex items-center justify-center`} title="Re-create"><RotateCcw className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} /></button>
                             <button onClick={(e) => { e.stopPropagation(); onUseAsReference(media); }} className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-gray-800/80 hover:bg-violet-600 rounded-lg text-white/90 hover:text-white transition-colors backdrop-blur-sm flex items-center justify-center`} title="Use as Reference"><ImagePlus className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} /></button>
                           </>
@@ -3431,6 +3455,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         )}
                         {!isReadOnly && <button onClick={(e) => { e.stopPropagation(); onDelete(media); }} className={`${aspectRatio < 1 ? 'p-1.5' : 'p-2'} bg-red-900/50 hover:bg-red-500 rounded-lg text-white/90 hover:text-white transition-colors backdrop-blur-sm flex items-center justify-center`} title="Delete"><Trash2 className={aspectRatio < 1 ? 'w-3.5 h-3.5' : 'w-5 h-5'} /></button>}
                       </div>
+                      {backgroundError?.id === media.id && <p role="alert" className="mt-1 rounded bg-red-950/90 px-1.5 py-1 text-[10px] leading-3 text-red-200">{backgroundError.message}</p>}
                     </div>
                   </div>
                 )}
@@ -4042,6 +4067,17 @@ export const Gallery: React.FC<GalleryProps> = ({
                 )}
               </div>
               {downloadError?.id === selectedMedia.id && <p role="alert" className="text-xs text-red-300">{downloadError.message}</p>}
+              {!isReadOnly && onRemoveBackground && selectedMedia.mediaType !== 'video' && <button
+                type="button"
+                onClick={(e) => void handleRemoveBackground(e, selectedMedia)}
+                disabled={backgroundRemovalId !== null}
+                aria-label={`Remove background from image ${selectedMedia.id}`}
+                className="w-full py-3 bg-gray-800 text-gray-200 rounded-xl flex items-center justify-center gap-2 hover:bg-gray-700 transition-colors border border-gray-700 font-medium disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {backgroundRemovalId === selectedMedia.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Scissors className="w-4 h-4" />}
+                {backgroundRemovalId === selectedMedia.id ? 'Removing background…' : 'Remove background'}
+              </button>}
+              {backgroundError?.id === selectedMedia.id && <p role="alert" className="text-xs text-red-300">{backgroundError.message}</p>}
 
               {!isReadOnly && <div className="grid grid-cols-2 gap-3">
                 <button

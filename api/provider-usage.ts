@@ -9,6 +9,7 @@ import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { MUSE_VIDEO_2_ENDPOINTS } from '../src/lib/video/museVideo2.js';
 import { FAL_SEEDANCE_ENDPOINTS } from '../src/lib/video/falSeedance25.js';
+import { BACKGROUND_REMOVAL_ENDPOINT } from '../src/lib/images/backgroundRemoval.js';
 
 const EVOLINK_BASE = 'https://api.evolink.ai';
 const FAL_PLATFORM_BASE = 'https://api.fal.ai';
@@ -17,6 +18,7 @@ const EVOLINK_CREDITS_PER_USD = 68;
 const FAL_IMAGE_ENDPOINTS = new Set([
   ...NANO_BANANA_3_ALL_ENDPOINTS,
   ...Object.values(SEEDREAM_ENDPOINTS),
+  BACKGROUND_REMOVAL_ENDPOINT,
   'fal-ai/nano-banana-pro',
   'fal-ai/nano-banana-pro/edit',
   'google/nano-banana-2.1',

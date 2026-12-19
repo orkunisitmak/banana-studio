@@ -19,6 +19,7 @@ import falImage from '../../api/fal-image-generate.ts';
 import falStatus from '../../api/fal-status.ts';
 import { handleFalVideo } from '../../api/fal-h3-video.ts';
 import falScale from '../../api/fal-video-scale.ts';
+import falRemoveBackground from '../../api/fal-remove-background.ts';
 import evolinkGenerate from '../../api/evolink-generate.ts';
 import evolinkStatus from '../../api/evolink-status.ts';
 import youtube from '../../api/youtube.ts';
@@ -53,7 +54,7 @@ const routes = {
  'openai-text-generate':openaiText, 'openrouter-text-generate':openrouterText, 'anthropic-text-generate':anthropicText,
  'gemini-generate':geminiGenerate, 'gemini-status':geminiStatus, 'fal-status':falStatus,
  'openai-image-generate':openaiImage, 'openai-image-enqueue':openaiEnqueue, 'openai-image-recover':openaiRecover,
- 'fal-image-generate':falImage, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
+ 'fal-image-generate':falImage, 'fal-remove-background':falRemoveBackground, 'evolink-status':evolinkStatus, 'youtube':youtube, 'youtube-status':youtubeStatus,
 };
 const prepareMedia=createMediaUploader(workspace);
 // Local references must reach only the provider selected for this model. Read

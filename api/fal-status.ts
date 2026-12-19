@@ -7,6 +7,7 @@ import { isNanoBanana3Endpoint, NANO_BANANA_3_ALL_ENDPOINTS } from '../src/lib/i
 import { OMNI_ENDPOINTS } from '../src/lib/video/omniFlash.js';
 import { HAPPY_WAN_ALL_ENDPOINTS } from '../src/lib/video/happyWan.js';
 import { MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_QUEUE_APP } from '../src/lib/video/museVideo2.js';
+import { BACKGROUND_REMOVAL_ENDPOINT } from '../src/lib/images/backgroundRemoval.js';
 import { readFalImageStatus } from './_lib/falImageStatus.js';
 
 export const config = { maxDuration: 300 };
@@ -20,6 +21,7 @@ const ALLOWED_ENDPOINTS = new Set([
   'google/nano-banana-2.1/edit',
   ...NANO_BANANA_3_ALL_ENDPOINTS,
   ...Object.values(SEEDREAM_ENDPOINTS),
+  BACKGROUND_REMOVAL_ENDPOINT,
   ...['2.5/sunburst','2.6/sunburst','2.6/flare'].flatMap(model => ['text-to-image','edit'].map(action => 'openai/gpt-image-' + model + '/' + action)),
   // Historical Nano Banana 2 jobs/billing remain available.
   'fal-ai/nano-banana-2',

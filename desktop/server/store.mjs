@@ -1,4 +1,5 @@
 import { isProviderChoice, upgradeModelId, upgradeProviderPreferences } from '../../src/lib/providers.ts';
+import { DEFAULT_STORAGE_QUOTA_BYTES, MAX_MEDIA_UPLOAD_BYTES, MAX_STORAGE_QUOTA_BYTES, MAX_VIDEO_UPLOAD_MB, isAllowedMediaMimeType, normalizeMediaMimeType, storageQuotaUploadError } from '../../src/lib/references/mediaUploadLimits.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -164,9 +165,42 @@ export class LocalWorkspace {
     }
   }
   materialize(value) { if(typeof value==='string'){const key=this.mediaKey(value);return key?this.mediaUrl(key):value;}if(Array.isArray(value))return value.map(v=>this.materialize(v));if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,this.materialize(v)]));return value; }
+  storageUsage() {
+    let total=0;
+    const visit=dir=>{
+      for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+        const full=path.join(dir,entry.name);
+        const stat=fs.lstatSync(full);
+        if(stat.isSymbolicLink())continue;
+        if(stat.isDirectory())visit(full);
+        else if(stat.isFile())total+=stat.size;
+      }
+    };
+    visit(this.mediaRoot);
+    return total;
+  }
+  storageQuotaStatus() {
+    const saved=this.setting('storageQuota');
+    const limit=saved? saved.limitBytes??null : DEFAULT_STORAGE_QUOTA_BYTES;
+    const used=this.storageUsage();
+    return {userId:this.user.id,usedBytes:used,limitBytes:limit,workspaceLimitBytes:limit,
+      source:limit==null?'none':'workspace',remainingBytes:limit==null?null:Math.max(limit-used,0),blocked:limit!=null&&used>=limit};
+  }
   async upload(key,bytes,options={}) {
     const target=this.mediaPath(key);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
     if(fs.existsSync(target)&&!options.upsert)return fail('Media already exists.','23505');
+    if(typeof options.contentType==='string'&&options.contentType.trim()){
+      const mime=normalizeMediaMimeType(options.contentType);
+      if(!isAllowedMediaMimeType(mime))return fail(`This file type is not supported: ${mime}.`,'54000');
+    }
+    if(bytes.length>MAX_MEDIA_UPLOAD_BYTES)return fail(`This file is larger than the ${MAX_VIDEO_UPLOAD_MB} MB limit.`,'54000');
+    const status=this.storageQuotaStatus();
+    if(status.limitBytes!=null){
+      const existing=fs.lstatSync(target,{throwIfNoEntry:false});
+      const previous=existing?.isFile()?existing.size:0;
+      const quotaError=storageQuotaUploadError({usedBytes:status.usedBytes-previous,limitBytes:status.limitBytes},bytes.length);
+      if(quotaError)return fail(quotaError,'54000');
+    }
     const temp=target+'.'+randomUUID()+'.tmp';
     const discard=()=>{try{fs.rmSync(temp,{force:true});}catch{/* Preserve the original write or rename error. */}};
     try{fs.writeFileSync(temp,bytes,{mode:0o600,flag:'wx'});}
@@ -365,6 +399,17 @@ export class LocalWorkspace {
       if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isFinite(limit)||limit<0||limit>1000000)))throw new Error('Invalid spending limit.');
       this.setting('spendingLimit',{monthlyLimitUsd:args.p_mode==='limit'?limit:null});return this.spendingStatus();
     }
+    if(name==='get_storage_quota_status'){
+      if(args.p_user_id!=null&&args.p_user_id!==this.user.id)throw new Error('Workspace changed.');
+      return this.storageQuotaStatus();
+    }
+    if(name==='set_storage_quota'){
+      const limit=args.p_limit_bytes==null?null:Number(args.p_limit_bytes);
+      if(args.p_scope!=='workspace'||!['limit','none'].includes(args.p_mode)||(args.p_mode==='limit'&&(limit==null||!Number.isSafeInteger(limit)||limit<0||limit>MAX_STORAGE_QUOTA_BYTES)))throw new Error('Invalid storage quota.');
+      this.setting('storageQuota',{limitBytes:args.p_mode==='limit'?limit:null});
+      return this.storageQuotaStatus();
+    }
+    if(name==='get_workspace_storage_quota')return [{...this.storageQuotaStatus(),email:this.user.email,displayName:'My workspace',role:'admin'}];
     if(name==='get_gallery_search_people') {
       const page=this.db.prepare(`SELECT id,payload FROM records WHERE collection='generations'
         AND id>? AND json_extract(payload,'$.user_id')=? ORDER BY id LIMIT ?`);

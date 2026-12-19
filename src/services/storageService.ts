@@ -8,7 +8,13 @@ import { supabase, getCurrentUserId, SUPABASE_URL } from './authService';
 import { retryTransientRead } from '../lib/shared/transientRead';
 import { signMediaUrl } from '../lib/references/mediaAccess';
 import { Upload } from 'tus-js-client';
-import { MAX_VIDEO_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_MB } from '../lib/references/mediaUploadLimits';
+import {
+  mediaUploadValidationError,
+  normalizeMediaMimeType,
+  normalizeStorageQuotaStatus,
+  storageQuotaUploadError,
+  storageUploadErrorMessage,
+} from '../lib/references/mediaUploadLimits';
 import { normalizeH3MaxMode, H3_MAX_ENDPOINTS } from '../lib/video/h3Max';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
 import { isStoredOpenAIImageModel, RETIRED_GPT_IMAGE_25_MODEL } from '../lib/images/openaiImage';
@@ -227,6 +233,42 @@ const getStorageExtension = (mimeType: string, fallback = 'bin'): string => {
   return fallback;
 };
 
+export type MediaUploadErrorCode = 'UNSUPPORTED_TYPE' | 'TOO_LARGE' | 'STORAGE_QUOTA';
+
+export class MediaUploadError extends Error {
+  constructor(message: string, readonly code: MediaUploadErrorCode) {
+    super(message);
+    this.name = 'MediaUploadError';
+  }
+}
+
+const mediaValidationErrorCode = (message: string): MediaUploadErrorCode =>
+  /larger than/i.test(message) ? 'TOO_LARGE' : 'UNSUPPORTED_TYPE';
+
+const assertMediaUploadAllowed = (size: number, mimeType: string, label = 'File') => {
+  const error = mediaUploadValidationError(size, mimeType, label);
+  if (error) throw new MediaUploadError(error, mediaValidationErrorCode(error));
+};
+
+const assertStorageQuota = async (size: number) => {
+  if (!supabase || typeof (supabase as any).rpc !== 'function' || !Number.isFinite(size) || size <= 0) return;
+  let response: any;
+  try {
+    response = await supabase.rpc('get_storage_quota_status');
+  } catch {
+    return;
+  }
+  if (!response || response.error) return;
+  const error = storageQuotaUploadError(normalizeStorageQuotaStatus(response.data), size);
+  if (error) throw new MediaUploadError(error, 'STORAGE_QUOTA');
+};
+
+const storageUploadFailure = (message?: string | null): MediaUploadError | null => {
+  const friendly = storageUploadErrorMessage(message);
+  if (!friendly) return null;
+  return new MediaUploadError(friendly, /quota/i.test(friendly) ? 'STORAGE_QUOTA' : mediaValidationErrorCode(friendly));
+};
+
 export const uploadBlobToPublicUrl = async (
   blob: Blob,
   mimeType?: string,
@@ -235,8 +277,10 @@ export const uploadBlobToPublicUrl = async (
   options?: { expectedUserId?: string; onUploadPath?: (path: string) => void },
 ): Promise<string | null> => {
   if (!supabase) return null;
+  const contentType = normalizeMediaMimeType(mimeType || blob.type || 'application/octet-stream') || 'application/octet-stream';
+  assertMediaUploadAllowed(blob.size, contentType);
+  await assertStorageQuota(blob.size);
   try {
-    const contentType = mimeType || blob.type || 'application/octet-stream';
     const ext = getStorageExtension(contentType, fallbackExtension);
     const userId = await bindMediaSession();
     if (!userId || (options?.expectedUserId !== undefined && userId !== options.expectedUserId)) return null;
@@ -249,12 +293,15 @@ export const uploadBlobToPublicUrl = async (
     const { error } = await uploadMediaObject(path, blob, contentType);
 
     if (error) {
+      const failure = storageUploadFailure(error.message);
+      if (failure) throw failure;
       console.warn('Upload blob failed:', error.message);
       return null;
     }
 
     return await createMediaAccessUrl(path, true, userId) || null;
   } catch (e: any) {
+    if (e instanceof MediaUploadError) throw e;
     console.warn('uploadBlobToPublicUrl error:', e.message);
     return null;
   }
@@ -267,11 +314,11 @@ export const uploadVideoBlobToPublicUrl = async (
   fallbackExtension = 'mp4',
   options?: { expectedUserId?: string },
 ): Promise<string | null> => {
-  if (isLocalWorkspace()) return uploadBlobToPublicUrl(blob, mimeType, prefix, fallbackExtension, options);
-  if (blob.size > MAX_VIDEO_UPLOAD_BYTES) {
-    throw new Error(`Video is larger than the ${MAX_VIDEO_UPLOAD_MB} MB limit.`);
-  }
   if (!supabase) return null;
+  const contentType = normalizeMediaMimeType(mimeType || blob.type || 'video/mp4') || 'video/mp4';
+  assertMediaUploadAllowed(blob.size, contentType, 'Video');
+  await assertStorageQuota(blob.size);
+  if (isLocalWorkspace()) return uploadBlobToPublicUrl(blob, contentType, prefix, fallbackExtension, options);
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
@@ -280,7 +327,6 @@ export const uploadVideoBlobToPublicUrl = async (
       return null;
     }
 
-    const contentType = mimeType || blob.type || 'video/mp4';
     const ext = getStorageExtension(contentType, fallbackExtension);
     const userId = await bindMediaSession();
     if (!userId || session.user.id !== userId || (options?.expectedUserId !== undefined && userId !== options.expectedUserId)) return null;
@@ -358,6 +404,7 @@ export const uploadBase64ToPublicUrl = async (base64Data: string, mimeType: stri
 
     return uploadBlobToPublicUrl(blob, mimeType, prefix, 'jpg', { expectedUserId });
   } catch (e: any) {
+    if (e instanceof MediaUploadError) throw e;
     console.warn('uploadBase64ToPublicUrl error:', e.message);
     return null;
   }

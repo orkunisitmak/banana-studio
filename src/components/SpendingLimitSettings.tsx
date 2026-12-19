@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Wallet } from 'lucide-react';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { SPENDING_CHANGED_EVENT } from '../lib/admin/spendingEvents';
+import { StorageQuotaSettings } from './StorageQuotaSettings';
 import {
   formatUsd, loadSpendingStatus, loadWorkspaceSpending, parseLimitInput, saveAccountLimit, saveWorkspaceLimit, spendingShare,
   type AccountLimitMode, type AccountSpending, type SpendingStatus,
@@ -144,7 +145,8 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
     finally { setBusy(false); }
   };
   const editable = local || admin;
-  return <fieldset className="mb-6 min-w-0" aria-busy={!status && !error}>
+  return <>
+  <fieldset className="mb-6 min-w-0" aria-busy={!status && !error}>
     <legend className="mb-1 flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-emerald-400" aria-hidden="true" />Monthly spending</legend>
     <p className="mb-4 text-xs text-gray-500">
       Estimated provider cost of generations this calendar month (UTC). Once the limit is reached, new generations stop; tasks that were already accepted still finish. Providers bill you separately, so their totals can differ slightly.
@@ -162,5 +164,7 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
     </div>}
     {message && <p role="status" className="mt-3 text-xs text-emerald-300">{message}</p>}
     {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
-  </fieldset>;
+  </fieldset>
+  <StorageQuotaSettings admin={admin} refreshKey={refreshKey} />
+  </>;
 }

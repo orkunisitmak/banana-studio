@@ -83,7 +83,8 @@ export async function startLocalServer({ workspace, root, bootstrap, routes={}, 
       }
       if(url.pathname==='/local/upload'&&req.method==='POST'){
         const key=decodeURIComponent(String(req.headers['x-media-path']||''));workspace.mediaPath(key);
-        const bytes=await body(req,512*1024*1024);return json(res,200,await workspace.upload(key,bytes,{upsert:req.headers['x-upsert']==='true'}));
+        const contentType=String(req.headers['content-type']||'').trim()||undefined;
+        const bytes=await body(req,512*1024*1024);return json(res,200,await workspace.upload(key,bytes,{upsert:req.headers['x-upsert']==='true',contentType}));
       }
       const media=url.pathname.match(/^\/storage\/v1\/object\/authenticated\/media\/(.+)$/);
       if(media&&['GET','HEAD'].includes(req.method))return serveFile(req,res,workspace.mediaPath(decodeURIComponent(media[1])),true);

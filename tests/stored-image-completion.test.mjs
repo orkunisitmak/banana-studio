@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // One stored 1x1 PNG. The provider, auth and reference seams are stubbed.
 const png = '89504e470d0a1a0a0000000d4948445200000001000000010806000000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082';
 const stubs = {
-  auth: 'export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createUserScopedClient=()=>null;',
+  auth: 'export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createServiceRoleClient=()=>null;export const createUserScopedClient=()=>null;',
   providerMedia: 'export const isReferenceUrl=()=>true;export const providerImageUrl=async(_db,v)=>v;',
   imageProviders: `export const imageProviderModel=()=>"m";export const requestImage=async()=>new Response(JSON.stringify({data:[{b64_json:"${Buffer.from(png, 'hex').toString('base64')}"}],usage:{input_tokens_details:{text_tokens:1,image_tokens:0},output_tokens:1}}),{status:200});`,
 };

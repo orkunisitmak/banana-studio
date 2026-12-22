@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { VercelRequest,VercelResponse } from '@vercel/node';
 import { createServiceRoleClient } from './_lib/auth.js';
 import { publishImageJob, type ImageJobMessage } from './_lib/imageJobQueue.js';
+import { reconcileFalCosts } from './_lib/falCostChecks.js';
 
 export const config={maxDuration:60};
 export default async function handler(req:VercelRequest,res:VercelResponse){
@@ -16,5 +17,8 @@ export default async function handler(req:VercelRequest,res:VercelResponse){
   if(error||!Array.isArray(data)) return res.status(503).json({error:'Queue outbox unavailable'});
   const jobs=data as ImageJobMessage[];
   const outcomes=await Promise.allSettled(jobs.map(job=>publishImageJob(db,job)));
-  return res.status(outcomes.some(result=>result.status==='rejected')?503:200).json({checked:jobs.length,published:outcomes.filter(result=>result.status==='fulfilled').length});
+  // Billing never affects the queue's own result.
+  const billingKey=process.env.FAL_ADMIN_KEY?.trim()||process.env.FAL_KEY?.trim();
+  const costs=billingKey&&await reconcileFalCosts(db,billingKey).catch((error:Error)=>{console.warn(error.message);return {error:error.message};});
+  return res.status(outcomes.some(result=>result.status==='rejected')?503:200).json({checked:jobs.length,published:outcomes.filter(result=>result.status==='fulfilled').length,...(costs?{costs}:{})});
 }

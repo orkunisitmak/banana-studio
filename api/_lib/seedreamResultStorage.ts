@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SupabaseClient as Client } from '@supabase/supabase-js';
 import { SEEDREAM_MAX_IMAGES, SEEDREAM_MAX_LAYER_IMAGES, type SeedreamImage, type SeedreamResult } from '../../src/lib/images/seedream55.js';
 import { estimateSeedreamCost } from '../../src/lib/images/seedreamPricing.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
+import { queueFalCostCheck } from './falCostChecks.js';
 import { canonicalMediaUrl } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
 
@@ -175,8 +176,10 @@ export async function archiveSeedreamResult(db: Client, owner: string, task: str
       if (winner) return winner;
       return discardDeletedTask(db,owner,task,paths);
     }
-    const { error: usageError } = await db.from('usage_logs').insert({ user_id: owner, action: 'generate', model: 'seedream-5.5', prompt: String(row.prompt || '').slice(0,500), image_count: paths.length, estimated_cost: cost });
+    const usageLogId = randomUUID();
+    const { error: usageError } = await db.from('usage_logs').insert({ id: usageLogId, user_id: owner, action: 'generate', model: 'seedream-5.5', prompt: String(row.prompt || '').slice(0,500), image_count: paths.length, estimated_cost: cost });
     if (usageError) console.warn('Seedream usage could not be recorded.');
+    else if (actual == null) await queueFalCostCheck(db, { usageLogId, userId: owner, requestId: task, generationId: row.id });
   }
   return signed;
 }

@@ -7,6 +7,7 @@ import { startLocalServer } from './http.mjs';
 import { setQueueWake } from './queue.mjs';
 import { createMediaUploader } from './uploads.mjs';
 import { runImageJob, ImageJobWait } from '../../api/_lib/imageJobRunner.ts';
+import { reconcileFalCosts } from '../../api/_lib/falCostChecks.ts';
 import openaiText from '../../api/openai-text-generate.ts';
 import openrouterText from '../../api/openrouter-text-generate.ts';
 import anthropicText from '../../api/anthropic-text-generate.ts';
@@ -88,6 +89,8 @@ const http=await startLocalServer({workspace,root,bootstrap:launch.bootstrap,rou
 process.env.SUPABASE_URL=http.origin;
 process.stdout.write(JSON.stringify({event:'ready',origin:http.origin})+'\n');
 const timer=setInterval(wake,5_000);wake();
+// The hosted workspace does this from its Cron. Unread costs stay unknown.
+const costTimer=setInterval(()=>{if(process.env.FAL_KEY)reconcileFalCosts(workspace.client(true),process.env.FAL_KEY).catch(()=>{});},60_000);
 io.on('line',line=>{try{const message=JSON.parse(line);if(message.action==='keys')updateKeys(message.keys);if(message.action==='shutdown')void shutdown();}catch{ /* Do not log configuration or credentials. */ }});
-const shutdown=async()=>{if(closing)return;closing=true;clearInterval(timer);await http.close();workspace.close();process.exit(0);};
+const shutdown=async()=>{if(closing)return;closing=true;clearInterval(timer);clearInterval(costTimer);await http.close();workspace.close();process.exit(0);};
 io.on('close',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());process.on('SIGINT',()=>void shutdown());

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 // The desktop build swaps providerMedia for a local-file reader, which can fail before any provider call.
 const stubs = {
-  '/auth.js': 'export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createUserScopedClient=()=>null;',
+  '/auth.js': 'export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createServiceRoleClient=()=>null;export const createUserScopedClient=()=>null;',
   '/providerMedia.js': 'export const isReferenceUrl=v=>typeof v==="string"&&v.startsWith("https://");export const providerImageUrl=async(_db,v)=>{if(globalThis.__referenceMissing)throw new Error("ENOENT: no such file or directory");return v;};',
   '/imageProviders.js': 'export const imageProviderModel=()=>"model";export const requestImage=async()=>{globalThis.__providerCalls++;return new Response(JSON.stringify({error:{code:"server_error"}}),{status:500});};',
 };

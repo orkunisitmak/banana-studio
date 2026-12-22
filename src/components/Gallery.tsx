@@ -3499,7 +3499,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="pr-detail-spec-label">{selectedMedia.generationCost?.source === 'provider_usage' ? 'Usage Cost' : 'Est. Cost'}</div>
+                  <div className="pr-detail-spec-label">{selectedMedia.generationCost?.source === 'provider_actual' ? 'Actual Cost' : selectedMedia.generationCost?.source === 'provider_usage' ? 'Usage Cost' : 'Est. Cost'}</div>
                   <span className="text-sm font-semibold text-green-400">
                     {selectedMedia.generationCost ? `$${selectedMedia.generationCost.usd.toFixed(4)}` : (isStoredOpenAIImageModel(selectedMedia.imageModel) || selectedMedia.imageModel === 'seedream-5.5' || selectedMedia.imageModel === 'gemini-nano-banana-2.1' || selectedMedia.imageModel === NANO_BANANA_3_MODEL) || selectedMedia.generationProvider ? 'Unavailable' : `~$${estimateImageCost(
                       (selectedMedia.imageModel as keyof typeof IMAGE_COST_PER_GEN) || DEFAULT_IMAGE_MODEL,

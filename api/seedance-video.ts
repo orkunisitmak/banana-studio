@@ -66,14 +66,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('The provider did not confirm a task ID.');
       const taskId = `bs_${provider}_${body.videoModel}_${id}`;
       acceptedTaskId = true;
+      const falRequest = provider === 'fal' ? { requestId: id, generationId: body.generationId } : undefined;
       try { await registerProviderTask(registry, provider, taskId, user.id); }
       catch (error) {
         // The task is billed even though it could not be registered. No receipt reaches
         // the browser, so OpenRouter's client-side usage log does not run either.
-        await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '');
+        await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '', falRequest);
         throw error;
       }
-      if (provider === 'fal') await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '');
+      if (falRequest) await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '', falRequest);
       if (body.generationId && !await saveGenerationTask(registry, body.generationId, user.id, taskId)) {
         return res.status(503).json({ error: `Generation was submitted, but its saved video could not be updated (Task: ${taskId}). Do not submit again; check task history or contact an administrator.`, taskId, provider, endpoint });
       }

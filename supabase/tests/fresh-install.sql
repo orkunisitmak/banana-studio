@@ -373,6 +373,38 @@ DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; receipt uuid;
  UPDATE public.usage_logs SET estimated_cost=4 WHERE id=receipt AND user_id=member AND action='generate';
  IF NOT FOUND THEN RAISE EXCEPTION 'Worker could not reconcile usage'; END IF;
 END $$;
+
+-- fal charges arrive after the result: a found charge is saved to the usage
+-- record and its gallery item, a missing one stays NULL and stops after six tries.
+DO $$ DECLARE member uuid:='00000000-0000-4000-8000-000000000002'; paid uuid; missing uuid; c public.usage_cost_checks; BEGIN
+ IF has_any_column_privilege('anon','public.usage_cost_checks','SELECT,INSERT,UPDATE')
+    OR has_any_column_privilege('authenticated','public.usage_cost_checks','SELECT,INSERT,UPDATE')
+    OR has_function_privilege('authenticated','public.record_usage_costs(text[],jsonb)','EXECUTE') THEN
+   RAISE EXCEPTION 'Cost checks leaked to clients';
+ END IF;
+ BEGIN
+  INSERT INTO public.usage_logs(user_id,action,model,image_count) VALUES(member,'generate','synthetic',1) RETURNING id INTO paid;
+  INSERT INTO public.usage_logs(user_id,action,model,image_count) VALUES(member,'generate','synthetic',1) RETURNING id INTO missing;
+  INSERT INTO public.generations(id,user_id,type,url,prompt,created_at,status,metadata)
+   VALUES('cost-check',member,'image','','p',1,'completed','{"keep":true,"generationCost":null}');
+  INSERT INTO public.usage_cost_checks(usage_log_id,user_id,request_id,generation_id,next_check_at)
+   VALUES(paid,member,'fal-paid','cost-check',now()),(missing,member,'fal-missing',NULL,now());
+  IF public.record_usage_costs(ARRAY['fal-paid','fal-missing'],'{"fal-paid":0.21}')<>1 THEN RAISE EXCEPTION 'Charge was not recorded'; END IF;
+  IF (SELECT estimated_cost FROM public.usage_logs WHERE id=paid) IS DISTINCT FROM 0.21
+     OR NOT (SELECT metadata @> '{"keep":true,"generationCost":{"usd":0.21,"source":"provider_actual"}}' FROM public.generations WHERE id='cost-check') THEN
+   RAISE EXCEPTION 'Actual charge was not saved';
+  END IF;
+  FOR i IN 1..7 LOOP PERFORM public.record_usage_costs(ARRAY['fal-paid','fal-missing'],'{"fal-paid":9}'); END LOOP;
+  SELECT * INTO c FROM public.usage_cost_checks WHERE usage_log_id=missing;
+  IF c.attempts<>6 OR c.next_check_at IS NOT NULL OR c.outcome IS DISTINCT FROM 'unavailable'
+     OR (SELECT estimated_cost FROM public.usage_logs WHERE id=missing) IS NOT NULL
+     OR (SELECT estimated_cost FROM public.usage_logs WHERE id=paid)<>0.21 THEN
+   RAISE EXCEPTION 'Cost check retries are incorrect: %',c;
+  END IF;
+  RAISE EXCEPTION 'undo' USING ERRCODE='P0099';
+ EXCEPTION WHEN SQLSTATE 'P0099' THEN NULL;
+ END;
+END $$;
 RESET ROLE;
 
 -- Spending limits: a workspace default limits members, not admins; account

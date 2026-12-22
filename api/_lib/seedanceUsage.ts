@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
+import { queueFalCostCheck } from './falCostChecks.js';
 import { createServiceRoleClient } from './auth.js';
 
 // Include the wrapped task handle (provider and logical model) in the namespace.
@@ -11,10 +12,12 @@ function usageId(owner: string, taskId: string) {
   const hex = bytes.toString('hex');
   return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
 }
-export async function recordSeedanceUsage(db: SupabaseClient, owner: string, taskId: string, model: string, mode: string, prompt: string) {
+export async function recordSeedanceUsage(db: SupabaseClient, owner: string, taskId: string, model: string, mode: string, prompt: string,
+  fal?: { requestId: string; generationId?: string }) {
   try {
     const { error } = await db.from('usage_logs').upsert({ id: usageId(owner, taskId), user_id: owner, action: 'video_generate', model: model + '-' + mode.replaceAll('_','-'), prompt: prompt.slice(0,500), image_count: 1, estimated_cost: null }, { onConflict: 'id', ignoreDuplicates: true });
     if (error) throw error;
+    if (fal) await queueFalCostCheck(db, { usageLogId: usageId(owner, taskId), userId: owner, ...fal });
   } catch { console.warn('Accepted Seedance task usage could not be saved', taskId); }
 }
 export async function seedanceActualCost(owner: string, taskId: string, requestId: string, fallbackKey: string) {

@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { admitProvider, chooseProvider, providerKey } from './_lib/providerConfiguration.js';
-import { fetchFalRequestCosts } from './_lib/falBillingCosts.js';
+import { queueFalCostCheck } from './_lib/falCostChecks.js';
 import { completeGeneratedImage } from './_lib/imageStorage.js';
 import { PROVIDER_LABELS, type AIProvider } from '../src/lib/providers.js';
 import { imageProviderModel, requestImage } from './_lib/imageProviders.js';
@@ -8,7 +9,7 @@ import { getPersonId, cleanPersonName } from '../src/lib/references/personRefere
 import { normalizePromptPreparation } from '../src/lib/prompts/promptPreparation.js';
 import { normalizeYouTubeSource } from '../src/lib/youtube/youtubeSource.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { applyCors, createUserScopedClient, requireUser, type AuthenticatedUser } from './_lib/auth.js';
+import { applyCors, createServiceRoleClient, createUserScopedClient, requireUser, type AuthenticatedUser } from './_lib/auth.js';
 import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError, NATIVE_IMAGE_JOB_MODELS, isOpenAIImageModel } from '../src/lib/images/openaiImage.js';
 import { prepareSunburstGeneration, getSunburstEditIntent, moveEditSourceFirst, supportsWholeImageEdit } from '../src/lib/images/imagePrompting.js';
 import { getRequestedImageOperation, resolveImageOperation } from '../src/lib/images/imageOperation.js';
@@ -215,19 +216,22 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
       error.status = response.status;
       throw error;
     }
-    const falCost = provider === 'fal' && process.env.FAL_ADMIN_KEY && typeof metadata.falRequestId === 'string' && metadata.falRequestId
-      ? (await fetchFalRequestCosts([metadata.falRequestId],process.env.FAL_ADMIN_KEY,{endpointIds:[String(metadata.falEndpoint)]}).catch(()=>null))?.get(metadata.falRequestId) : undefined;
-    const usd = falCost ?? (provider === 'openai' ? calculateOpenAIImageCost(data?.usage) : typeof data?.usage?.cost === 'number' && Number.isFinite(data.usage.cost) && data.usage.cost >= 0 ? data.usage.cost : null);
+    const usd = provider === 'openai' ? calculateOpenAIImageCost(data?.usage) : typeof data?.usage?.cost === 'number' && Number.isFinite(data.usage.cost) && data.usage.cost >= 0 ? data.usage.cost : null;
     metadata.openaiUsage = data?.usage ?? null;
-    metadata.generationCost = usd == null ? null : { usd, source: falCost == null ? 'provider_usage' : 'provider_actual' };
+    metadata.generationCost = usd == null ? null : { usd, source: 'provider_usage' };
     // Log returned usage before storage, since a storage failure doesn't undo
-    // the provider charge. Missing usage remains NULL, never a guessed price.
+    // the provider charge. Missing usage remains NULL, never a guessed price;
+    // fal's actual charge is filled in later from its billing records.
     try {
+      const usageLogId = randomUUID();
       const { error } = await db.from('usage_logs').insert({
-        user_id: user.id, action: 'generate', model: body.model,
+        id: usageLogId, user_id: user.id, action: 'generate', model: body.model,
         prompt: storedPrompt.slice(0, 500), image_count: Array.isArray(data?.data) ? data.data.length : 0, estimated_cost: usd,
       });
       if (error) throw error;
+      if (usd == null && typeof metadata.falRequestId === 'string' && metadata.falRequestId) {
+        await queueFalCostCheck(context.dispatch ? db : createServiceRoleClient(), { usageLogId, userId: user.id, requestId: metadata.falRequestId, generationId: body.id });
+      }
     } catch { metadata.usageLogError = 'Usage could not be recorded in the admin log.'; }
     const b64 = data?.data?.[0]?.b64_json;
     if (typeof b64 !== 'string' || !b64) throw new SavedImageError(`${PROVIDER_LABELS[provider]} returned no image. Check usage before generating again.`);

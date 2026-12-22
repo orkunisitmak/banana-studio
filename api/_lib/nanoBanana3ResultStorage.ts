@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { SupabaseClient as Client } from '@supabase/supabase-js';
 import {
   getNanoBanana3EndpointMode,
@@ -13,6 +13,7 @@ import {
   type NanoBanana3SvgFile,
 } from '../../src/lib/images/nanoBanana3.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
+import { queueFalCostCheck } from './falCostChecks.js';
 import { canonicalMediaUrl, completeGeneratedImage, imageSha256 } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
 import { isPassiveSvg } from './passiveSvg.js';
@@ -353,7 +354,9 @@ export async function archiveNanoBanana3Result(
     return discardDeletedTask(db, owner, task, [...paths, ...(svgPath ? [svgPath] : [])]);
   }
 
+  const usageLogId = randomUUID();
   const { error: usageError } = await db.from('usage_logs').insert({
+    id: usageLogId,
     user_id: owner,
     action: 'generate',
     model: NANO_BANANA_3_MODEL,
@@ -362,6 +365,7 @@ export async function archiveNanoBanana3Result(
     estimated_cost: actual ?? null,
   });
   if (usageError) console.warn('Nano Banana 3 usage could not be recorded.');
+  else if (actual == null) await queueFalCostCheck(db, { usageLogId, userId: owner, requestId: task, generationId: row.id });
 
   return signed;
 }

@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceQuery } from '../shared/query.mjs';
 
-const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','provider_tasks','profiles','authorized_emails']);
-const INTERNAL = new Set(['provider_tasks','profiles','authorized_emails']);
+const TABLES = new Set(['generations','folders','templates','reference_images','saved_people','usage_logs','usage_cost_checks','provider_tasks','profiles','authorized_emails']);
+const INTERNAL = new Set(['usage_cost_checks','provider_tasks','profiles','authorized_emails']);
+// Mirrors public.record_usage_costs: the waits after each missing charge.
+const COST_RETRY_MS = [10*60_000,3_600_000,6*3_600_000,86_400_000,3*86_400_000];
 const ACTIVE_JOBS = "FROM jobs WHERE json_extract(payload,'$.state') NOT IN ('completed','failed') AND json_extract(payload,'$.userId')=?";
 const fail = (message, code = 'LOCAL_VALIDATION') => ({ data: null, error: { message, code } });
 const textModels = new Set(['claude-opus-5.5','gemini-4-hydrogen','gemini-4-neon','gpt-6.2-sol','gpt-6.3-astra']);
@@ -250,7 +252,7 @@ export class LocalWorkspace {
         if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid row.');
         const cloned=clone(value);
         const taskKey=table==='provider_tasks'&&cloned.id==null;
-        const rawId=cloned.id??(taskKey?`${cloned.provider}:${cloned.task_id}`:randomUUID()),rowId=String(rawId);
+        const rawId=cloned.id??(taskKey?`${cloned.provider}:${cloned.task_id}`:table==='usage_cost_checks'?cloned.usage_log_id:randomUUID()),rowId=String(rawId);
         if(taskKey ? typeof cloned.task_id!=='string'||cloned.task_id.length>200 : rowId.length>200)throw new Error('Invalid row ID.');
         const old=written.get(rowId)??this.get(table,rowId);
         if(old&&operation==='insert')throw Object.assign(new Error('Row already exists.'),{code:'23505'});
@@ -428,6 +430,20 @@ export class LocalWorkspace {
       return {allowed:true};
     }
     if(name==='finish_openai_request') { const r=this.db.prepare('SELECT payload FROM ledger WHERE id=?').get(a.p_id),entry=r&&JSON.parse(r.payload);if(entry?.state==='accepted')this.db.prepare('UPDATE ledger SET payload=? WHERE id=?').run(JSON.stringify({...entry,state:a.p_outcome,providerRequestId:a.p_provider_request_id,status:a.p_provider_status}),a.p_id);return true; }
+    if(name==='record_usage_costs') {
+      let recorded=0;
+      for(const check of this.all('usage_cost_checks')) {
+        if(!check.next_check_at||!a.p_request_ids.includes(check.request_id))continue;
+        const usd=a.p_costs?.[check.request_id],attempts=(check.attempts||0)+1,wait=COST_RETRY_MS[attempts-1];
+        if(typeof usd==='number'&&usd>=0) {
+          const log=this.get('usage_logs',check.usage_log_id),row=check.generation_id&&this.get('generations',check.generation_id);
+          if(log)this.put('usage_logs',log.id,{...log,estimated_cost:usd});
+          if(row)this.put('generations',row.id,{...row,metadata:{...row.metadata,generationCost:{usd,source:'provider_actual'}}});
+          this.put('usage_cost_checks',check.id,{...check,attempts,next_check_at:null,outcome:'recorded'});recorded++;
+        } else this.put('usage_cost_checks',check.id,{...check,attempts,next_check_at:wait?new Date(Date.now()+wait).toISOString():null,outcome:wait?null:'unavailable'});
+      }
+      return recorded;
+    }
     if(name==='enqueue_image_job') {
       if(a.p_user_id!=null&&a.p_user_id!==this.user.id)return {error:'session'};
       const existing=this.job(a.p_id);

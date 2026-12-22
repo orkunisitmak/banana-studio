@@ -65,7 +65,10 @@ test('control: the open Templates menu lists the saved template with Update and 
 test('a saved template can be applied from the keyboard', () => {
   const row = enclosing('>Product hero<');
   const operable = row.filter(tag => /^<button\b/.test(tag) || (/role="button"/.test(tag) && /tabindex="0"/i.test(tag)));
-  assert.ok(operable.every(tag => /focus-visible:ring-violet-400(?![\/\w])/.test(tag) || !/^<button\b/.test(tag)), 'the focus ring must be opaque so it stays visible on the dark menu');
+  for (const tag of operable) {
+    assert.match(tag, /\bfocus-visible:ring-[2-9]\b/, 'keyboard focus must have a visible ring');
+    assert.match(tag, /\bfocus-visible:ring-[a-z]+-[1-4]00(?=\s|")/, 'the focus ring must be light and opaque on the dark menu');
+  }
   assert.ok(operable.length, `the template name sits only in non-focusable elements, so Tab never reaches it and Enter cannot apply it:\n${row.slice(-3).join('\n')}`);
 });
 

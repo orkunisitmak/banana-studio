@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Columns2 } from 'lucide-react';
+import { MoveHorizontal } from 'lucide-react';
 import type { GeneratedMedia } from '../types';
 import { clampViewport, zoomViewport, type CompareView, type CompareViewport } from './imageComparison';
 
@@ -11,9 +11,9 @@ export interface OriginalImageProps {
   media: GeneratedMedia; active: boolean; viewport: CompareViewport;
   onDimensions: (id: string, dimensions: Dimensions) => void;
   refreshSource: RefreshComparisonSource;
-  clipPath?: string; statusIndex?: number;
+  clipPath?: string; statusLabel?: string;
 }
-export const OriginalImage: React.FC<OriginalImageProps> = ({ media, active, viewport, onDimensions, refreshSource, clipPath, statusIndex = 0 }) => {
+export const OriginalImage: React.FC<OriginalImageProps> = ({ media, active, viewport, onDimensions, refreshSource, clipPath, statusLabel }) => {
   const [source, setSource] = useState(media.url);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -44,10 +44,18 @@ export const OriginalImage: React.FC<OriginalImageProps> = ({ media, active, vie
         onError={() => setStatus('error')} />}
     </div>
     </div>
-    {active && status !== 'ready' && <div className="cmp-stage-status" style={{ bottom: 8 + statusIndex * 36 }}><span className="cmp-status" data-error={status === 'error'} role="status">
-      {status === 'loading' ? 'Loading original…' : preview ? 'Low-resolution preview · original unavailable' : 'Image unavailable'}
-      {status === 'error' && <button type="button" disabled={retrying} onPointerDown={event => event.stopPropagation()} onClick={() => void retry()}>{retrying ? 'Retrying…' : 'Retry'}</button>}
-    </span></div>}
+    {active && status !== 'ready' && <div className="cmp-stage-status">
+      <span className="cmp-status pr-chip" data-error={status === 'error'}>
+        <span role="status" className="min-w-0 whitespace-normal">
+          {statusLabel && <strong>{statusLabel} · </strong>}
+          {status === 'loading' ? 'Loading original…' : preview ? 'Low-resolution preview · original unavailable' : 'Image unavailable'}
+        </span>
+        {status === 'error' && <button type="button" className="pr-secondary shrink-0" disabled={retrying} aria-busy={retrying}
+          aria-description={statusLabel} onPointerDown={event => event.stopPropagation()} onClick={() => void retry()}>
+          {retrying ? 'Retrying…' : 'Retry'}
+        </button>}
+      </span>
+    </div>}
   </>;
 };
 
@@ -58,9 +66,12 @@ export interface CompareStageProps {
   onDimensions: (id: string, dimensions: Dimensions) => void; refreshSource: RefreshComparisonSource;
   revealLabel?: string;
   revealValueText?: (split: number) => string;
+  imageLabels?: readonly [string, string];
 }
 
-export function CompareStage({ media, ratio, viewport, setViewport, viewports, onActivate, canvasLabel, scrollAxis = 'y', view = 'gallery', split = 50, setSplit, onDimensions, refreshSource, revealLabel = 'Reveal image B', revealValueText }: CompareStageProps) {
+const pairLabels = ['A', 'B'] as const;
+
+export function CompareStage({ media, ratio, viewport, setViewport, viewports, onActivate, canvasLabel, scrollAxis = 'y', view = 'gallery', split = 50, setSplit, onDimensions, refreshSource, revealLabel = 'Reveal image B', revealValueText, imageLabels = pairLabels }: CompareStageProps) {
   const container = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -109,7 +120,8 @@ export function CompareStage({ media, ratio, viewport, setViewport, viewports, o
   };
   const width = Math.min(size.width, size.height * ratio);
   return <div className="cmp-stage-space" ref={container}>
-    <div className="cmp-stage" ref={stage} tabIndex={0} aria-label={`${canvasLabel || 'Image canvas'}: scroll or pinch to zoom, drag to pan`} onFocus={onActivate}
+    <div className="cmp-stage" ref={stage} role="group" tabIndex={0} aria-label={`${canvasLabel || 'Image canvas'}: scroll or pinch to zoom, drag to pan`} onFocus={onActivate}
+      aria-description={view === 'slider' ? (viewports ? 'Independent zoom and pan' : 'Synchronized zoom and pan') : undefined}
       data-compare-stage="true" data-zoom={viewport.zoom} data-pan-x={viewport.x} data-pan-y={viewport.y}
       style={{ width, height: width / ratio, touchAction: view === 'gallery' && viewport.zoom === 1 ? `pan-${scrollAxis}` : 'none' }}
       onPointerDown={event => {
@@ -146,13 +158,14 @@ export function CompareStage({ media, ratio, viewport, setViewport, viewports, o
         pinch.current = nextPinch;
       }} onPointerUp={endPointer} onPointerCancel={endPointer} onLostPointerCapture={endPointer}>
       {media.map((item, index) => <OriginalImage key={`${item.id}:${item.url}`} media={item} active={active} viewport={viewports?.[item.id] || viewport}
-        statusIndex={view === 'slider' ? index : 0}
+        statusLabel={view === 'slider' ? imageLabels[index] : undefined}
         clipPath={view === 'slider' && index === 1 ? `inset(0 ${100 - split}% 0 0)` : undefined}
         onDimensions={onDimensions} refreshSource={refreshSource} />)}
       {view === 'slider' && <div className="cmp-divider" style={{ '--split': `${split}%` } as React.CSSProperties}>
         <div className="cmp-divider-line" style={{ left: `${split}%` }} aria-hidden="true" />
         <div className="cmp-divider-control" data-compare-divider="true" role="slider" tabIndex={0}
           aria-label={revealLabel} aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={100}
+          aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown PageUp PageDown Home End"
           aria-valuenow={Math.round(split)} aria-valuetext={revealValueText ? revealValueText(Math.round(split)) : `${Math.round(split)}% of image B revealed`}
           onKeyDown={event => {
             const delta = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 }[event.key];
@@ -160,7 +173,7 @@ export function CompareStage({ media, ratio, viewport, setViewport, viewports, o
             event.preventDefault(); event.stopPropagation();
             setSplit?.(event.key === 'Home' ? 0 : event.key === 'End' ? 100 : Math.max(0, Math.min(100, split + delta!)));
           }}>
-          <div className="cmp-divider-grip" aria-hidden="true"><Columns2 /></div>
+          <div className="cmp-divider-grip" aria-hidden="true"><MoveHorizontal /></div>
         </div>
       </div>}
     </div>

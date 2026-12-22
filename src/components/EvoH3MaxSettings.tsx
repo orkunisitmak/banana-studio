@@ -43,7 +43,7 @@ export function getEvoH3Limits(config: GenerationConfig) {
 
 export function EvoH3MaxSettings({ config, onChange }: { config: GenerationConfig; onChange: (config: GenerationConfig) => void }) {
   const action = config.h3MaxMode ?? 'text_to_video';
-  return <>
+  return <div role="group" aria-label="H3 Max" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
     <Dropdown label="H3 Max action" value={action} options={EVO_H3_ACTIONS} onSelect={(h3MaxMode: EvoH3DraftMode) => onChange({
       ...config, h3MaxMode, videoAspectRatio: h3MaxMode === 'text_to_video' ? '16:9' : 'adaptive',
     })} icon={Film} compact />
@@ -51,5 +51,5 @@ export function EvoH3MaxSettings({ config, onChange }: { config: GenerationConfi
       onSelect={(videoAspectRatio: VideoAspectRatio) => onChange({ ...config, videoAspectRatio })} icon={Ratio} compact />}
     <Dropdown label="Quality" value={config.videoQuality} options={qualities} onSelect={(videoQuality: VideoQuality) => onChange({ ...config, videoQuality })} icon={Scan} compact />
     <Dropdown label="Duration" value={String(config.videoDuration)} options={durations} onSelect={value => onChange({ ...config, videoDuration: Number(value) })} icon={Clock} compact />
-  </>;
+  </div>;
 }

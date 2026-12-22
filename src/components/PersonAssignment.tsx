@@ -3,7 +3,7 @@ import { Check, Pencil, Plus, User } from 'lucide-react';
 import type { PersonGroupDefinition, ReferenceImage } from '../types';
 import { getPersonGroups, getPersonId, getPersonLabel } from '../lib/references/personReferences';
 
-const colors = ['#f59e0b', '#06b6d4', '#a78bfa', '#fb7185', '#34d399', '#fb923c'];
+const colors = ['#f59e0b', '#06b6d4', '#7ea2ff', '#fb7185', '#34d399', '#fb923c'];
 export const personColor = (id: number) => colors[(id - 1) % colors.length];
 
 export const PersonAssignment: React.FC<{
@@ -18,6 +18,7 @@ export const PersonAssignment: React.FC<{
   const selectedId = getPersonId(image);
   const pendingCreate = useRef<Set<number> | null>(null);
   const groupList = useRef<HTMLDivElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
   const groups = getPersonGroups(references, definitions);
   const choices = [...new Set([1, 2, ...groups.map(group => group.id)])].sort((a, b) => a - b);
   useLayoutEffect(() => {
@@ -26,33 +27,53 @@ export const PersonAssignment: React.FC<{
     if (!added) return;
     pendingCreate.current = null;
     if (groupList.current) groupList.current.scrollTop = groupList.current.scrollHeight;
+    if (document.activeElement === createButton.current) {
+      groupList.current?.querySelector<HTMLButtonElement>(`[data-person-id="${added.id}"]`)?.focus();
+    }
   }, [groups]);
-  const actionClass = 'flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:cursor-not-allowed disabled:opacity-40';
-  return <div className="mb-1.5 space-y-1.5 border-b border-white/10 pb-1.5">
-    <div className="px-2.5 pb-1 pt-1.5">
-      <p className="text-[11px] font-semibold text-gray-200">Assign person</p>
-      <p className="mt-0.5 text-[10px] leading-snug text-gray-500">Choose a person. Edit details in People.</p>
+
+  const control = 'transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--pr-focus)] disabled:cursor-not-allowed disabled:opacity-50';
+  return <div className="mb-2 min-w-0 space-y-2 border-b border-[var(--pr-line)] pb-2 text-[var(--pr-text)]">
+    <div className="px-2 pt-1">
+      <p className="pr-title text-sm">Assign person</p>
+      <p className="mt-1 text-xs leading-4 text-[var(--pr-muted)]">Choose a person. Edit details in People.</p>
     </div>
-    <div ref={groupList} className="max-h-40 space-y-1 overflow-y-auto" aria-label="Person groups">
+    <div ref={groupList} role="group" aria-label="Person groups" className="custom-scrollbar max-h-[clamp(7.5rem,32dvh,14rem)] space-y-1 overflow-y-auto">
       {choices.map(id => {
         const group = groups.find(person => person.id === id);
         const active = selectedId === id;
-        return <div key={id} className={`flex items-center rounded-lg border ${active ? 'border-white/10 bg-[#1b2330]' : 'border-transparent hover:bg-gray-800/50'}`}>
-          <button type="button" disabled={disabled} aria-pressed={active}
-          onClick={() => onAssign(id)} title={`Assign this photo to ${group?.label || getPersonLabel(id)}`}
-          className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:cursor-not-allowed disabled:opacity-40">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border" style={{ borderColor: personColor(id), color: personColor(id) }}>
-            {group?.images[0] ? <img src={group.images[0].data} alt="" className="h-full w-full object-cover" /> : <User className="h-3.5 w-3.5" />}
-          </span>
-          <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-gray-200">{group?.label || getPersonLabel(id)}</span>
-            <span className="block truncate text-[10px] text-gray-500">{group?.images.length || 0} {group?.images.length === 1 ? 'photo' : 'photos'}{group && group.label !== getPersonLabel(id) ? ` · ${getPersonLabel(id)}` : ''}</span></span>
-          {active && <Check className="h-3.5 w-3.5 shrink-0 text-violet-300" />}
+        const role = getPersonLabel(id);
+        const label = group?.label || role;
+        const count = group?.images.length || 0;
+        const color = personColor(id);
+        return <div key={id} className={`flex min-w-0 items-center rounded-2xl border ${active ? 'border-royal-300/60 bg-royal-600/30 shadow-[inset_0_1px_0_#ffffff20]' : 'border-transparent hover:bg-royal-300/10'}`}>
+          <button type="button" data-person-id={id} disabled={disabled} aria-pressed={active}
+            onClick={() => onAssign(id)} title={`Assign this photo to ${label}`}
+            className={`${control} flex min-h-14 min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-2 py-1.5 text-left`}>
+            <span className="relative shrink-0">
+              <span className="grid h-8 w-8 place-items-center overflow-hidden rounded-full border-2 bg-[var(--pr-field)]" style={{ borderColor: color, color }}>
+                {group?.images[0] ? <img src={group.images[0].data} alt="" className="h-full w-full object-cover" /> : <User aria-hidden="true" className="h-4 w-4" />}
+              </span>
+              {active && <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-royal-200 bg-royal-600 text-white">
+                <Check aria-hidden="true" className="h-3 w-3" strokeWidth={3} />
+              </span>}
+            </span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <span className="block text-[13px] font-medium leading-4">{label}</span>
+              <span className="mt-0.5 block text-[11px] leading-4 text-[var(--pr-muted)]">{count} {count === 1 ? 'photo' : 'photos'}{label !== role ? ` · ${role}` : ''}</span>
+            </span>
           </button>
-          {group && <button type="button" disabled={disabled} aria-label={`Edit ${group.label} in People`} title={`Edit ${group.label} in People`} onClick={() => onEdit(id)} className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-white/5 hover:text-violet-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/50 disabled:opacity-40"><Pencil className="h-3 w-3" /></button>}
+          {group && <button type="button" disabled={disabled} aria-label={`Edit ${label} in People`} title={`Edit ${label} in People`} onClick={() => onEdit(id)}
+            className={`${control} mr-1 grid h-11 w-11 shrink-0 place-items-center rounded-full text-royal-300 hover:bg-royal-300/15 hover:text-white`}>
+            <Pencil aria-hidden="true" className="h-4 w-4" />
+          </button>}
         </div>;
       })}
     </div>
-    <button type="button" disabled={disabled} onClick={() => { pendingCreate.current = new Set(groups.map(group => group.id)); onCreate(); }} className={`${actionClass} text-gray-300 hover:bg-gray-800/50 hover:text-white`}><Plus className="h-3.5 w-3.5 text-violet-400" />New person</button>
-    {disabled && <p className="px-1 text-[10px] text-amber-300">Remove frame roles to assign people.</p>}
+    <button type="button" ref={createButton} disabled={disabled} onClick={() => { pendingCreate.current = new Set(groups.map(group => group.id)); onCreate(); }}
+      className={`${control} pr-secondary flex min-h-11 w-full items-center justify-center gap-2 px-3 py-2 text-[13px] font-medium`}>
+      <Plus aria-hidden="true" className="h-4 w-4" />New person
+    </button>
+    {disabled && <p className="px-2 text-xs leading-4 text-amber-200">Remove frame roles to assign people.</p>}
   </div>;
 };

@@ -1,7 +1,7 @@
 import { BrainstormTextToggle } from './BrainstormTextToggle';
 
 import { submitOnEnter } from './submitOnEnter';
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Youtube, Loader2, X, Search, TrendingUp, Clock, Check, Eye, Download, AlertCircle, Sparkles } from 'lucide-react';
 import {
@@ -42,17 +42,32 @@ interface YouTubeChannelRefProps {
 
 type Mode = 'input' | 'top' | 'browse' | 'video';
 
-interface DropdownPosition {
-  left: number;
-  top?: number;
-  bottom?: number;
-  width: number;
-  maxHeight: number;
+const publicationDate = new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' });
+
+function VideoCover({ video }: { video: YouTubeVideo }) {
+  return (
+    <span className="relative block aspect-video w-full overflow-hidden rounded-xl bg-[var(--pr-field)] ring-1 ring-inset ring-white/10">
+      {video.thumbnailUrl && <img src={video.thumbnailUrl} className="h-full w-full object-cover" alt="" loading="lazy" decoding="async" />}
+      <span className="absolute bottom-1 right-1 rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">
+        {formatDuration(video.durationSeconds)}
+      </span>
+    </span>
+  );
 }
 
-const POPUP_WIDTH = 400;
-const VIEWPORT_PADDING = 16;
-const POPUP_GAP = 8;
+function VideoStats({ video }: { video: YouTubeVideo }) {
+  return (
+    <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--pr-muted)]">
+      <span className="inline-flex items-center gap-1"><Eye className="h-3.5 w-3.5" aria-hidden="true" />{formatViewCount(video.viewCount)}</span>
+      <time dateTime={video.publishedAt}>{publicationDate.format(new Date(video.publishedAt))}</time>
+    </span>
+  );
+}
+
+const alertStyle = 'rounded-2xl border border-red-300/25 bg-red-500/10 p-3 text-sm leading-relaxed text-red-200';
+const actionStyle = 'pr-primary flex min-h-11 w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50';
+const secondaryStyle = 'pr-secondary inline-flex min-h-10 items-center justify-center px-4 py-2 text-xs font-medium disabled:opacity-50';
+const routeStyle = 'flex w-full items-center gap-3 rounded-2xl border border-[var(--pr-line)] bg-white/[0.04] p-3 text-left transition-colors hover:border-royal-300/50 hover:bg-royal-500/15 sm:p-4';
 const BRIEF_STAGE_LABELS: Record<'cover' | TextTaskStage, string> = {
   cover: 'Downloading cover…', preparing: 'Preparing video…', connecting: 'Connecting…',
   generating: 'Analyzing video…', finishing: 'Preparing brief…',
@@ -90,7 +105,8 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   const [briefStage, setBriefStage] = useState<'cover' | TextTaskStage>('cover');
   const [briefElapsed, setBriefElapsed] = useState(0);
   const [selectedPersonIds, setSelectedPersonIds] = useState<number[]>([]);
-  const people = getPersonGroups(referenceImages.filter(ref => !ref.isVideoContext), personGroups).filter(group => group.images.length);
+  const people = useMemo(() => getPersonGroups(referenceImages.filter(ref => !ref.isVideoContext), personGroups)
+    .filter(group => group.images.length), [referenceImages, personGroups]);
   const analysisBlock = useRef(analysisDisabledReason);
   analysisBlock.current = analysisDisabledReason;
 
@@ -105,22 +121,21 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     previousDraftKey.current = draftKey;
     requestRef.current?.abort();
     requestRef.current = null;
-    setIsGeneratingBrief(false);
-    setIsLoading(false);
-    setIsDownloading(false);
-    setPreparedVideo(null);
-    setSelectedPersonIds(people.map(group => group.id));
+    // This runs on every keystroke. Queued no-op resets add up while typing fast
+    // until React stops with "Maximum update depth", so reset only what is set.
+    if (isGeneratingBrief) setIsGeneratingBrief(false);
+    if (isLoading) setIsLoading(false);
+    if (isDownloading) setIsDownloading(false);
+    if (preparedVideo) setPreparedVideo(null);
+    const everyone = people.map(group => group.id);
+    if (everyone.join() !== selectedPersonIds.join()) setSelectedPersonIds(everyone);
     if (isOpen) setError('Your prompt or people changed. Prepare Brainstorm again with the current selection.');
   }, [draftKey]);
 
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const [dropdownPos, setDropdownPos] = useState<DropdownPosition>({
-    left: VIEWPORT_PADDING,
-    bottom: VIEWPORT_PADDING,
-    width: POPUP_WIDTH,
-    maxHeight: 480,
-  });
+  const contentRef = useRef<HTMLDivElement>(null);
   const [configured, setConfigured] = useState<boolean>(true);
   const configRequest = useRef(0);
 
@@ -135,93 +150,85 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     });
   }, [isOpen, configured]);
 
+  // Use the whole visible viewport, not the space on one side of the composer.
+  // Listening only to the visual viewport keeps list scrolling out of React.
   useEffect(() => {
-    if (!isOpen) return;
-
-    const updateDropdownPosition = () => {
-      if (!buttonRef.current) return;
-
-      const rect = buttonRef.current.getBoundingClientRect();
-      const visualViewport = window.visualViewport;
-      const viewportLeft = visualViewport?.offsetLeft || 0;
-      const viewportTop = visualViewport?.offsetTop || 0;
-      const viewportWidth = visualViewport?.width || window.innerWidth;
-      const viewportHeight = visualViewport?.height || window.innerHeight;
-      const viewportBottom = viewportTop + viewportHeight;
-      const width = Math.min(POPUP_WIDTH, Math.max(0, viewportWidth - VIEWPORT_PADDING * 2));
-
-      const left = Math.min(
-        Math.max(rect.left, viewportLeft + VIEWPORT_PADDING),
-        Math.max(viewportLeft + VIEWPORT_PADDING, viewportLeft + viewportWidth - width - VIEWPORT_PADDING),
-      );
-      const spaceAbove = Math.max(0, rect.top - POPUP_GAP - viewportTop - VIEWPORT_PADDING);
-      const spaceBelow = Math.max(0, viewportBottom - rect.bottom - POPUP_GAP - VIEWPORT_PADDING);
-      const openAbove = spaceAbove >= spaceBelow;
-
-      setDropdownPos(
-        openAbove
-          ? {
-              left,
-              bottom: viewportHeight - rect.top + POPUP_GAP,
-              width,
-              maxHeight: spaceAbove,
-            }
-          : {
-              left,
-              top: rect.bottom + POPUP_GAP,
-              width,
-              maxHeight: spaceBelow,
-            },
-      );
+    const overlay = overlayRef.current;
+    if (!isOpen || !overlay) return;
+    const viewport = window.visualViewport;
+    const fit = () => {
+      if (!viewport) return;
+      Object.assign(overlay.style, {
+        left: viewport.offsetLeft + 'px',
+        top: viewport.offsetTop + 'px',
+        width: viewport.width + 'px',
+        height: viewport.height + 'px',
+      });
     };
-
-    updateDropdownPosition();
-    window.addEventListener('resize', updateDropdownPosition);
-    window.addEventListener('scroll', updateDropdownPosition, true);
-    window.visualViewport?.addEventListener('resize', updateDropdownPosition);
-    window.visualViewport?.addEventListener('scroll', updateDropdownPosition);
-
+    fit();
+    viewport?.addEventListener('resize', fit);
+    viewport?.addEventListener('scroll', fit);
+    const overflow = document.body.style.overflow;
+    const siblings = Array.from(document.body.children).filter((node): node is HTMLElement => node instanceof HTMLElement && node !== overlay);
+    const inert = siblings.map(node => node.inert);
+    siblings.forEach(node => { node.inert = true; });
+    document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('resize', updateDropdownPosition);
-      window.removeEventListener('scroll', updateDropdownPosition, true);
-      window.visualViewport?.removeEventListener('resize', updateDropdownPosition);
-      window.visualViewport?.removeEventListener('scroll', updateDropdownPosition);
+      viewport?.removeEventListener('resize', fit);
+      viewport?.removeEventListener('scroll', fit);
+      document.body.style.overflow = overflow;
+      siblings.forEach((node, i) => { node.inert = inert[i]; });
     };
   }, [isOpen]);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (
-        isOpen &&
-        buttonRef.current && !buttonRef.current.contains(t) &&
-        dropdownRef.current && !dropdownRef.current.contains(t)
-      ) {
+    const panel = dropdownRef.current;
+    if (!panel) return;
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+    (panel.querySelector<HTMLElement>('[data-yt-entry]') ?? panel).focus({ preventScroll: true });
+  }, [isOpen, configured, mode, channel]);
+
+  const reviewing = !!preparedVideo;
+  useEffect(() => {
+    dropdownRef.current?.querySelector<HTMLElement>('[data-yt-feedback]')?.focus();
+  }, [isGeneratingBrief, reviewing, isDownloading, error, downloadError]);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (!isOpen || e.defaultPrevented || e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
         close();
+        return;
+      }
+      const panel = dropdownRef.current;
+      if (e.key !== 'Tab' || !panel) return;
+      const controls = panel.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea');
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel || !panel.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
       }
     };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (!isOpen || e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-      e.preventDefault();
-      close();
-      buttonRef.current?.focus();
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleEscape);
+    document.addEventListener('keydown', handleKey, true);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('keydown', handleKey, true);
+      if (isOpen) buttonRef.current?.focus({ preventScroll: true });
     };
   }, [isOpen]);
 
-  const reset = () => {
+  const reset = (nextChannel: YouTubeChannel | null = null) => {
     listRequest.current += 1;
     requestRef.current?.abort();
     requestRef.current = null;
     setIsLoading(false);
     setIsGeneratingBrief(false);
     setIsDownloading(false);
-    setChannel(null);
+    setChannel(nextChannel);
     setVideos([]);
     setSelectedIds(new Set());
     setMode('input');
@@ -328,10 +335,11 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     }
   };
 
-  const cancelPreparation = () => {
+  const cancelRequest = () => {
     requestRef.current?.abort();
     requestRef.current = null;
     setIsGeneratingBrief(false);
+    setIsDownloading(false);
     setError(null);
   };
 
@@ -395,7 +403,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   );
 
   const handleConfirm = async () => {
-    if (selectedIds.size === 0 || requestRef.current) return;
+    if (selectedIds.size === 0 || !maxSelectable || requestRef.current) return;
     const request = new AbortController();
     requestRef.current = request;
 
@@ -458,393 +466,354 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     setSelectedIds(prev => prev.size > maxSelectable ? new Set([...prev].slice(0, maxSelectable)) : prev);
   }, [maxSelectable]);
 
+  const filteredVideos = useMemo(() => {
+    const query = normalizeSearch(browseSearch);
+    return query ? videos.filter(video => normalizeSearch(video.title).includes(query)) : videos;
+  }, [browseSearch, videos]);
+
+  // Updating the progress bar must not rebuild up to 150 episodes.
+  const rows = useMemo(() => filteredVideos.map(video => {
+    const selected = selectedIds.has(video.id);
+    return (
+      <button
+        key={video.id}
+        type="button"
+        onClick={() => toggleVideoSelection(video.id)}
+        aria-pressed={selected}
+        disabled={isDownloading || (!selected && selectedIds.size >= maxSelectable)}
+        className="pr-choice grid w-full grid-cols-[34%_minmax(0,1fr)] items-center gap-3 rounded-2xl border border-[var(--pr-line)] bg-white/[0.025] p-2 text-left transition-colors enabled:hover:border-royal-300/50 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <span className="relative">
+          <VideoCover video={video} />
+          <span className={`absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full border ${selected ? 'border-royal-300 bg-royal-600 text-white' : 'border-white/60 bg-black/50'}`}>
+            {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+          </span>
+        </span>
+        <span className="min-w-0">
+          <span className="block text-[13px] font-medium leading-snug sm:text-sm">{video.title}</span>
+          <VideoStats video={video} />
+        </span>
+      </button>
+    );
+  }), [filteredVideos, selectedIds, maxSelectable, isDownloading, toggleVideoSelection]);
+
   return (
     <>
       <button
+        type="button"
         ref={buttonRef}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         onClick={() => {
           if (isOpen) close();
           else { reset(); setSelectedPersonIds(people.map(group => group.id)); setIsOpen(true); }
         }}
-        className={`w-12 h-12 rounded-lg border transition-all flex flex-col items-center justify-center gap-0.5 shrink-0 ${
-          isOpen
-            ? 'border-red-500 bg-red-500/20 text-red-400'
-            : 'border-dashed border-gray-700 bg-gray-800/30 hover:bg-gray-800 hover:border-gray-500 text-gray-400 hover:text-white'
-        }`}
+        className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl border border-dashed border-royal-300/40 bg-royal-500/10 text-royal-200 transition-colors hover:border-royal-300 hover:bg-royal-500/20 aria-expanded:border-royal-300 aria-expanded:bg-royal-600 aria-expanded:text-white"
         title="YouTube Channel or Video"
       >
-        <Youtube className="w-4 h-4" />
-        <span className="text-[8px] font-bold uppercase">YT</span>
+        <Youtube className="h-[18px] w-[18px]" aria-hidden="true" />
+        <span className="text-[10px] font-semibold leading-none">YT</span>
       </button>
 
-      {isOpen &&
-        createPortal(
+      {isOpen && createPortal(
+        <div
+          ref={overlayRef}
+          className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden overscroll-none bg-[#030817]/70 pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pt-[max(12px,env(safe-area-inset-top))]"
+          onClick={event => { event.stopPropagation(); if (event.target === event.currentTarget) close(); }}
+        >
           <div
             ref={dropdownRef}
             role="dialog"
+            aria-modal="true"
             aria-label={mode === 'video' ? 'YouTube video brief' : 'YouTube reference'}
-            className="fixed bg-[#0d1117] border border-gray-700 rounded-2xl shadow-2xl z-[200] overflow-x-hidden overflow-y-auto overscroll-contain custom-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-200"
-            style={{
-              left: `${dropdownPos.left}px`,
-              top: dropdownPos.top === undefined ? undefined : `${dropdownPos.top}px`,
-              bottom: dropdownPos.bottom === undefined ? undefined : `${dropdownPos.bottom}px`,
-              width: `${dropdownPos.width}px`,
-              maxHeight: `${dropdownPos.maxHeight}px`,
-            }}
+            tabIndex={-1}
+            className="pr-popover custom-scrollbar flex max-h-[min(100%,46rem)] w-full min-w-0 max-w-[33rem] flex-col overflow-y-auto overscroll-contain text-[var(--pr-text)] [overflow-wrap:anywhere]"
           >
-            {/* Header */}
-            <div className="sticky top-0 z-10 px-4 py-3 bg-[#0d1117] bg-gradient-to-r from-red-900/30 to-transparent border-b border-gray-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Youtube className="w-4 h-4 text-red-400" />
-                <span className="text-sm font-semibold text-white">
-                  {mode === 'video' ? 'Video → Brainstorm' : 'YouTube Ref'}
-                </span>
-              </div>
-              <button
-                onClick={close}
-                aria-label="Close YouTube reference"
-                className="p-1 text-gray-500 hover:text-white rounded transition-colors"
-              >
-                <X className="w-4 h-4" />
+            <div className="flex shrink-0 items-center gap-3 border-b border-[var(--pr-line)] px-4 py-3 sm:px-5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-royal-500/20 text-royal-300 ring-1 ring-inset ring-royal-300/25">
+                <Youtube className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <h2 className="pr-title min-w-0 flex-1 text-lg leading-tight sm:text-xl">
+                {mode === 'video' ? 'Video → Brainstorm' : 'YouTube Ref'}
+              </h2>
+              <button type="button" onClick={close} aria-label="Close YouTube reference" className="pr-icon flex h-10 w-10 shrink-0 items-center justify-center">
+                <X className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>
             </div>
 
-            {!configured ? (
-              <div className="p-6 text-center">
-                <AlertCircle className="w-8 h-8 text-gray-600 mx-auto mb-2" />
-                <p className="text-sm text-gray-400">YouTube API key not configured</p>
-                <p className="text-xs text-gray-600 mt-1">
-                  Set <code className="text-violet-400">YOUTUBE_API_KEY</code> in your server environment
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* Input — shown when no channel/video resolved yet */}
-                {mode === 'input' && !channel && (
-                  <div className="p-3 border-b border-gray-800">
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={inputUrl}
-                        onChange={(e) => { reset(); setInputUrl(e.target.value); }}
-                        onKeyDown={submitOnEnter(handleLookup)}
-                        placeholder="@handle, channel URL, or video URL"
-                        className="min-w-0 flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/30"
-                      />
-                      <button
-                        onClick={handleLookup}
-                        aria-label="Look up YouTube link"
-                        disabled={isLoading || !inputUrl.trim()}
-                        className="px-3 py-2 bg-red-600 hover:bg-red-500 disabled:bg-gray-800 disabled:text-gray-600 rounded-lg text-white text-sm font-medium transition-colors flex items-center gap-1.5"
-                      >
-                        {isLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Search className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-gray-600 mt-1.5 px-1">
-                      Add your people from Saved References, then paste a <strong className="text-gray-500">video</strong> to prepare thumbnail ideas. No brief needed. Channel links still let you browse covers.
-                    </p>
-                    {error && <p className="text-xs text-red-400 mt-2">{error}</p>}
-                  </div>
-                )}
-
-                {/* ======== VIDEO FLOW ======== */}
-                {mode === 'video' && videoInfo && (
-                  <div className="flex flex-col">
-                    {/* Video card */}
-                    <div className="p-3 border-b border-gray-800">
-                      <div className="flex gap-3">
-                        <div className="relative w-[120px] h-[68px] rounded-lg overflow-hidden bg-gray-800 shrink-0">
-                          <img src={videoInfo.thumbnailUrl} className="w-full h-full object-cover" alt="" />
-                          <div className="absolute bottom-0.5 right-0.5 bg-black/80 text-white text-[9px] font-mono px-1 py-0.5 rounded">
-                            {formatDuration(videoInfo.durationSeconds)}
-                          </div>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-white line-clamp-2 leading-tight">{videoInfo.title}</p>
-                          <p className="text-[10px] text-gray-500 mt-1">{videoInfo.channelTitle}</p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-[10px] text-gray-500 flex items-center gap-0.5">
-                              <Eye className="w-3 h-3" /> {formatViewCount(videoInfo.viewCount)}
-                            </span>
-                            <span className="text-[10px] text-gray-600">
-                              {new Date(videoInfo.publishedAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={reset}
-                        className="text-[10px] text-gray-600 hover:text-white mt-2 underline"
-                      >
-                        Use a different URL
-                      </button>
-                    </div>
-
-                    <div className="p-3 space-y-3">
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">People in each thumbnail</p>
-                        {people.length ? <div className="mt-2 flex flex-wrap gap-1.5">
-                          {people.map(group => <button key={group.id} type="button"
-                            aria-label={`Include ${group.label}`} aria-pressed={selectedPersonIds.includes(group.id)}
-                            disabled={isGeneratingBrief || !!analysisDisabledReason}
-                            onClick={() => {
-                              const ids = selectedPersonIds.includes(group.id) ? selectedPersonIds.filter(id => id !== group.id) : [...selectedPersonIds, group.id];
-                              setSelectedPersonIds(ids);
-                              setPreparedVideo(previous => previous ? { ...previous, selectedPersonIds: ids } : null);
-                            }}
-                            className={`flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors ${selectedPersonIds.includes(group.id) ? 'border-violet-500/50 bg-violet-500/15 text-violet-200' : 'border-gray-700 text-gray-500'}`}>
-                            {selectedPersonIds.includes(group.id) && <Check className="h-3 w-3 shrink-0" />}
-                            <span className="truncate">{group.label}</span><span className="text-[10px] opacity-60">{getCountLabel(group.images.length, 'photo', 'photos')}</span>
-                          </button>)}
-                        </div> : <p className="mt-1 text-xs leading-relaxed text-gray-400">Add saved people or assign reference photos for consistent faces. You can also prepare ideas without selected people.</p>}
-                      </div>
-                      {onBrainstormNoTextChange && <BrainstormTextToggle noText={brainstormNoText} onChange={onBrainstormNoTextChange} />}
-
-                      {preparedVideo ? <div className="space-y-3">
-                        <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
-                          {preparedVideo.analysis.warning}
-                        </div>
-                        <label className="block text-[10px] font-semibold uppercase tracking-wide text-gray-500" htmlFor="youtube-video-brief">Video brief</label>
-                        <textarea id="youtube-video-brief" aria-label="Video brief" rows={6}
-                          value={preparedVideo.analysis.brief}
-                          onChange={event => setPreparedVideo({ ...preparedVideo, analysis: { ...preparedVideo.analysis, brief: event.target.value } })}
-                          className="w-full resize-y rounded-lg border border-gray-700 bg-gray-900 p-3 text-xs leading-relaxed text-gray-200 focus:border-violet-500 focus:outline-none" />
-                        <label className="block text-[10px] font-semibold uppercase tracking-wide text-gray-500" htmlFor="youtube-thumbnail-promise">Primary thumbnail promise</label>
-                        <textarea id="youtube-thumbnail-promise" aria-label="Primary thumbnail promise" rows={3}
-                          value={preparedVideo.analysis.premise || ''}
-                          onChange={event => setPreparedVideo({ ...preparedVideo, analysis: { ...preparedVideo.analysis, premise: event.target.value } })}
-                          className="w-full resize-y rounded-lg border border-gray-700 bg-gray-900 p-3 text-xs leading-relaxed text-gray-200 focus:border-violet-500 focus:outline-none" />
-                        <p className="text-[10px] leading-relaxed text-gray-500">Only this promise goes into the creative brief. Keep the necessary verified prices, ratings and units here.</p>
-                        <button onClick={() => { try { applyPreparedVideo(preparedVideo); } catch (err) { setError(err instanceof Error ? err.message : 'Could not use this brief.'); } }}
-                          disabled={!preparedVideo.analysis.brief.trim() || !preparedVideo.analysis.premise?.trim()}
-                          className="w-full rounded-lg bg-amber-400 px-3 py-2.5 text-sm font-semibold text-black disabled:opacity-40">
-                          Use analyzed brief
+            <div ref={contentRef} className="custom-scrollbar min-h-24 space-y-4 overflow-y-auto p-4 sm:p-5">
+              {!configured ? (
+                <div role="status" className="pr-empty p-5 text-center">
+                  <AlertCircle className="mx-auto mb-3 h-7 w-7 text-amber-300" aria-hidden="true" />
+                  <p className="text-sm font-medium">YouTube API key not configured</p>
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
+                    Set <code className="text-royal-300">YOUTUBE_API_KEY</code> in your server environment
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {mode === 'input' && !channel && (
+                    <div className="space-y-3">
+                      <label className="pr-label block" htmlFor="youtube-reference-url">YouTube Channel or Video</label>
+                      <div className="flex items-stretch gap-2">
+                        <input
+                          id="youtube-reference-url"
+                          data-yt-entry
+                          type="text"
+                          value={inputUrl}
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          enterKeyHint="search"
+                          aria-invalid={!!error}
+                          onChange={event => { reset(); setInputUrl(event.target.value); }}
+                          onKeyDown={submitOnEnter(handleLookup)}
+                          placeholder="@handle, channel URL, or video URL"
+                          className="pr-field min-w-0 flex-1 px-3 py-3 text-base sm:text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleLookup}
+                          aria-label="Look up YouTube link"
+                          aria-busy={isLoading}
+                          disabled={isLoading || !inputUrl.trim()}
+                          className="pr-primary flex min-h-12 w-12 shrink-0 items-center justify-center disabled:opacity-50"
+                        >
+                          {isLoading ? <Loader2 className="h-5 w-5 motion-safe:animate-spin" /> : <Search className="h-5 w-5" />}
                         </button>
-                        <button disabled={!!analysisDisabledReason} onClick={() => handlePrepareBrainstorm()} className="text-xs text-gray-400 hover:text-white disabled:opacity-40">Try video analysis again</button>
-                      </div> : <button onClick={() => handlePrepareBrainstorm()}
-                        disabled={isGeneratingBrief || !!analysisDisabledReason}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime-400 px-3 py-3 text-sm font-bold text-black transition-colors hover:bg-lime-300 disabled:bg-gray-800 disabled:text-gray-500">
-                        {isGeneratingBrief ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                        {isGeneratingBrief ? BRIEF_STAGE_LABELS[briefStage] : 'Analyze full video'}
-                      </button>}
-                      {!isGeneratingBrief && analysisDisabledReason && <p role="status" className="text-xs text-amber-300">{analysisDisabledReason}</p>}
-
-                      {isGeneratingBrief && <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-3 text-xs text-gray-400">
-                          <span role="status">{BRIEF_STAGE_LABELS[briefStage]}</span>
-                          <span role="timer" aria-label="Elapsed preparation time" className="shrink-0 font-mono tabular-nums">{Math.floor(briefElapsed / 60)}:{String(briefElapsed % 60).padStart(2, '0')}</span>
-                        </div>
-                        <button onClick={cancelPreparation} className="min-h-10 w-full rounded-lg border border-gray-700 px-3 py-2 text-xs font-medium text-gray-300 hover:bg-gray-800 hover:text-white">
-                          Cancel preparation
-                        </button>
-                      </div>}
-                      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-                      <p className="text-[10px] leading-relaxed text-gray-500">
-                        {isGeneratingBrief
-                          ? briefElapsed >= 30
-                            ? 'Full-video analysis can take a few minutes. Cancel stops waiting and keeps your video and people selected.'
-                            : 'Preparing a brief from the full video and its original cover. Your current prompt stays unchanged until it is ready.'
-                          : 'Brainstorm receives the title, primary promise and selected people. The original cover is used for analysis only. Older series covers can be added separately as optional style references. Video analysis is billed separately.'}
+                      </div>
+                      {error && <p role="alert" className={alertStyle}>{error}</p>}
+                      <p className="text-[13px] leading-relaxed text-[var(--pr-muted)]">
+                        Add your people from Saved References, then paste a <strong className="font-medium text-royal-200">video</strong> to prepare thumbnail ideas. No brief needed. Channel links still let you browse covers.
                       </p>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* ======== CHANNEL FLOW ======== */}
-
-                {/* Channel header — only in channel modes */}
-                {channel && mode !== 'video' && (
-                  <div className="p-3 border-b border-gray-800">
-                    <div className="flex items-center gap-3">
-                      <img src={channel.thumbnailUrl} className="w-8 h-8 rounded-full bg-gray-800" alt="" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-white truncate">{channel.title}</p>
+                  {mode === 'video' && videoInfo && (
+                    <>
+                      <div className="space-y-3 rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-field)] p-3">
+                        <div className="grid items-start gap-3 min-[420px]:grid-cols-[38%_minmax(0,1fr)]">
+                          <VideoCover video={videoInfo} />
+                          <div className="min-w-0">
+                            <h3 tabIndex={-1} data-yt-entry className="text-sm font-semibold leading-snug">{videoInfo.title}</h3>
+                            <p className="mt-1 text-[13px] text-royal-300">{videoInfo.channelTitle}</p>
+                            <VideoStats video={videoInfo} />
+                          </div>
+                        </div>
+                        <button type="button" onClick={() => reset()} className={secondaryStyle}>Use a different URL</button>
                       </div>
-                      <button
-                        onClick={reset}
-                        className="text-xs text-gray-500 hover:text-white px-2 py-1 hover:bg-gray-800 rounded transition-colors"
-                      >
-                        Change
+
+                      <section className="space-y-2">
+                        <h3 className="pr-label">People in each thumbnail</h3>
+                        {people.length ? (
+                          <div className="grid gap-2 min-[460px]:grid-cols-2">
+                            {people.map(group => {
+                              const included = selectedPersonIds.includes(group.id);
+                              return (
+                                <button
+                                  key={group.id}
+                                  type="button"
+                                  aria-label={`Include ${group.label}`}
+                                  aria-pressed={included}
+                                  disabled={isGeneratingBrief || !!analysisDisabledReason}
+                                  onClick={() => {
+                                    const ids = included ? selectedPersonIds.filter(id => id !== group.id) : [...selectedPersonIds, group.id];
+                                    setSelectedPersonIds(ids);
+                                    setPreparedVideo(previous => previous ? { ...previous, selectedPersonIds: ids } : null);
+                                  }}
+                                  className="pr-choice flex min-h-11 min-w-0 items-center gap-2 rounded-2xl border border-[var(--pr-line)] bg-white/[0.035] p-2.5 text-left text-sm enabled:hover:border-royal-300/50 disabled:opacity-60"
+                                >
+                                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${included ? 'border-royal-300 bg-royal-600 text-white' : 'border-royal-300/40'}`}>
+                                    {included && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                                  </span>
+                                  <span className="min-w-0 flex-1 font-medium">{group.label}</span>
+                                  <span className="text-xs text-[var(--pr-muted)]">{getCountLabel(group.images.length, 'photo', 'photos')}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-[13px] leading-relaxed text-[var(--pr-muted)]">Add saved people or assign reference photos for consistent faces. You can also prepare ideas without selected people.</p>
+                        )}
+                      </section>
+                      {onBrainstormNoTextChange && <BrainstormTextToggle noText={brainstormNoText} onChange={onBrainstormNoTextChange} />}
+
+                      <div className="space-y-3 border-t border-[var(--pr-line)] pt-4">
+                        {error && <p role="alert" data-yt-feedback tabIndex={-1} className={alertStyle}>{error}</p>}
+                        {!isGeneratingBrief && analysisDisabledReason && (
+                          <p role="status" className="rounded-2xl border border-amber-300/25 bg-amber-400/10 p-3 text-sm text-amber-200">{analysisDisabledReason}</p>
+                        )}
+                        {preparedVideo ? (
+                          <>
+                            <div role="alert" data-yt-feedback tabIndex={-1} className="rounded-2xl border border-amber-300/25 bg-amber-400/10 p-3 text-sm leading-relaxed text-amber-200">
+                              {preparedVideo.analysis.warning}
+                            </div>
+                            <label className="pr-label block" htmlFor="youtube-video-brief">Video brief</label>
+                            <textarea id="youtube-video-brief" aria-label="Video brief" rows={6}
+                              value={preparedVideo.analysis.brief}
+                              onChange={event => setPreparedVideo({ ...preparedVideo, analysis: { ...preparedVideo.analysis, brief: event.target.value } })}
+                              className="pr-field block w-full resize-y px-3 py-2.5 text-base leading-relaxed sm:text-sm" />
+                            <label className="pr-label block" htmlFor="youtube-thumbnail-promise">Primary thumbnail promise</label>
+                            <textarea id="youtube-thumbnail-promise" aria-label="Primary thumbnail promise" rows={3}
+                              value={preparedVideo.analysis.premise || ''}
+                              onChange={event => setPreparedVideo({ ...preparedVideo, analysis: { ...preparedVideo.analysis, premise: event.target.value } })}
+                              className="pr-field block w-full resize-y px-3 py-2.5 text-base leading-relaxed sm:text-sm" />
+                            <p className="text-xs leading-relaxed text-[var(--pr-muted)]">Only this promise goes into the creative brief. Keep the necessary verified prices, ratings and units here.</p>
+                            <button type="button" onClick={() => { try { applyPreparedVideo(preparedVideo); } catch (err) { setError(err instanceof Error ? err.message : 'Could not use this brief.'); } }}
+                              disabled={!preparedVideo.analysis.brief.trim() || !preparedVideo.analysis.premise?.trim()}
+                              className={actionStyle}>
+                              Use analyzed brief
+                            </button>
+                            <button type="button" disabled={!!analysisDisabledReason} onClick={handlePrepareBrainstorm} className={`${secondaryStyle} w-full`}>Try video analysis again</button>
+                          </>
+                        ) : isGeneratingBrief ? (
+                          <div data-yt-feedback tabIndex={-1} className="space-y-3 rounded-2xl border border-royal-300/25 bg-royal-500/10 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <button type="button" disabled className="inline-flex min-w-0 items-center gap-2 text-left text-sm font-medium text-royal-200">
+                                <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
+                                <span role="status">{BRIEF_STAGE_LABELS[briefStage]}</span>
+                              </button>
+                              <span role="timer" aria-label="Elapsed preparation time" className="pr-chip shrink-0 px-2.5 py-1 font-mono text-xs tabular-nums">{Math.floor(briefElapsed / 60)}:{String(briefElapsed % 60).padStart(2, '0')}</span>
+                            </div>
+                            <button type="button" onClick={cancelRequest} className={`${secondaryStyle} w-full`}>Cancel preparation</button>
+                          </div>
+                        ) : (
+                          <button type="button" data-yt-feedback onClick={handlePrepareBrainstorm} disabled={!!analysisDisabledReason} className={actionStyle}>
+                            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            Analyze full video
+                          </button>
+                        )}
+                        <p className="text-xs leading-relaxed text-[var(--pr-muted)]">
+                          {isGeneratingBrief
+                            ? briefElapsed >= 30
+                              ? 'Full-video analysis can take a few minutes. Cancel stops waiting and keeps your video and people selected.'
+                              : 'Preparing a brief from the full video and its original cover. Your current prompt stays unchanged until it is ready.'
+                            : 'Brainstorm receives the title, primary promise and selected people. The original cover is used for analysis only. Older series covers can be added separately as optional style references. Video analysis is billed separately.'}
+                        </p>
+                      </div>
+                    </>
+                  )}
+
+                  {channel && mode !== 'video' && (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {channel.thumbnailUrl && <img src={channel.thumbnailUrl} className="h-10 w-10 shrink-0 rounded-full bg-[var(--pr-field)] ring-1 ring-white/15" alt="" />}
+                      <h3 tabIndex={-1} data-yt-entry className="min-w-0 flex-1 text-base font-semibold leading-tight">{channel.title}</h3>
+                      <button type="button" onClick={() => reset()} className={secondaryStyle}>Change</button>
+                    </div>
+                  )}
+
+                  {channel && mode === 'input' && (
+                    <div className="space-y-2.5">
+                      <button type="button" onClick={handleLoadTopVideos} className={routeStyle}>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-royal-600/30 text-royal-200">
+                          <TrendingUp className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold">Top Performing</span>
+                          <span className="mt-1 block text-xs leading-relaxed text-[var(--pr-muted)]">Auto-grab top 10 most-viewed from last year (long-form)</span>
+                        </span>
+                      </button>
+                      <button type="button" onClick={handleLoadLatestVideos} className={routeStyle}>
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-royal-300/15 text-royal-200">
+                          <Clock className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold">Browse &amp; Pick</span>
+                          <span className="mt-1 block text-xs leading-relaxed text-[var(--pr-muted)]">Choose videos manually (latest first, up to {maxSelectable})</span>
+                        </span>
                       </button>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* Mode Selection — only after channel is resolved */}
-                {channel && mode === 'input' && (
-                  <div className="p-3 space-y-2">
-                    <button
-                      onClick={handleLoadTopVideos}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl bg-gray-900 border border-gray-800 hover:border-red-500/40 hover:bg-gray-800 transition-all group"
-                    >
-                      <div className="w-10 h-10 rounded-lg bg-red-500/10 flex items-center justify-center shrink-0">
-                        <TrendingUp className="w-5 h-5 text-red-400" />
+                  {(mode === 'top' || mode === 'browse') && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--pr-line)] pt-3">
+                        <h3 className="pr-label">{mode === 'top' ? 'Top Performing' : 'Latest Videos'}{!isLoading && !error && ` (${filteredVideos.length})`}</h3>
+                        {!!videos.length && <span role="status" className="pr-chip px-2.5 py-1 text-xs tabular-nums">{selectedIds.size}/{maxSelectable} selected</span>}
+                        <button type="button" onClick={() => reset(channel)} className="min-h-9 px-1 text-xs font-medium text-royal-300 hover:text-white">Go back</button>
                       </div>
-                      <div className="text-left">
-                        <p className="text-sm font-medium text-white group-hover:text-red-300">Top Performing</p>
-                        <p className="text-[10px] text-gray-500">Auto-grab top 10 most-viewed from last year (long-form)</p>
-                      </div>
-                    </button>
-
-                    <button
-                      onClick={handleLoadLatestVideos}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl bg-gray-900 border border-gray-800 hover:border-violet-500/40 hover:bg-gray-800 transition-all group"
-                    >
-                      <div className="w-10 h-10 rounded-lg bg-violet-500/10 flex items-center justify-center shrink-0">
-                        <Clock className="w-5 h-5 text-violet-400" />
-                      </div>
-                      <div className="text-left">
-                        <p className="text-sm font-medium text-white group-hover:text-violet-300">Browse &amp; Pick</p>
-                        <p className="text-[10px] text-gray-500">Choose videos manually (latest first, up to {maxSelectable})</p>
-                      </div>
-                    </button>
-                  </div>
-                )}
-
-                {/* Loading State */}
-                {isLoading && mode !== 'input' && mode !== 'video' && (
-                  <div className="p-8 text-center">
-                    <Loader2 className="w-8 h-8 text-red-400 animate-spin mx-auto mb-3" />
-                    <p className="text-sm text-gray-400">
-                      {mode === 'top' ? 'Finding top performing videos...' : 'Loading videos...'}
-                    </p>
-                    <p className="text-xs text-gray-600 mt-1">This may take a few seconds</p>
-                  </div>
-                )}
-
-                {/* Video Grid */}
-                {!isLoading && videos.length > 0 && (() => {
-                  const query = normalizeSearch(browseSearch);
-                  const filteredVideos = query
-                    ? videos.filter((v) => normalizeSearch(v.title).includes(query))
-                    : videos;
-
-                  return (
-                  <>
-                    <div className="px-3 pt-2 pb-1 flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-                        {mode === 'top' ? 'Top Performing' : 'Latest Videos'} ({filteredVideos.length})
-                      </span>
-                      <span className="text-[10px] text-gray-600">
-                        {selectedIds.size}/{maxSelectable} selected
-                      </span>
-                    </div>
-
-                    {/* Search bar for Browse mode */}
-                    {mode === 'browse' && (
-                      <div className="px-3 pb-2">
-                        <input
-                          type="text"
-                          value={browseSearch}
-                          onChange={(e) => setBrowseSearch(e.target.value)}
-                          placeholder="Search by title..."
-                          className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-1.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/30"
-                        />
-                      </div>
-                    )}
-
-                    <div className="max-h-[320px] overflow-y-auto custom-scrollbar px-2 pb-2">
-                      <div className="space-y-1.5">
-                        {filteredVideos
-                          .map((video) => {
-                            const isSelected = selectedIds.has(video.id);
-                            const isDisabled =
-                              !isSelected &&
-                              (selectedIds.size >= 10 || selectedIds.size >= remainingSlots);
-
-                            return (
-                              <button
-                                key={video.id}
-                                onClick={() => toggleVideoSelection(video.id)}
-                                aria-pressed={isSelected}
-                                disabled={isDisabled}
-                                className={`w-full flex items-center gap-2.5 p-1.5 rounded-lg transition-all text-left group ${
-                                  isSelected
-                                    ? 'bg-red-500/10 border border-red-500/30'
-                                    : isDisabled
-                                    ? 'opacity-40 cursor-not-allowed border border-transparent'
-                                    : 'hover:bg-gray-800 border border-transparent hover:border-gray-700'
-                                }`}
-                              >
-                                <div className="relative w-[100px] h-[56px] rounded-md overflow-hidden bg-gray-800 shrink-0">
-                                  <img src={video.thumbnailUrl} className="w-full h-full object-cover" alt="" loading="lazy" />
-                                  <div className="absolute bottom-0.5 right-0.5 bg-black/80 text-white text-[9px] font-mono px-1 py-0.5 rounded">
-                                    {formatDuration(video.durationSeconds)}
-                                  </div>
-                                  <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-                                    isSelected ? 'bg-red-500 border-red-500' : 'bg-black/50 border-gray-500 opacity-0 group-hover:opacity-100'
-                                  }`}>
-                                    {isSelected && <Check className="w-2.5 h-2.5 text-white" />}
-                                  </div>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-xs font-medium text-gray-200 line-clamp-2 leading-tight">{video.title}</p>
-                                  <div className="flex items-center gap-2 mt-1">
-                                    <span className="text-[10px] text-gray-500 flex items-center gap-0.5">
-                                      <Eye className="w-3 h-3" /> {formatViewCount(video.viewCount)}
-                                    </span>
-                                    <span className="text-[10px] text-gray-600">
-                                      {new Date(video.publishedAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                      </div>
-                    </div>
-
-                    {/* Confirm Button */}
-                    <div className="p-3 border-t border-gray-800">
-                      {downloadError && !isDownloading && <p role="alert" className="text-xs text-red-400 mb-2">{downloadError}</p>}
-                      {isDownloading ? (
-                        <div className="space-y-2">
-                          <div className="h-1.5 bg-gray-800 rounded-full overflow-hidden">
-                            <div className="h-full bg-red-500 transition-all duration-300 rounded-full" style={{ width: `${downloadProgress}%` }} />
-                          </div>
-                          <p className="text-xs text-gray-400 text-center">Downloading thumbnails... {downloadProgress}%</p>
+                      {isLoading ? (
+                        <div role="status" className="pr-empty p-5 text-center">
+                          <Loader2 className="mx-auto mb-3 h-6 w-6 text-royal-300 motion-safe:animate-spin" aria-hidden="true" />
+                          <p className="text-sm font-medium">{mode === 'top' ? 'Finding top performing videos...' : 'Loading videos...'}</p>
+                          <p className="mt-1 text-xs text-[var(--pr-muted)]">This may take a few seconds</p>
                         </div>
+                      ) : !videos.length ? (
+                        error ? (
+                          <div className="space-y-3">
+                            <p role="alert" data-yt-feedback tabIndex={-1} className={alertStyle}>{error}</p>
+                            <button type="button" className={secondaryStyle} onClick={mode === 'top' ? handleLoadTopVideos : handleLoadLatestVideos}>Try again</button>
+                          </div>
+                        ) : (
+                          <p role="status" className="pr-empty p-5 text-center text-sm text-[var(--pr-muted)]">
+                            {mode === 'top' ? 'No videos longer than 4 minutes in the last year.' : 'No videos longer than 4 minutes found.'}
+                          </p>
+                        )
                       ) : (
-                        <button
-                          onClick={handleConfirm}
-                          disabled={selectedIds.size === 0}
-                          className={`w-full py-2.5 rounded-lg font-semibold text-sm flex items-center justify-center gap-2 transition-all ${
-                            selectedIds.size === 0
-                              ? 'bg-gray-800 text-gray-600 cursor-not-allowed'
-                              : 'bg-red-600 hover:bg-red-500 text-white'
-                          }`}
-                        >
-                          <Download className="w-4 h-4" />
-                          Add {selectedIds.size} Thumbnail{selectedIds.size !== 1 ? 's' : ''} as References
-                        </button>
+                        <>
+                          {mode === 'browse' && (
+                            <label className="pr-field flex min-h-11 items-center gap-2 px-3 py-2 focus-within:ring-2 focus-within:ring-[var(--pr-focus)]">
+                              <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />
+                              <input
+                                type="text"
+                                value={browseSearch}
+                                onChange={event => setBrowseSearch(event.target.value)}
+                                placeholder="Search by title..."
+                                aria-label="Search by title..."
+                                className="min-w-0 flex-1 bg-transparent text-base placeholder:text-[var(--pr-muted)] sm:text-sm"
+                              />
+                            </label>
+                          )}
+                          {!maxSelectable && <p role="status" className="text-sm text-amber-200">No reference slots are free.</p>}
+                          {rows.length ? (
+                            <div className="space-y-2" onKeyDown={event => {
+                              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+                              const choices = event.currentTarget.querySelectorAll('button:enabled') as NodeListOf<HTMLButtonElement>;
+                              const current = Array.prototype.indexOf.call(choices, event.target);
+                              if (current < 0) return;
+                              event.preventDefault();
+                              const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : current + (event.key === 'ArrowDown' ? 1 : -1);
+                              choices[next]?.focus();
+                            }}>
+                              {rows}
+                            </div>
+                          ) : (
+                            <p role="status" className="pr-empty p-5 text-center text-sm text-[var(--pr-muted)]">No matches found</p>
+                          )}
+                        </>
                       )}
-                    </div>
-                  </>
-                  );
-                })()}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
 
-                {/* Error in video/channel fetch */}
-                {error && videos.length === 0 && mode !== 'input' && mode !== 'video' && !isLoading && (
-                  <div className="p-4 text-center">
-                    <AlertCircle className="w-6 h-6 text-red-400 mx-auto mb-2" />
-                    <p className="text-xs text-red-400">{error}</p>
-                    <button
-                      onClick={() => { setMode('input'); setError(null); }}
-                      className="text-xs text-gray-500 hover:text-white mt-2 underline"
-                    >
-                      Go back
-                    </button>
+            {configured && !isLoading && videos.length > 0 && (
+              <div className="shrink-0 space-y-3 border-t border-[var(--pr-line)] bg-royal-950/30 p-3 sm:px-5 sm:py-4">
+                {downloadError && !isDownloading && <p role="alert" data-yt-feedback tabIndex={-1} className={alertStyle}>{downloadError}</p>}
+                {isDownloading ? (
+                  <div data-yt-feedback tabIndex={-1} className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span role="status" className="text-xs tabular-nums text-[var(--pr-muted)]">Downloading thumbnails... {downloadProgress}%</span>
+                      <button type="button" onClick={cancelRequest} className={secondaryStyle}>Cancel download</button>
+                    </div>
+                    <div role="progressbar" aria-label="Downloading thumbnails" aria-valuenow={downloadProgress} className="h-1.5 overflow-hidden rounded-full bg-[var(--pr-field)]">
+                      <div className="h-full rounded-full bg-royal-400 motion-safe:transition-[width]" style={{ width: `${downloadProgress}%` }} />
+                    </div>
                   </div>
+                ) : (
+                  <button type="button" data-yt-feedback onClick={handleConfirm} disabled={!selectedIds.size || !maxSelectable} className={actionStyle}>
+                    <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Add {selectedIds.size} Thumbnail{selectedIds.size !== 1 ? 's' : ''} as References</span>
+                  </button>
                 )}
-              </>
+              </div>
             )}
-          </div>,
-          document.body
-        )}
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 };

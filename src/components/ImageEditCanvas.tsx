@@ -22,8 +22,8 @@ const shapePoints = (shape: Pick<ImageEditLayer, 'x' | 'y' | 'width' | 'height' 
   { x: shape.x + shape.width, y: shape.y + shape.height }, { x: shape.x, y: shape.y + shape.height },
 ];
 const svgPoints = (points: ImageEditPoint[]) => points.map(point => `${Number((point.x * 1000).toFixed(2))},${Number((point.y * 1000).toFixed(2))}`).join(' ');
-const toolClass = (active: boolean) => `flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50 ${active ? 'bg-lime-400/10 text-lime-300' : 'text-gray-400 hover:bg-white/[0.04] hover:text-white'}`;
-const actionClass = 'grid h-9 w-9 place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/[0.04] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50 disabled:pointer-events-none disabled:opacity-30';
+const toolClass = 'pr-choice flex min-h-10 flex-auto items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium focus-visible:ring-2 focus-visible:ring-[var(--pr-focus)] sm:px-4';
+const actionClass = 'pr-icon grid h-10 w-10 shrink-0 place-items-center focus-visible:ring-2 focus-visible:ring-[var(--pr-focus)] disabled:pointer-events-none disabled:opacity-40';
 
 /** The same selection surface is used in the gallery and the reference editor. */
 export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region, onChange, onCanvasLoad, onCanvasError, maxHeight = 'min(58vh, 640px)', imageClassName = '' }) => {
@@ -140,24 +140,31 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
   const selected = isValidEditRegion(region);
   const shownActiveId = drawing?.layerId || activeLayer?.id;
 
-  return <div className="min-w-0 space-y-2">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label="Selection tools" className="flex items-center rounded-xl border border-white/[0.07] bg-[#171e28] p-1">
-        <button type="button" aria-pressed={tool === 'mask'} className={toolClass(tool === 'mask')} onClick={() => { cancelGesture(); setTool('mask'); }} title="Draw a filled mask"><Pencil className="h-3.5 w-3.5" /><span>Mask</span></button>
-        <button type="button" aria-pressed={tool === 'rectangle'} className={toolClass(tool === 'rectangle')} onClick={() => { cancelGesture(); setTool('rectangle'); }} title="Select a rectangle"><Scan className="h-3.5 w-3.5" /><span>Rectangle</span></button>
-        <span className="mx-1 h-4 w-px bg-white/[0.08]" />
-        <button type="button" aria-label="Undo selection" title="Undo selection (⌘/Ctrl Z)" disabled={!canUndo} onClick={undo} className={actionClass}><RotateCcw className="h-3.5 w-3.5" /></button>
-        <button type="button" aria-label="Clear selection" title="Clear all layers" disabled={!region && !draft} onClick={() => { cancelGesture(); if (region) saveLayers([]); }} className={actionClass}><Trash2 className="h-3.5 w-3.5" /></button>
+  return <div className="min-w-0 space-y-2.5 text-[var(--pr-text)]">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div role="group" aria-label="Selection tools" className="flex min-w-0 flex-auto flex-wrap items-center justify-between gap-1.5 sm:flex-initial">
+        <div className="flex flex-auto items-center rounded-full border border-[var(--pr-line)] bg-[var(--pr-field)] p-0.5 shadow-inner">
+          <button type="button" aria-pressed={tool === 'mask'} className={toolClass} onClick={() => { cancelGesture(); setTool('mask'); }} title="Draw a filled mask">
+            <Pencil className="h-4 w-4" /><span>Mask</span>
+          </button>
+          <button type="button" aria-pressed={tool === 'rectangle'} className={toolClass} onClick={() => { cancelGesture(); setTool('rectangle'); }} title="Select a rectangle">
+            <Scan className="h-4 w-4" /><span>Rectangle</span>
+          </button>
+        </div>
+        <div className="flex items-center gap-1">
+          <button type="button" aria-label="Undo selection" title="Undo selection (⌘/Ctrl Z)" disabled={!canUndo} onClick={undo} className={actionClass}><RotateCcw className="h-4 w-4" /></button>
+          <button type="button" aria-label="Clear selection" title="Clear all layers" disabled={!region && !draft} onClick={() => { cancelGesture(); if (region) saveLayers([]); }} className={actionClass}><Trash2 className="h-4 w-4" /></button>
+        </div>
       </div>
-      <span className={`flex items-center gap-1.5 text-[11px] ${selected ? 'text-lime-300/80' : 'text-gray-500'}`} aria-live="polite">
-        {selected ? <><Check className="h-3 w-3" /> {layers.length === 1 ? 'Area selected' : `${layers.length} areas selected`}</> : tool === 'mask' ? 'Draw around the area to edit' : 'Drag to select an area'}
+      <span className={`flex grow basis-48 items-center justify-center gap-1.5 text-xs sm:justify-end ${selected ? 'font-medium text-[var(--pr-light)]' : 'text-[var(--pr-muted)]'}`} aria-live="polite">
+        {selected ? <><Check className="h-4 w-4" /> {layers.length === 1 ? 'Area selected' : `${layers.length} areas selected`}</> : tool === 'mask' ? 'Draw around the area to edit' : 'Drag to select an area'}
       </span>
     </div>
     <p id={instructionsId} className="sr-only">Draw around the object and release to fill the mask. Hold Shift while drawing to add another layer. Add layer also keeps previous selections. A normal drawing replaces the selected layer. Everything outside all layers stays unchanged. Keyboard: Enter creates a central rectangle in a new layer; arrow keys move the selected rectangle, Shift and arrow keys resize it. Control or Command Z undoes; Delete removes the selected layer; Escape cancels a stroke.</p>
     <div className="flex justify-center" data-edit-image-center>
       <div role="group" aria-label="Edit mask canvas" aria-describedby={instructionsId} tabIndex={0}
         data-edit-image-frame
-        className="relative w-fit max-w-full touch-none select-none overflow-hidden rounded-2xl bg-black/30 outline-none ring-1 ring-inset ring-white/[0.06] focus-visible:ring-2 focus-visible:ring-lime-400/50"
+        className="relative w-fit max-w-full touch-none select-none bg-black/30 shadow-[0_12px_32px_-14px_#030817] ring-1 ring-[var(--pr-line)] focus-visible:ring-2 focus-visible:ring-[var(--pr-focus)]"
         style={{ cursor: canvas && !loadError ? 'crosshair' : 'default' }}
         onPointerDown={event => {
           if (!canvas || loadError || event.button !== 0 || gesture.current) return;
@@ -220,31 +227,42 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
           {shownLayers.map(layer => {
             const active = layer.id === shownActiveId;
             return <polygon key={layer.id} data-edit-layer={layer.id} data-active-layer={active || undefined} points={svgPoints(shapePoints(layer))}
-              fill={active ? 'rgba(163,230,53,.22)' : 'rgba(163,230,53,.10)'} stroke={active ? '#a3e635' : '#84cc16'} strokeWidth={active ? '2' : '1.25'}
+              fill={active ? 'rgba(36,85,230,.22)' : 'rgba(36,85,230,.10)'} stroke={active ? '#98c4ff' : '#5686ff'} strokeWidth={active ? '2' : '1.25'}
               fillRule="evenodd" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />;
           })}
         </svg>}
       </div>
     </div>
     {loadError ? !onCanvasError && <p role="alert" className="text-xs text-red-300">This image could not be loaded. Reopen it to try again.</p>
-      : <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-gray-500"><span>Only the selected areas change.</span>{canvas && <span>{canvas.width} × {canvas.height}</span>}</div>}
-    <p className={`px-1 text-[10px] ${layerLimitReached ? 'text-amber-300' : 'text-gray-500'}`} role={layerLimitReached ? 'status' : undefined}>
-      {layerLimitReached ? `Up to ${MAX_EDIT_LAYERS} layers. Remove one to add another.` : appendArmed ? 'Draw to add a new layer.' : 'Shift + draw adds a layer. Select a layer to redraw it.'}
-    </p>
-    <div className="flex min-w-0 items-center gap-2 rounded-xl border border-white/[0.06] bg-black/15 p-1.5" data-edit-layer-strip>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" role="list" aria-label="Edit layers">
-        {layers.map((layer, index) => {
-          const active = layer.id === activeLayer?.id;
-          const label = `${layer.tool === 'mask' ? 'Mask' : 'Rectangle'} ${index + 1}`;
-          const Icon = layer.tool === 'mask' ? Pencil : Scan;
-          return <div key={layer.id} role="listitem" className={`flex h-8 shrink-0 items-center rounded-lg border ${active ? 'border-lime-400/25 bg-lime-400/10 text-lime-300' : 'border-white/[0.07] bg-[#171e28] text-gray-400'}`}>
-            <button type="button" aria-label={`Select ${label} layer`} aria-pressed={active} className="flex h-full items-center gap-1.5 rounded-l-lg px-2.5 text-[11px] font-medium transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50" onClick={() => { cancelGesture(); setActiveId(layer.id); setAppendArmed(false); setTool(layer.tool); setLayerLimitReached(false); }}><Icon className="h-3 w-3" />{label}</button>
-            <button type="button" aria-label={`Remove ${label} layer`} className="grid h-7 w-6 place-items-center rounded-r-lg text-gray-500 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50" onClick={() => removeLayer(layer.id)}><X className="h-3 w-3" /></button>
-          </div>;
-        })}
-        {!layers.length && <span className="whitespace-nowrap px-2 text-[11px] text-gray-500">No layers yet</span>}
+      : <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-[var(--pr-muted)]">
+        <span>Only the selected areas change.</span>
+        {canvas && <span className="pr-chip whitespace-nowrap px-2 py-1 text-[11px] tabular-nums">{canvas.width} × {canvas.height}</span>}
+      </div>}
+    <div className="min-w-0 rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-field)] p-1.5" data-edit-layer-strip>
+      <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" role="list" aria-label="Edit layers">
+          {layers.map((layer, index) => {
+            const active = layer.id === activeLayer?.id;
+            const label = `${layer.tool === 'mask' ? 'Mask' : 'Rectangle'} ${index + 1}`;
+            const Icon = layer.tool === 'mask' ? Pencil : Scan;
+            return <div key={layer.id} role="listitem" className={`flex shrink-0 items-center rounded-full border ${active ? 'border-royal-300/60 bg-royal-600/40 text-white' : 'border-[var(--pr-line)] bg-royal-300/[0.06] text-[var(--pr-muted)]'}`}>
+              <button type="button" aria-label={`Select ${label} layer`} aria-pressed={active} className="flex min-h-10 items-center gap-1.5 rounded-l-full pl-3 pr-2 text-xs font-medium hover:text-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--pr-focus)]" onClick={() => { cancelGesture(); setActiveId(layer.id); setAppendArmed(false); setTool(layer.tool); setLayerLimitReached(false); }}>
+                <Icon className="h-3.5 w-3.5" />{label}
+              </button>
+              <button type="button" aria-label={`Remove ${label} layer`} className="grid h-10 w-9 place-items-center rounded-r-full border-l border-[var(--pr-line)] hover:bg-red-400/10 hover:text-red-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--pr-focus)]" onClick={() => removeLayer(layer.id)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>;
+          })}
+          {!layers.length && <span className="whitespace-nowrap px-2 text-xs text-[var(--pr-muted)]">No layers yet</span>}
+        </div>
+        <button type="button" aria-label="Add edit layer" aria-pressed={appendArmed} disabled={layers.length >= MAX_EDIT_LAYERS} onClick={() => { cancelGesture(); setActiveId(undefined); setAppendArmed(true); setLayerLimitReached(false); }} className={`flex min-h-10 shrink-0 items-center gap-1.5 px-3 text-xs font-medium focus-visible:ring-2 focus-visible:ring-[var(--pr-focus)] disabled:opacity-40 ${appendArmed ? 'pr-primary' : 'pr-secondary'}`}>
+          <Plus className="h-4 w-4" />Add layer
+        </button>
       </div>
-      <button type="button" aria-label="Add edit layer" aria-pressed={appendArmed} disabled={layers.length >= MAX_EDIT_LAYERS} onClick={() => { cancelGesture(); setActiveId(undefined); setAppendArmed(true); setLayerLimitReached(false); }} className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-medium transition-colors disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50 ${appendArmed ? 'bg-lime-400/10 text-lime-300' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}><Plus className="h-3.5 w-3.5" />Add layer</button>
+      <p className={`px-2 pb-1 pt-1.5 text-xs ${layerLimitReached ? 'text-amber-300' : appendArmed ? 'text-[var(--pr-light)]' : 'text-[var(--pr-muted)]'}`} role={layerLimitReached ? 'status' : undefined}>
+        {layerLimitReached ? `Up to ${MAX_EDIT_LAYERS} layers. Remove one to add another.` : appendArmed ? 'Draw to add a new layer.' : 'Shift + draw adds a layer. Select a layer to redraw it.'}
+      </p>
     </div>
   </div>;
 };

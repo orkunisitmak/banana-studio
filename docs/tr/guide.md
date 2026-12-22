@@ -10,20 +10,24 @@ Mac veya Windows'ta kişisel kullanım için [bağımsız uygulamayı indir](des
 
 Tarayıcıdan ortak bir alan kullanmak için [web sürümünü kur](deploy.md). Alan sahibi Google girişini, erişimi ve sunucu anahtarlarını yönetir. Masaüstü ve web galerileri ayrıdır; aralarında otomatik aktarım yoktur.
 
+## Gallery ve Create arasında geçiş yap
+
+Üst menüde iki görünüm var. **Gallery** sonuçlarını, klasörlerini ve aramayı; **Create** ise promptu, referansları, modeli, ayarları ve ücret tahminini içerir. Görünüm değiştirdiğinde taslağın ve galeride kaldığın yer korunur, üretim başlamaz. Bir çalışma açıkken de üst menü görünür; iki görünümden birini seçersen açık çalışma kapanır. Salt okunur galeride Create kullanılamaz.
+
 ## İlk görselini üret
 
 1. Masaüstünde **Provider keys** bölümünü aç; webde alan sahibinden servisi ayarlamasını iste.
 2. Kullanacağın rotanın anahtarını ekle. Örneğin varsayılan görsel rotaları için fal.ai anahtarı ekle.
-3. Görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
+3. **Create** görünümünü aç, görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
 4. İstediğini yaz: “Gün doğumunda bir dağ evinin sıcak tonlarda editoryal illüstrasyonu; sade şekiller, geniş kompozisyon.”
 5. Modelin desteklediği en-boy oranı, boyut, kalite ve görsel sayısını seç. Ücret tahmini yol gösterir; sabit fiyat değildir.
-6. **Generate image** düğmesine bas. İşi galeriden takip et; sonucu aç veya indir.
+6. **Generate image** düğmesine bas. İşi **Gallery** görünümünden takip et; sonucu aç veya indir.
 
 Promptu kendin yazabilirsin. Enhance ve Brainstorm isteğe bağlıdır; farklı bir servis anahtarı gerektirebilir.
 
 ## Referansı kullan, istemeden edit yapma
 
-**REF / Add reference images** düğmesinden, kütüphaneden veya bir galeri sonucundan görsel ekle. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
+**Create** içinde **REF / Add reference images** düğmesinden veya kütüphaneden görsel ekle. Hızlı başlamak için üretim alanının çevresindeki (telefonda şerit halindeki) galeri görsellerinden birini seç; burada en fazla dört uygun görsel gösterilir. Başka bir sonucu kullanmak için galeri kartında **Use as Reference**, detaylarında **Reference** seç. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
 
 Örneğin: “Yeni bir split-screen sahne oluştur. Solda `@[Reference 1]`, sağda `@[Reference 2]` içindeki kişi olsun.” Editörün sunduğu gerçek etiketleri kullan.
 
@@ -37,7 +41,7 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 ![Gerçek kapakların üzerinde Brainstorm paneli](../assets/brainstorm-real.jpg)
 
-Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, araç çubuğundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
+Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, **Create** ayarlarındaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
@@ -53,7 +57,7 @@ YouTube kapaklarında Brainstorm, kişilerin kameraya bakması ve sen sabit kıy
 
 ## Yalnızca seçtiğin bölümü düzenle
 
-1. Galeriden bir görsel aç, **Edit image** seç.
+1. **Gallery** görünümünde bir görsel aç, **Edit image** seç.
 2. **Mask** ile çevresini çiz veya **Rectangle** ile kutu seç. Kapalı maskenin içi dolar.
 3. Birden fazla alan için katmanları kullan. **Shift + çizim** katman ekler; seçtiğin katmanı yeniden çizebilir veya yatay şeritten kaldırabilirsin.
 4. Değişikliği anlat; modeli, kaliteyi ve görsel sayısını seç; istersen promptu Enhance et.
@@ -89,7 +93,7 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 ## Video üret
 
-Önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
+**Create** içinde videoya geç ve önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
 
 | Aile | Akış |
 | --- | --- |
@@ -140,11 +144,15 @@ Bu, dokümantasyon için küçültülmüş ve sesi çıkarılmış mevcut bir Mi
 
 ## Düzenle ve yeniden kullan
 
-Klasörleri, favorileri ve aramayı kullan. Referans, kişi ve şablon kaydet. Detaylarda mevcut prompt, model, boyut, maliyet, referans ve maske bilgileri gösterilir; eski kayıtlarda bazı alanlar bulunmayabilir. Re-create ayarları geri getirir; varyasyonlar alternatifleri keşfetmeni sağlar.
+Klasörleri, favorileri ve aramayı kullan. Referans, kişi ve şablon kaydet. Detaylarda mevcut prompt, model, boyut, maliyet, referans ve maske bilgileri gösterilir; eski kayıtlarda bazı alanlar bulunmayabilir.
 
-Görselleri doğal oranında aç. Tekerlek/pinch ile yakınlaştır, sürükleyerek gez, çift tıklayıp sığdır. Details düğmesi veya **Shift+B** ile yan paneli gizle; metin alanı dışında sol/sağ oklarla görsel değiştir. Mobilde sola/sağa kaydırarak gezin, görseli aşağı kaydırarak detaydan çık. Edit hareketleri alan seçimine ayrılır.
+Galeri **Mosaic** düzeninde açılır; bu düzen önizlemelerin kenarlarını kırpabilir. Görsellerin tamamını kendi oranında görmek için **Grid density** menüsünden **Original ratios** seç. Sütun sayısını değiştirdiğinde de Original ratios düzenine geçilir; geri dönmek için **Mosaic** seç. Düzen yalnızca önizlemeleri etkiler, kayıtlı dosyaları değiştirmez.
 
-Çoklu seçimle çalışmaları birlikte taşı veya indir; grid yoğunluğunu ve görsel/video filtresini değiştir. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Galeri aramasını **⌘K / Ctrl+K** ile açabilirsin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
+Kırpılmamış halini görmek için görseli aç. Tekerlek/pinch ile yakınlaştır, sürükleyerek gez, çift tıklayıp sığdır. Film şeridi yakındaki çalışmaları gösterir; birine geçmek için üzerine tıkla veya metin alanı dışında sol/sağ okları kullan. Details düğmesi veya **Shift+B** ile detay panelini gizle. Mobilde sola/sağa kaydırarak gezin, görseli aşağı kaydırarak detaydan çık. Edit hareketleri alan seçimine ayrılır.
+
+Açık bir sonucu yeniden kullanmak için **Re-create** ile promptunu ve ayarlarını **Create** içine geri getir veya **Reference** ile mevcut taslağına ekle. İkisi de üretim başlatmaz. Varyasyonlar ise alternatifleri keşfetmen için yeni bir istek gönderir.
+
+Çoklu seçimle çalışmaları birlikte taşı veya indir; görsel, video veya favorilere göre filtrele. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Üst menüdeki aramayı **⌘K / Ctrl+K** ile de açabilirsin; Create içindeyken bir sonuç seçersen Gallery görünümüne dönersin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
 
 Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sürümüne aittir. Yerel Mac klasörleri için herkese açık bağlantı oluşturulmaz.
 

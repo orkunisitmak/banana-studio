@@ -34,7 +34,7 @@ export function selectMagi2(config: GenerationConfig): GenerationConfig {
 
 export function Magi2Settings({ config, onChange }: { config: GenerationConfig; onChange: (config: GenerationConfig) => void }) {
   const mode = config.magi2Mode ?? 'text_only';
-  return <>
+  return <div role="group" aria-label="MAGI-2" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 tabular-nums min-[371px]:gap-2">
     <Dropdown label="MAGI-2 action" value={mode} options={MAGI2_ACTIONS} icon={Film} compact onSelect={(magi2Mode: Magi2Mode) => {
       if (magi2Mode === mode) return;
       // Re-created drafts can carry explicit frame tags. Keep their displayed
@@ -51,5 +51,5 @@ export function Magi2Settings({ config, onChange }: { config: GenerationConfig; 
     <Dropdown label="Duration" value={String(config.videoDuration)} options={durations} onSelect={value => onChange({ ...config, videoDuration: Number(value) })} icon={Clock} compact />
     <Dropdown label="Audio" value={config.audioEnabled === false ? 'off' : 'on'} options={[{ label: 'Generate audio', value: 'on' }, { label: 'Silent video', value: 'off' }]}
       onSelect={value => onChange({ ...config, audioEnabled: value === 'on' })} icon={Volume2} compact />
-  </>;
+  </div>;
 }

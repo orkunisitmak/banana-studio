@@ -32,76 +32,104 @@ const activityBreakdown = (row: AdminModelUsageSummary) => {
 };
 
 const ModelCost = ({ row }: { row: AdminModelUsageSummary }) => <>
-  <span className="break-words tabular-nums text-gray-200">{money(row.total_cost, row.requests, row.unknown_cost_requests)}</span>
-  {row.unknown_cost_requests > 0 && <span className="mt-1 block text-[10px] text-amber-300">+ {row.unknown_cost_requests.toLocaleString()} unknown cost</span>}
+  <span className="font-medium text-royal-100">{money(row.total_cost, row.requests, row.unknown_cost_requests)}</span>
+  {row.unknown_cost_requests > 0 && <span className="mt-1 block text-xs leading-4 text-royal-300">+ {row.unknown_cost_requests.toLocaleString()} unknown cost</span>}
 </>;
 
 export const AdminModelUsage = ({ rows, label = 'Model usage' }: { rows: AdminModelUsageSummary[]; label?: string }) => {
-  if (!rows.length) return <p className="py-3 text-xs text-gray-400">No model usage logged.</p>;
-  return <div role="region" aria-label={label}>
-    <table className="w-full table-fixed text-left text-xs">
-      <thead><tr className="border-b border-white/10 text-gray-400">
-        <th className="py-2 pr-2 font-medium">Model</th>
-        <th className="w-14 py-2 text-right font-medium sm:w-20">Requests</th>
-        <th className="w-[5.5rem] py-2 text-right font-medium sm:w-28">Logged USD</th>
+  if (!rows.length) return <p className="py-3 text-xs text-[color:var(--pr-muted)]">No model usage logged.</p>;
+  return <div role="region" aria-label={label} className="min-w-0">
+    <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-left text-xs leading-5 tabular-nums [overflow-wrap:anywhere]">
+      <thead className="sticky top-0 text-royal-200"><tr>
+        <th scope="col" className="rounded-l-xl bg-[var(--pr-panel)] px-2 py-2 font-medium sm:px-3">Model</th>
+        <th scope="col" className="w-16 bg-[var(--pr-panel)] py-2 text-right font-medium sm:w-1/5">Requests</th>
+        <th scope="col" className="w-[36%] rounded-r-xl bg-[var(--pr-panel)] px-2 py-2 text-right font-medium sm:w-[30%] sm:px-3">Logged USD</th>
       </tr></thead>
-      <tbody>{rows.map(row => <tr key={row.model} className="border-b border-white/5 align-top last:border-0">
-        <td className="break-words py-2.5 pr-2 font-medium text-gray-200"><span className="[overflow-wrap:anywhere]">{row.model}</span>
-          <span className="mt-0.5 block text-[11px] font-normal text-gray-400">{activityBreakdown(row)}</span>
-        </td>
-        <td className="py-2.5 text-right tabular-nums text-gray-300">{row.requests.toLocaleString()}</td>
-        <td className="py-2.5 text-right tabular-nums"><ModelCost row={row} /></td>
+      <tbody>{rows.map(row => <tr key={row.model} className="align-top even:bg-royal-400/5">
+        <th scope="row" className="rounded-l-xl px-2 py-2.5 text-left font-medium sm:px-3">{row.model}
+          <span className="mt-0.5 block font-normal leading-4 text-[color:var(--pr-muted)]">{activityBreakdown(row)}</span>
+        </th>
+        <td className="py-2.5 text-right">{row.requests.toLocaleString()}</td>
+        <td className="rounded-r-xl px-2 py-2.5 text-right sm:px-3"><ModelCost row={row} /></td>
       </tr>)}</tbody>
     </table>
   </div>;
 };
 
-export const AdminProviderUsage = ({ usage }: { usage: ProviderUsageSummary | null }) => <section className="mb-3 rounded-lg bg-black/20 p-4" aria-label="Provider account reports">
-  <p className="mt-1 text-xs text-gray-400">Each provider uses its own reporting period, independent of the time range above.</p>
-  <p className="mt-1 text-[11px] leading-relaxed text-gray-400">Provider amounts are not added to or substituted for the app totals.</p>
-  {!usage?.fal && !usage?.evolink && !usage?.openai && <p className="mt-3 text-xs text-gray-400">Provider account data is unavailable.</p>}
-  {usage?.fal && <div className="mt-4">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div><h4 className="text-xs font-semibold text-violet-300">fal.ai{usage.fal.scope === 'workspace_endpoints' ? ' · workspace' : ''}</h4><p className="mt-0.5 break-all text-[10px] text-gray-400">{usage.fal.start ? `${usage.fal.start}${usage.fal.end ? ` — ${usage.fal.end}` : ' — present'}` : 'Provider reporting period'}</p></div>
-      <span className="font-mono text-sm text-gray-200">{money(usage.fal.actualCostUsd)}</span>
-    </div>
-    <p className="mt-1 text-[10px] text-gray-400">Workspace charges for app endpoints: images {money(usage.fal.imageActualCostUsd)} · video {money(usage.fal.videoActualCostUsd)} · text {money(usage.fal.textActualCostUsd)}. Text models share one fal endpoint.</p>
-    {usage.fal.byEndpoint.length > 0 && <details className="mt-3 rounded-lg border border-gray-800">
-      <summary className="cursor-pointer px-3 py-2 text-xs text-gray-300">Model / endpoint charges · {usage.fal.byEndpoint.length}</summary>
-      <div className="px-3 pb-3">
-        <p className="mb-2 text-[10px] leading-relaxed text-gray-400">Provider quantity uses the endpoint’s billing unit; it is not a request count.</p>
-        {usage.fal.byEndpoint.map(row => <div key={JSON.stringify([row.endpoint, row.unit])} className="flex flex-wrap items-start justify-between gap-2 border-t border-gray-800 py-2 text-xs">
-          <span className="min-w-0 flex-1 basis-44 break-all text-gray-300">{row.endpoint}</span>
-          <div className="text-right"><span className="font-mono text-gray-200">{money(row.costUsd)}</span><span className="mt-0.5 block text-[10px] text-gray-400">{row.quantity == null
+const ProviderReport = ({ title, period, amount, children }: {
+  title: string; period?: string; amount: string; children: React.ReactNode;
+}) => <section className="pr-panel min-w-0 p-3 sm:p-4">
+  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+    <h4 className="text-sm font-medium text-royal-200">{title}</h4>
+    <span className="ml-auto text-right text-lg font-medium tracking-tight">{amount}</span>
+  </div>
+  {period && <p className="text-[color:var(--pr-muted)]">{period}</p>}
+  {children}
+</section>;
+
+const ProviderCharges = ({ title, note, children }: {
+  title: string; note: string; children: React.ReactNode;
+}) => <details className="mt-3 rounded-xl border border-[var(--pr-line)] bg-[var(--pr-field)]">
+  <summary className="min-h-11 cursor-pointer rounded-xl px-3 py-3 font-medium text-royal-100 marker:text-royal-300 hover:bg-royal-400/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--pr-focus)]">{title}</summary>
+  <div className="px-3 pb-1">
+    <p className="mb-2 text-[color:var(--pr-muted)]">{note}</p>
+    <dl className="divide-y divide-[var(--pr-line)] border-t border-[var(--pr-line)]">{children}</dl>
+  </div>
+</details>;
+
+const chargeRow = 'flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2.5';
+
+export const AdminProviderUsage = ({ usage }: { usage: ProviderUsageSummary | null }) => <section className="mb-3 min-w-0 space-y-3 text-xs leading-5 tabular-nums [overflow-wrap:anywhere]" aria-label="Provider account reports">
+  <div className="text-[color:var(--pr-muted)]">
+    <p>Each provider uses its own reporting period, independent of the time range above.</p>
+    <p>Provider amounts are not added to or substituted for the app totals.</p>
+  </div>
+  {!usage?.fal && !usage?.evolink && !usage?.openai && <p className="rounded-xl border border-dashed border-[var(--pr-line)] p-3 text-[color:var(--pr-muted)]">Provider account data is unavailable.</p>}
+  {usage?.fal && <ProviderReport
+    title={usage.fal.scope === 'workspace_endpoints' ? 'fal.ai · workspace' : 'fal.ai'}
+    period={usage.fal.start ? `${usage.fal.start} — ${usage.fal.end || 'present'}` : 'Provider reporting period'}
+    amount={money(usage.fal.actualCostUsd)}
+  >
+    <p className="mt-2 text-[color:var(--pr-muted)]">Workspace charges for app endpoints: images {money(usage.fal.imageActualCostUsd)} · video {money(usage.fal.videoActualCostUsd)} · text {money(usage.fal.textActualCostUsd)}. Text models share one fal endpoint.</p>
+    {usage.fal.byEndpoint.length > 0 && <ProviderCharges
+      title={`Model / endpoint charges · ${usage.fal.byEndpoint.length}`}
+      note="Provider quantity uses the endpoint’s billing unit; it is not a request count."
+    >
+      {usage.fal.byEndpoint.map(row => <div key={JSON.stringify([row.endpoint, row.unit])} className={chargeRow}>
+        <dt className="min-w-0 flex-1 basis-36">{row.endpoint}</dt>
+        <dd className="ml-auto min-w-0 text-right">
+          <span className="font-medium text-royal-100">{money(row.costUsd)}</span>
+          <span className="block text-[color:var(--pr-muted)]">{row.quantity == null
             ? `Quantity unavailable${row.unit ? ` (${row.unit})` : ''}`
-            : `${quantity.format(row.quantity)} ${row.unit || 'units (unspecified)'}`}</span></div>
-        </div>)}
-      </div>
-    </details>}
-  </div>}
-  {usage?.openai && <div className="mt-4 border-t border-gray-800 pt-3">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div><h4 className="text-xs font-semibold text-emerald-300">OpenAI · {usage.openai.scope === 'project' ? 'project' : 'organization'}</h4><p className="mt-0.5 break-all text-[10px] text-gray-400">{usage.openai.start} — {usage.openai.end}</p></div>
-      <span className="font-mono text-sm text-gray-200">{money(usage.openai.actualCostUsd)}</span>
-    </div>
-    {usage.openai.byLineItem.length > 0 && <details className="mt-3 rounded-lg border border-gray-800">
-      <summary className="cursor-pointer px-3 py-2 text-xs text-gray-300">Model / line item charges · {usage.openai.byLineItem.length}</summary>
-      <div className="px-3 pb-3">
-        <p className="mb-2 text-[10px] leading-relaxed text-gray-400">Daily OpenAI cost buckets; the latest charges can appear with a delay.{usage.openai.scope === 'organization' ? ' Includes every project in the organization.' : ''}</p>
-        {usage.openai.byLineItem.map(row => <div key={row.lineItem} className="flex flex-wrap items-start justify-between gap-2 border-t border-gray-800 py-2 text-xs">
-          <span className="min-w-0 flex-1 basis-44 break-all text-gray-300">{row.lineItem}</span>
-          <span className="font-mono text-gray-200">{money(row.costUsd)}</span>
-        </div>)}
-      </div>
-    </details>}
-  </div>}
-  {usage?.evolink && <div className="mt-4 border-t border-gray-800 pt-3 text-xs">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold text-amber-300">EvoLink · account totals</h4><span className="font-mono text-gray-200">{usage.evolink.usedUsdApprox == null ? 'Unknown' : `≈ ${money(usage.evolink.usedUsdApprox)}`}</span></div>
-    <p className="mt-1 text-[10px] text-gray-400">These credits cover the entire EvoLink account, not an individual model.</p>
-    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-gray-400">
+            : `${quantity.format(row.quantity)} ${row.unit || 'units (unspecified)'}`}</span>
+        </dd>
+      </div>)}
+    </ProviderCharges>}
+  </ProviderReport>}
+  {usage?.openai && <ProviderReport
+    title={`OpenAI · ${usage.openai.scope === 'project' ? 'project' : 'organization'}`}
+    period={`${usage.openai.start} — ${usage.openai.end}`}
+    amount={money(usage.openai.actualCostUsd)}
+  >
+    {usage.openai.byLineItem.length > 0 && <ProviderCharges
+      title={`Model / line item charges · ${usage.openai.byLineItem.length}`}
+      note={`Daily OpenAI cost buckets; the latest charges can appear with a delay.${usage.openai.scope === 'organization' ? ' Includes every project in the organization.' : ''}`}
+    >
+      {usage.openai.byLineItem.map(row => <div key={row.lineItem} className={chargeRow}>
+        <dt className="min-w-0 flex-1 basis-36">{row.lineItem}</dt>
+        <dd className="ml-auto min-w-0 text-right font-medium text-royal-100">{money(row.costUsd)}</dd>
+      </div>)}
+    </ProviderCharges>}
+  </ProviderReport>}
+  {usage?.evolink && <ProviderReport
+    title="EvoLink · account totals"
+    amount={usage.evolink.usedUsdApprox == null ? 'Unknown' : `≈ ${money(usage.evolink.usedUsdApprox)}`}
+  >
+    <p className="mt-1 text-[color:var(--pr-muted)]">These credits cover the entire EvoLink account, not an individual model.</p>
+    <div className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-[var(--pr-line)] pt-2 text-royal-100">
       <span>{usage.evolink.usedCredits == null ? 'Used credits unavailable' : `${quantity.format(usage.evolink.usedCredits)} used credits`}</span>
       {usage.evolink.remainingCredits != null && <span>{quantity.format(usage.evolink.remainingCredits)} credits remaining{usage.evolink.remainingUsdApprox != null ? ` (≈ ${money(usage.evolink.remainingUsdApprox)})` : ''}</span>}
     </div>
-  </div>}
-  {!!usage?.warnings?.length && <p className="mt-3 text-[11px] leading-relaxed text-amber-300/80">{usage.warnings.join(' ')}</p>}
+  </ProviderReport>}
+  {!!usage?.warnings?.length && <p className="rounded-xl border border-royal-300/30 bg-royal-500/10 p-3 text-royal-100">{usage.warnings.join(' ')}</p>}
 </section>;

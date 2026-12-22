@@ -52,6 +52,8 @@ import { describeMediaCount } from './lib/gallery/deleteConfirmation';
 import { createPromptPreparation } from './lib/prompts/promptPreparation';
 import { resolveTextModelPreferences } from './lib/prompts/textModels';
 
+type StudioView = 'gallery' | 'create';
+
 class DeletedVideoError extends Error { constructor() { super('The video was deleted.'); } }
 
 const resolveImageModel = (value: unknown): GenerationConfig['imageModel'] => getActiveImageModel(value);
@@ -226,7 +228,7 @@ const AuthorizedWorkspace: React.FC<{
   const [isInitialGalleryLoading, setIsInitialGalleryLoading] = useState(false);
   const [isGalleryIndexLoading, setIsGalleryIndexLoading] = useState(false);
   const [galleryHistoryError, setGalleryHistoryError] = useState<string | null>(null);
-  useUnloadWarning(hasUnresumableVideoSubmission(generatedMedia));
+  useUnloadWarning(React.useMemo(() => hasUnresumableVideoSubmission(generatedMedia), [generatedMedia]));
 
   // Generation progress tracking
   const [generationProgress, setGenerationProgress] = useState<{ completed: number; total: number } | null>(null);
@@ -236,28 +238,49 @@ const AuthorizedWorkspace: React.FC<{
   // later must not save the video again.
   const deletedMediaIdsRef = useRef(new Set<string>());
 
-  // Navigation State
+  // Each visit is distinct: a slow submission must not close a newer Create draft.
+  const [studio, setStudio] = useState<{ view: StudioView }>({ view: 'gallery' });
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const studioView = adminGalleryUser || selectedImageId ? 'gallery' : studio.view;
+  const changeStudioView = useCallback((view: StudioView) => {
+    if (view === 'create' && adminGalleryUser) return;
+    setStudio({ view });
+    setSelectedImageId(null);
+    setIsHistoryOpen(false);
+  }, [adminGalleryUser]);
+  const showAcceptedGeneration = () => {
+    setStudio(current => current === studio ? { view: 'gallery' } : current);
+  };
 
-  // --- URL Hash Sync ---
-  // Restore state from hash on mount
+  // A shared link may be unstamped. Never restore a previous account's gallery entry.
+  const isInitialMount = useRef(true);
   useEffect(() => {
     const parseHash = () => {
       const params = new URLSearchParams(window.location.hash.slice(1));
-      const folder = params.get('folder') || null;
-      const image = params.get('image') || null;
-      setCurrentFolderId(folder);
-      setSelectedImageId(image);
+      const account = window.history.state?.bananaAccount;
+      const foreign = account && account !== userId;
+      if (account !== userId && (params.has('folder') || params.has('image'))) {
+        const url = foreign ? window.location.pathname + window.location.search : window.location.href;
+        window.history.replaceState({ ...window.history.state, bananaAccount: userId }, '', url);
+      }
+      setStudio({ view: 'gallery' });
+      setIsHistoryOpen(false);
+      setCurrentFolderId(foreign ? null : params.get('folder') || null);
+      setSelectedImageId(foreign ? null : params.get('image') || null);
     };
+    isInitialMount.current = true;
     parseHash();
     window.addEventListener('popstate', parseHash);
-    return () => window.removeEventListener('popstate', parseHash);
-  }, []);
+    window.addEventListener('hashchange', parseHash);
+    return () => {
+      window.removeEventListener('popstate', parseHash);
+      window.removeEventListener('hashchange', parseHash);
+    };
+  }, [userId]);
 
   // Push hash when navigation state changes (skip the initial mount)
-  const isInitialMount = useRef(true);
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
@@ -267,11 +290,11 @@ const AuthorizedWorkspace: React.FC<{
     if (currentFolderId) params.set('folder', currentFolderId);
     if (selectedImageId) params.set('image', selectedImageId);
     const hash = params.toString();
-    const newHash = hash ? `#${hash}` : window.location.pathname;
+    const newHash = hash ? `#${hash}` : window.location.pathname + window.location.search;
     if (window.location.hash.slice(1) !== hash) {
-      window.history.pushState(null, '', newHash);
+      window.history.pushState({ bananaAccount: userId }, '', newHash);
     }
-  }, [currentFolderId, selectedImageId]);
+  }, [currentFolderId, selectedImageId, userId]);
 
   // Toast notifications
   const toast = useToast();
@@ -475,6 +498,7 @@ const AuthorizedWorkspace: React.FC<{
   }, [isAuthenticated]);
 
   const resetGalleryNavigation = useCallback(() => {
+    setStudio({ view: 'gallery' });
     setCurrentFolderId(null);
     setSelectedImageId(null);
     setIsHistoryOpen(false);
@@ -915,7 +939,7 @@ const AuthorizedWorkspace: React.FC<{
     }
   };
 
-  const handleGenerate = async (requestConfig: GenerationConfig = config, fromEditor = false) => {
+  const handleGenerate = async (requestConfig: GenerationConfig = config, fromEditor = false, onAccepted?: () => void) => {
     if (!fromEditor && recreateLoadingRef.current !== null) {
       toast.info('Loading saved references', 'Wait for the saved references to finish loading before generating.');
       return;
@@ -1047,6 +1071,7 @@ const AuthorizedWorkspace: React.FC<{
           },
         });
 
+        onAccepted?.();
         // Update DB row with the real task_id now that we have it
         await updateVideoStatus(videoId, 'processing', {
           referenceImages,
@@ -1250,6 +1275,7 @@ const AuthorizedWorkspace: React.FC<{
     // Add placeholders to state immediately
     setGeneratedMedia(prev => [...placeholders, ...prev]);
     setActiveRequests(prev => prev + count);
+    onAccepted?.();
 
     // Initialize progress tracking
     setGenerationProgress(previous => previous ? { ...previous, total: previous.total + count } : { completed: 0, total: count });
@@ -1294,7 +1320,7 @@ const AuthorizedWorkspace: React.FC<{
     await finishBatch;
   };
 
-  const handleBrainstormGenerate = async (request: BrainstormGenerationRequest) => {
+  const handleBrainstormGenerate = async (request: BrainstormGenerationRequest, onAccepted?: () => void) => {
     const sourceDraft = request.settings;
     const isCurrent = () => workspaceActive.current && brainstormDraftRef.current === sourceDraft && request.isCurrent?.() !== false;
     try {
@@ -1379,6 +1405,7 @@ const AuthorizedWorkspace: React.FC<{
       setBrainstormReview(previous => previous?.id === batch.id ? null : previous);
       refreshPreparing();
     });
+    onAccepted?.();
     return batch.id;
   };
 
@@ -1989,9 +2016,25 @@ const AuthorizedWorkspace: React.FC<{
 
 
   const displayedMedia = adminGalleryUser ? adminGalleryMedia : generatedMedia;
+  const historySource = isHistoryOpen && !adminGalleryUser ? generatedMedia : null;
+  const historyImages = React.useMemo(() => historySource?.filter(img => !img.isLoading) ?? [], [historySource]);
+  const savedCosts = imageCostHistory?.userId === userProfile?.id ? imageCostHistory?.samples : undefined;
+  const costSamples = React.useMemo(() => {
+    if (!savedCosts?.length) return generatedMedia;
+    return generatedMedia.length ? [...generatedMedia, ...savedCosts] : savedCosts;
+  }, [generatedMedia, savedCosts]);
+  const sampleId = brainstormReview?.sampleId;
+  const sample = React.useMemo(() => sampleId ? generatedMedia.find(media => media.id === sampleId) : undefined, [generatedMedia, sampleId]);
+
+  const openInCreate = (load: (media: GeneratedMedia) => void) => (media: GeneratedMedia) => {
+    if (adminGalleryUser) return;
+    changeStudioView('create');
+    return load(media);
+  };
+  const addGalleryReference = openInCreate(media => handleUseAsReference(media, galleryAttachment.current?.signal));
 
   return (
-    <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
+    <div className="pr-shell relative flex h-dvh w-full flex-col overflow-hidden font-sans selection:bg-royal-500/30" data-studio-view={studioView}>
 
       {canOpenAdmin ? <AdminPanel
         activeTab={adminTab}
@@ -2003,15 +2046,17 @@ const AuthorizedWorkspace: React.FC<{
 
       <Gallery
         key={adminGalleryUser?.user_id || 'own-gallery'}
+        studioView={studioView}
+        onStudioViewChange={changeStudioView}
         images={displayedMedia}
         currentFolderId={currentFolderId}
         onFolderSelect={setCurrentFolderId}
         selectedImageId={selectedImageId}
         onImageSelect={setSelectedImageId}
         onClear={handleClearHistory}
-        onToggleHistory={() => setIsHistoryOpen(!isHistoryOpen)}
-        onUseAsReference={media => handleUseAsReference(media, galleryAttachment.current?.signal)}
-        onRecreate={handleRecreate}
+        onToggleHistory={() => { if (!adminGalleryUser) setIsHistoryOpen(open => !open); }}
+        onUseAsReference={addGalleryReference}
+        onRecreate={openInCreate(handleRecreate)}
         onRecoverVideo={handleRecoverVideo}
         onRecoverImage={handleRecoverImage}
         onGenerateVariation={handleGenerateVariation}
@@ -2022,7 +2067,7 @@ const AuthorizedWorkspace: React.FC<{
         onSaveCapturedFrame={handleSaveCapturedFrame}
         onCancelBrainstorm={handleCancelBrainstorm}
         brainstormReview={!adminGalleryUser && brainstormReview ? <BrainstormSampleReview key={brainstormReview.id}
-          state={brainstormReview} sample={generatedMedia.find(media => media.id === brainstormReview.sampleId)}
+          state={brainstormReview} sample={sample}
           onViewed={viewed => handleBrainstormSampleViewed(brainstormReview.id, viewed)}
           onApprove={() => handleApproveBrainstorm(brainstormReview.id)} onStop={() => handleCancelBrainstorm(brainstormReview.id)} /> : undefined}
         onDelete={handleDelete}
@@ -2050,14 +2095,18 @@ const AuthorizedWorkspace: React.FC<{
 
       {!adminGalleryUser && (
         <Controls
+          studioView={studioView}
+          onStudioViewChange={changeStudioView}
+          galleryImages={generatedMedia}
+          onUseGalleryReference={addGalleryReference}
           config={config}
           isDraftLoading={isRecreateLoading}
           onClearDraft={cancelDraftReads}
           promptLoadVersion={promptLoadVersion}
-          imageCostHistory={[...generatedMedia, ...(imageCostHistory?.userId === userProfile?.id ? imageCostHistory?.samples || [] : [])]}
+          imageCostHistory={costSamples}
           onChange={setConfig}
-          onGenerate={handleGenerate}
-          onBrainstormGenerate={handleBrainstormGenerate}
+          onGenerate={() => handleGenerate(config, false, showAcceptedGeneration)}
+          onBrainstormGenerate={request => handleBrainstormGenerate(request, showAcceptedGeneration)}
           isBrainstormPreparing={isBrainstormPreparing}
           hasBrainstormSample={!!brainstormReview}
           onBrainstormContextChange={handleCheckBrainstorm}
@@ -2067,15 +2116,15 @@ const AuthorizedWorkspace: React.FC<{
           onSaveTemplate={handleSaveTemplate}
           onUpdateTemplate={handleUpdateTemplate}
           onDeleteTemplate={handleDeleteTemplate}
-          onSelectTemplate={handleSelectTemplate}
+          onSelectTemplate={template => { changeStudioView('create'); handleSelectTemplate(template); }}
         />
       )}
 
       <HistoryPanel
-        images={generatedMedia.filter(img => !img.isLoading)}
-        isOpen={isHistoryOpen && !adminGalleryUser}
+        images={historyImages}
+        isOpen={!!historySource}
         onClose={() => setIsHistoryOpen(false)}
-        onSelect={handleHistorySelect}
+        onSelect={openInCreate(handleHistorySelect)}
       />
     </div>
   );

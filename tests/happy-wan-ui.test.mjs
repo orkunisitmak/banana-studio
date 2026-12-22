@@ -56,7 +56,8 @@ const controlsBundle = await build({
               export const useLayoutEffect = fn => { fn?.(); };
               export const useCallback = fn => fn;
               export const useMemo = fn => fn();
-              export default { Fragment, createElement, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo };
+              export const useId = () => 'happy-wan-test';
+              export default { Fragment, createElement, useId, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo };
             `,
           };
         }

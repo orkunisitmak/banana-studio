@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Brain, FileImage, Layers, Ratio, Scan, SlidersHorizontal, Upload, X } from 'lucide-react';
+import { Brain, FileImage, Layers, Ratio, RotateCcw, Scan, SlidersHorizontal, Upload, X } from 'lucide-react';
 import {
   DEFAULT_NANO_BANANA_3_OPTIONS,
   NANO_BANANA_3_ASPECT_RATIOS,
@@ -10,6 +10,7 @@ import {
   NANO_BANANA_3_MAX_MEDIA_BYTES,
   NANO_BANANA_3_MAX_OBJECTS,
   NANO_BANANA_3_MIN_LAYERS,
+  NANO_BANANA_3_MODE_LABELS,
   NANO_BANANA_3_OUTPUT_FORMATS,
   NANO_BANANA_3_PERCEPTION_TASKS,
   NANO_BANANA_3_PLACEMENTS,
@@ -22,7 +23,12 @@ import {
 import { uploadBlobToPublicUrl } from '../services/storageService';
 import { Dropdown } from './ControlDropdown';
 
-const controlClass = 'flex h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs text-gray-300';
+const controlClass = 'pr-field flex min-h-[42px] max-w-full min-w-0 shrink-0 items-center gap-2 pl-3 pr-1 text-xs';
+const inlineInputClass = 'min-w-0 flex-1 bg-transparent py-2 text-base text-white placeholder:text-gray-400 sm:text-sm';
+const fieldClass = 'pr-field block min-h-11 w-full min-w-0 max-w-full px-3 py-2 text-base sm:text-sm';
+const uploadClass = 'pr-secondary inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 px-3 text-xs font-medium disabled:opacity-50';
+const checkRowClass = 'flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-sm leading-5 hover:bg-royal-300/10';
+const checkboxClass = 'h-4 w-4 shrink-0 accent-royal-600';
 
 const ASPECT_RATIO_LABELS: Record<string, string> = {
   auto: 'Auto',
@@ -79,35 +85,64 @@ export function NanoBanana3Settings({
   const advancedPanelRef = useRef<HTMLDivElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
-  const [panelPos, setPanelPos] = useState({ bottom: 96, left: 16 });
+  const panelId = useId();
+  const [panelPos, setPanelPos] = useState<React.CSSProperties>({});
 
-  useEffect(() => {
-    if (!advancedOpen || !advancedButtonRef.current) return;
-    const updatePosition = () => {
-      const rect = advancedButtonRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(380, window.innerWidth - 32);
+  const closeParameters = () => {
+    setAdvancedOpen(false);
+    advancedButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    const button = advancedButtonRef.current;
+    const panel = advancedPanelRef.current;
+    if (!advancedOpen || !button || !panel) return;
+
+    const viewport = window.visualViewport;
+    const updatePosition = (event?: Event) => {
+      if (event?.target instanceof Node && panel.contains(event.target)) return;
+      const rect = button.getBoundingClientRect();
+      const margin = 12;
+      const left = (viewport?.offsetLeft ?? 0) + margin;
+      const top = (viewport?.offsetTop ?? 0) + margin;
+      const availableWidth = (viewport?.width ?? window.innerWidth) - margin * 2;
+      const availableHeight = (viewport?.height ?? window.innerHeight) - margin * 2;
+      const width = Math.min(448, availableWidth);
+      const above = rect.top - top - 8;
+      const below = top + availableHeight - rect.bottom - 8;
+      // Use the full visible area on phones and when the keyboard crowds the anchor.
+      const anchored = availableWidth >= 600 && Math.max(above, below) >= 400 &&
+        rect.bottom >= top && rect.top <= top + availableHeight;
+      const alignAbove = above >= below;
       setPanelPos({
-        bottom: Math.max(12, window.innerHeight - rect.top + 8),
-        left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)),
+        width,
+        left: anchored
+          ? Math.max(left, Math.min(rect.left + (rect.width - width) / 2, left + availableWidth - width))
+          : left + (availableWidth - width) / 2,
+        top: anchored && !alignAbove ? rect.bottom + 8 : top,
+        height: anchored ? Math.max(above, below) : availableHeight,
+        justifyContent: !anchored ? 'center' : alignAbove ? 'flex-end' : 'flex-start',
       });
     };
-    updatePosition();
-    const handleOutside = (event: MouseEvent) => {
+    const handleOutside = (event: Event) => {
       const target = event.target as Node;
-      if (advancedPanelRef.current?.contains(target) || advancedButtonRef.current?.contains(target)) return;
-      setAdvancedOpen(false);
+      if (!panel.contains(target) && !button.contains(target)) setAdvancedOpen(false);
     };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAdvancedOpen(false);
-    };
+    updatePosition();
+    panel.focus({ preventScroll: true });
     window.addEventListener('resize', updatePosition);
-    document.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleEscape);
+    window.addEventListener('scroll', updatePosition, true);
+    viewport?.addEventListener('resize', updatePosition);
+    viewport?.addEventListener('scroll', updatePosition);
+    document.addEventListener('pointerdown', handleOutside, true);
+    document.addEventListener('focusin', handleOutside);
     return () => {
       window.removeEventListener('resize', updatePosition);
-      document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('scroll', updatePosition, true);
+      viewport?.removeEventListener('resize', updatePosition);
+      viewport?.removeEventListener('scroll', updatePosition);
+      document.removeEventListener('pointerdown', handleOutside, true);
+      document.removeEventListener('focusin', handleOutside);
     };
   }, [advancedOpen]);
 
@@ -137,9 +172,6 @@ export function NanoBanana3Settings({
   const supportsSystemPrompt = options.mode === 'generate' || options.mode === 'edit' || options.mode === 'svg-layering' || options.mode === 'video-to-image';
   const supportsWebSearch = options.mode === 'generate' || options.mode === 'edit' || options.mode === 'video-to-image';
   const supportsImageSearch = options.mode === 'generate' || options.mode === 'edit';
-  const hasLayersList = options.layers.some(item => item.trim().length > 0);
-  const customLayersValue = options.layers.join('\n');
-  const objectsValue = options.objects.join(', ');
 
   return (
     <>
@@ -237,8 +269,8 @@ export function NanoBanana3Settings({
             compact
           />
           {options.perceptionTask === 'instance_segmentation' && (
-            <label className={controlClass}>
-              <span>Target</span>
+            <label className={`${controlClass} w-64`}>
+              <span className="pr-label">Target</span>
               <input
                 type="text"
                 aria-label="Perception target"
@@ -246,7 +278,7 @@ export function NanoBanana3Settings({
                 value={options.perceptionTarget}
                 maxLength={5000}
                 onChange={e => onChange({ perceptionTarget: e.target.value })}
-                className="w-32 rounded bg-black/25 px-2 py-1 text-xs text-white placeholder:text-gray-500"
+                className={inlineInputClass}
               />
             </label>
           )}
@@ -254,33 +286,37 @@ export function NanoBanana3Settings({
       )}
 
       {options.mode === 'video-to-image' && (
-        <div className={controlClass}>
-          <span>Video</span>
-          <input
-            type="url"
-            aria-label="Video URL"
-            placeholder="YouTube or MP4 URL (≤15MB)"
-            value={options.videoUrl}
-            onChange={e => onChange({ videoUrl: e.target.value })}
-            className="w-40 rounded bg-black/25 px-2 py-1 text-xs text-white placeholder:text-gray-500"
-          />
-          <input
-            ref={videoInputRef}
-            type="file"
-            accept="video/*,.mp4,.mov,.webm"
-            className="hidden"
-            onChange={e => handleUploadAsset('video', e.target.files?.[0])}
-          />
-          <button
-            type="button"
-            onClick={() => videoInputRef.current?.click()}
-            disabled={uploadingMedia !== null}
-            title="Upload video (≤15 MB)"
-            aria-label="Upload video for Video to Image"
-            className="rounded bg-white/[0.06] p-1 text-gray-300 hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </button>
+        <div className="w-80 min-w-0 max-w-full shrink-0 space-y-1.5">
+          <div className={controlClass}>
+            <span className="pr-label">Video</span>
+            <input
+              type="url"
+              aria-label="Video URL"
+              placeholder="YouTube or MP4 URL (≤15MB)"
+              value={options.videoUrl}
+              onChange={e => onChange({ videoUrl: e.target.value })}
+              className={inlineInputClass}
+            />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*,.mp4,.mov,.webm"
+              className="hidden"
+              onChange={e => handleUploadAsset('video', e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => videoInputRef.current?.click()}
+              disabled={uploadingMedia !== null}
+              aria-busy={uploadingMedia === 'video'}
+              title="Upload video (≤15 MB)"
+              aria-label="Upload video for Video to Image"
+              className="pr-icon inline-flex h-9 w-9 shrink-0 items-center justify-center disabled:opacity-50"
+            >
+              <Upload aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
+          {uploadError && <p role="alert" className="text-xs text-red-300 [overflow-wrap:anywhere]">{uploadError}</p>}
         </div>
       )}
 
@@ -289,222 +325,236 @@ export function NanoBanana3Settings({
         type="button"
         onClick={() => setAdvancedOpen(open => !open)}
         aria-expanded={advancedOpen}
+        aria-controls={advancedOpen ? panelId : undefined}
+        aria-haspopup="dialog"
         aria-label="Nano Banana 3 parameters"
         title="Nano Banana 3 parameters (num_images, safety, search, seed, layers, segment, video/pdf)"
-        className={`flex h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
-          advancedOpen
-            ? 'border-violet-500/60 bg-violet-500/15 text-violet-200'
-            : 'border-white/[0.07] bg-[#171e28] text-gray-300 hover:border-white/20 hover:text-white'
-        }`}
+        className={`pr-secondary inline-flex min-h-[42px] shrink-0 items-center gap-2 px-3 text-xs font-medium ${advancedOpen ? 'ring-2 ring-royal-300' : ''}`}
       >
-        <SlidersHorizontal className="h-3.5 w-3.5" />
+        <SlidersHorizontal aria-hidden="true" className="h-4 w-4 text-royal-300" />
         <span>Params</span>
       </button>
 
       {advancedOpen && createPortal(
-        <div
-          ref={advancedPanelRef}
-          role="dialog"
-          aria-label="Nano Banana 3 Parameters"
-          style={{ position: 'fixed', bottom: `${panelPos.bottom}px`, left: `${panelPos.left}px`, zIndex: 9999 }}
-          className="w-[380px] max-w-[calc(100vw-32px)] max-h-[70dvh] overflow-y-auto rounded-2xl border border-gray-700 bg-[#0d1117] p-4 text-xs text-gray-300 shadow-2xl space-y-3"
-        >
-          <div className="flex items-center justify-between border-b border-gray-800 pb-2">
-            <span className="text-sm font-semibold text-white">Nano Banana 3 · {options.mode}</span>
-            <button type="button" onClick={() => setAdvancedOpen(false)} aria-label="Close Nano Banana 3 parameters" className="rounded p-1 text-gray-500 hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          {uploadError && <p role="alert" className="text-xs text-red-400">{uploadError}</p>}
-
-          {supportsFormatAndNum && (
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-gray-400">Images per request (num_images: 1–{NANO_BANANA_3_MAX_IMAGES})</span>
-              <select
-                aria-label="Images per request"
-                value={options.numImages}
-                onChange={e => onChange({ numImages: Number(e.target.value) })}
-                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-white"
-              >
-                {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} image{n > 1 ? 's' : ''} per request</option>)}
-              </select>
-            </label>
-          )}
-
-          {options.mode === 'segment' && (
-            <>
-              <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-gray-400">Target objects (comma-separated, max {NANO_BANANA_3_MAX_OBJECTS})</span>
-                <input
-                  type="text"
-                  aria-label="Segment objects"
-                  placeholder="red sneaker, gold watch"
-                  value={objectsValue}
-                  onChange={e => onChange({ objects: e.target.value ? e.target.value.split(',').map(s => s.trimStart()).slice(0, NANO_BANANA_3_MAX_OBJECTS) : [] })}
-                  className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-white"
-                />
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.useMarkedSecondImage}
-                  disabled={referenceCount < 2}
-                  onChange={e => onChange({ useMarkedSecondImage: e.target.checked })}
-                  className="accent-violet-400"
-                />
-                <span className={referenceCount < 2 ? 'text-gray-500' : 'text-gray-200'}>
-                  2nd reference image is visual markup (`marked_image_url`)
-                </span>
-              </label>
-            </>
-          )}
-
-          {options.mode === 'layer-decomposition' && (
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-gray-400">
-                Explicit layer descriptions (optional, {NANO_BANANA_3_MIN_LAYERS}–{NANO_BANANA_3_MAX_LAYERS} lines, overrides Layers count)
-              </span>
-              <textarea
-                rows={4}
-                aria-label="Layer descriptions"
-                placeholder={'Layer 0: studio backdrop without products\nLayer 1: main bottle on the left\nLayer 2: floating citrus slices'}
-                value={customLayersValue}
-                onChange={e => {
-                  const lines = e.target.value.split('\n').slice(0, NANO_BANANA_3_MAX_LAYERS);
-                  onChange({ layers: lines.some(line => line.trim()) ? lines : [] });
-                }}
-                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-white placeholder:text-gray-600"
-              />
-              {hasLayersList && (
-                <button type="button" onClick={() => onChange({ layers: [] })} className="text-[11px] text-violet-300 hover:underline">
-                  Clear custom layer list (use count={options.numLayers})
-                </button>
-              )}
-            </label>
-          )}
-
-          {options.mode === 'edit' && (
-            <div className="space-y-2 rounded-xl border border-gray-800 bg-gray-900/50 p-2.5">
-              <span className="block text-[11px] font-medium text-gray-400">Optional Video / PDF Reference (≤15 MB or URL)</span>
-              <div className="flex gap-1.5">
-                <input
-                  type="url"
-                  aria-label="Edit video URL"
-                  placeholder="Optional video_url (YouTube or MP4)"
-                  value={options.videoUrl}
-                  onChange={e => onChange({ videoUrl: e.target.value })}
-                  className="flex-1 rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-white"
-                />
-                <input
-                  ref={videoInputRef}
-                  type="file"
-                  accept="video/*,.mp4,.mov,.webm"
-                  className="hidden"
-                  onChange={e => handleUploadAsset('video', e.target.files?.[0])}
-                />
-                <button type="button" onClick={() => videoInputRef.current?.click()} disabled={uploadingMedia !== null} className="rounded-lg bg-gray-800 px-2 py-1.5 hover:bg-gray-700">
-                  {uploadingMedia === 'video' ? '...' : 'Video'}
-                </button>
+        <div style={panelPos} className="pointer-events-none fixed z-[9999] flex flex-col">
+          <div
+            id={panelId}
+            ref={advancedPanelRef}
+            role="dialog"
+            tabIndex={-1}
+            aria-label="Nano Banana 3 Parameters"
+            className="pr-popover pointer-events-auto flex max-h-full min-h-0 w-full flex-col text-sm [overflow-wrap:anywhere]"
+            onKeyDown={event => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeParameters();
+            }}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--pr-line)] px-4 py-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="pr-title text-base">Nano Banana 3</span>
+                <span className="pr-chip px-2 py-1 text-xs">{NANO_BANANA_3_MODE_LABELS[options.mode]}</span>
               </div>
-              <div className="flex gap-1.5">
-                <input
-                  type="url"
-                  aria-label="Edit PDF URL"
-                  placeholder="Optional pdf_url (HTTPS PDF)"
-                  value={options.pdfUrl}
-                  onChange={e => onChange({ pdfUrl: e.target.value })}
-                  className="flex-1 rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-white"
-                />
-                <input
-                  ref={pdfInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="hidden"
-                  onChange={e => handleUploadAsset('pdf', e.target.files?.[0])}
-                />
-                <button type="button" onClick={() => pdfInputRef.current?.click()} disabled={uploadingMedia !== null} className="rounded-lg bg-gray-800 px-2 py-1.5 hover:bg-gray-700">
-                  {uploadingMedia === 'pdf' ? '...' : 'PDF'}
-                </button>
-              </div>
+              <button type="button" onClick={closeParameters} aria-label="Close Nano Banana 3 parameters" className="pr-icon inline-flex h-10 w-10 shrink-0 items-center justify-center">
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
             </div>
-          )}
 
-          {supportsSystemPrompt && (
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-gray-400">System prompt (optional)</span>
-              <textarea
-                rows={2}
-                aria-label="System prompt"
-                placeholder="Optional style or system constraints..."
-                value={options.systemPrompt}
-                onChange={e => onChange({ systemPrompt: e.target.value })}
-                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-white placeholder:text-gray-600"
-              />
-            </label>
-          )}
+            <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
+              {supportsFormatAndNum && (
+                <label className="block space-y-1.5">
+                  <span className="pr-label">Images per request (num_images: 1–{NANO_BANANA_3_MAX_IMAGES})</span>
+                  <select
+                    aria-label="Images per request"
+                    value={options.numImages}
+                    onChange={e => onChange({ numImages: Number(e.target.value) })}
+                    className={fieldClass}
+                  >
+                    {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} image{n > 1 ? 's' : ''} per request</option>)}
+                  </select>
+                </label>
+              )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-gray-400">Safety tolerance</span>
-              <select
-                aria-label="Safety tolerance"
-                value={options.safetyTolerance}
-                onChange={e => onChange({ safetyTolerance: e.target.value as NanoBanana3Options['safetyTolerance'] })}
-                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-white"
+              {options.mode === 'segment' && (
+                <div className="space-y-2">
+                  <label className="block space-y-1.5">
+                    <span className="pr-label">Target objects (comma-separated, max {NANO_BANANA_3_MAX_OBJECTS})</span>
+                    <input
+                      type="text"
+                      aria-label="Segment objects"
+                      placeholder="red sneaker, gold watch"
+                      value={options.objects.join(', ')}
+                      onChange={e => onChange({ objects: e.target.value ? e.target.value.split(',').map(s => s.trimStart()).slice(0, NANO_BANANA_3_MAX_OBJECTS) : [] })}
+                      className={fieldClass}
+                    />
+                  </label>
+                  <label className={checkRowClass}>
+                    <input
+                      type="checkbox"
+                      checked={options.useMarkedSecondImage}
+                      disabled={referenceCount < 2}
+                      onChange={e => onChange({ useMarkedSecondImage: e.target.checked })}
+                      className={checkboxClass}
+                    />
+                    <span className={referenceCount < 2 ? 'text-gray-400' : undefined}>
+                      2nd reference image is visual markup (`marked_image_url`)
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {options.mode === 'layer-decomposition' && (
+                <div>
+                  <label className="block space-y-1.5">
+                    <span className="pr-label">
+                      Explicit layer descriptions (optional, {NANO_BANANA_3_MIN_LAYERS}–{NANO_BANANA_3_MAX_LAYERS} lines, overrides Layers count)
+                    </span>
+                    <textarea
+                      rows={4}
+                      aria-label="Layer descriptions"
+                      placeholder={'Layer 0: studio backdrop without products\nLayer 1: main bottle on the left\nLayer 2: floating citrus slices'}
+                      value={options.layers.join('\n')}
+                      onChange={e => {
+                        const lines = e.target.value.split('\n').slice(0, NANO_BANANA_3_MAX_LAYERS);
+                        onChange({ layers: lines.some(line => line.trim()) ? lines : [] });
+                      }}
+                      className={`${fieldClass} resize-y`}
+                    />
+                  </label>
+                  {options.layers.some(item => item.trim()) && (
+                    <button type="button" onClick={() => onChange({ layers: [] })} className="min-h-10 text-left text-xs text-royal-300 hover:underline">
+                      Clear custom layer list (use count={options.numLayers})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {options.mode === 'edit' && (
+                <fieldset className="min-w-0 space-y-2">
+                  <legend className="pr-label mb-1.5">Optional Video / PDF Reference (≤15 MB or URL)</legend>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      aria-label="Edit video URL"
+                      placeholder="Optional video_url (YouTube or MP4)"
+                      value={options.videoUrl}
+                      onChange={e => onChange({ videoUrl: e.target.value })}
+                      className={`${fieldClass} flex-1`}
+                    />
+                    <input
+                      ref={videoInputRef}
+                      type="file"
+                      accept="video/*,.mp4,.mov,.webm"
+                      className="hidden"
+                      onChange={e => handleUploadAsset('video', e.target.files?.[0])}
+                    />
+                    <button type="button" onClick={() => videoInputRef.current?.click()} disabled={uploadingMedia !== null} className={uploadClass}>
+                      <Upload aria-hidden="true" className="h-4 w-4" />
+                      {uploadingMedia === 'video' ? '...' : 'Video'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      aria-label="Edit PDF URL"
+                      placeholder="Optional pdf_url (HTTPS PDF)"
+                      value={options.pdfUrl}
+                      onChange={e => onChange({ pdfUrl: e.target.value })}
+                      className={`${fieldClass} flex-1`}
+                    />
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={e => handleUploadAsset('pdf', e.target.files?.[0])}
+                    />
+                    <button type="button" onClick={() => pdfInputRef.current?.click()} disabled={uploadingMedia !== null} className={uploadClass}>
+                      <Upload aria-hidden="true" className="h-4 w-4" />
+                      {uploadingMedia === 'pdf' ? '...' : 'PDF'}
+                    </button>
+                  </div>
+                  {uploadError && <p role="alert" className="text-xs text-red-300">{uploadError}</p>}
+                </fieldset>
+              )}
+
+              {supportsSystemPrompt && (
+                <label className="block space-y-1.5">
+                  <span className="pr-label">System prompt (optional)</span>
+                  <textarea
+                    rows={2}
+                    aria-label="System prompt"
+                    placeholder="Optional style or system constraints..."
+                    value={options.systemPrompt}
+                    onChange={e => onChange({ systemPrompt: e.target.value })}
+                    className={`${fieldClass} resize-y`}
+                  />
+                </label>
+              )}
+
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3">
+                <label className="min-w-0 space-y-1.5">
+                  <span className="pr-label">Safety tolerance</span>
+                  <select
+                    aria-label="Safety tolerance"
+                    value={options.safetyTolerance}
+                    onChange={e => onChange({ safetyTolerance: e.target.value as NanoBanana3Options['safetyTolerance'] })}
+                    className={fieldClass}
+                  >
+                    {NANO_BANANA_3_SAFETY_TOLERANCES.map(val => <option key={val} value={val}>{SAFETY_LABELS[val]}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0 space-y-1.5">
+                  <span className="pr-label">Seed (optional)</span>
+                  <input
+                    type="number"
+                    aria-label="Seed"
+                    placeholder="Random"
+                    value={options.seed ?? ''}
+                    onChange={e => {
+                      const val = e.target.value.trim();
+                      onChange({ seed: val === '' ? undefined : Number.isSafeInteger(Number(val)) ? Number(val) : options.seed });
+                    }}
+                    className={fieldClass}
+                  />
+                </label>
+              </div>
+
+              <div className="divide-y divide-[var(--pr-line)] border-y border-[var(--pr-line)] py-1">
+                {supportsWebSearch && (
+                  <label className={checkRowClass}>
+                    <input type="checkbox" checked={options.enableWebSearch} onChange={e => onChange({ enableWebSearch: e.target.checked })} className={checkboxClass} />
+                    <span>Enable web search grounding</span>
+                  </label>
+                )}
+                {supportsImageSearch && (
+                  <label className={checkRowClass}>
+                    <input type="checkbox" checked={options.enableImageSearch} onChange={e => onChange({ enableImageSearch: e.target.checked })} className={checkboxClass} />
+                    <span>Enable image search grounding</span>
+                  </label>
+                )}
+                {supportsFormatAndNum && (
+                  <label className={checkRowClass}>
+                    <input type="checkbox" checked={options.limitGenerations} onChange={e => onChange({ limitGenerations: e.target.checked })} className={checkboxClass} />
+                    <span>Limit generations per prompt (`limit_generations`)</span>
+                  </label>
+                )}
+                <label className={checkRowClass}>
+                  <input type="checkbox" checked={options.syncMode} onChange={e => onChange({ syncMode: e.target.checked })} className={checkboxClass} />
+                  <span>Sync mode (inline provider URI; omitted from fal history)</span>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onChange({ ...DEFAULT_NANO_BANANA_3_OPTIONS, mode: options.mode })}
+                className="pr-secondary inline-flex min-h-11 w-full items-center justify-center gap-2 px-3 py-2 text-xs font-medium"
               >
-                {NANO_BANANA_3_SAFETY_TOLERANCES.map(val => <option key={val} value={val}>{SAFETY_LABELS[val]}</option>)}
-              </select>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-gray-400">Seed (optional)</span>
-              <input
-                type="number"
-                aria-label="Seed"
-                placeholder="Random"
-                value={options.seed ?? ''}
-                onChange={e => {
-                  const val = e.target.value.trim();
-                  onChange({ seed: val === '' ? undefined : Number.isSafeInteger(Number(val)) ? Number(val) : options.seed });
-                }}
-                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-2 py-1.5 text-white placeholder:text-gray-600"
-              />
-            </label>
-          </div>
-
-          <div className="space-y-1.5 pt-1">
-            {supportsWebSearch && (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={options.enableWebSearch} onChange={e => onChange({ enableWebSearch: e.target.checked })} className="accent-violet-400" />
-                <span>Enable web search grounding</span>
-              </label>
-            )}
-            {supportsImageSearch && (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={options.enableImageSearch} onChange={e => onChange({ enableImageSearch: e.target.checked })} className="accent-violet-400" />
-                <span>Enable image search grounding</span>
-              </label>
-            )}
-            {supportsFormatAndNum && (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={options.limitGenerations} onChange={e => onChange({ limitGenerations: e.target.checked })} className="accent-violet-400" />
-                <span>Limit generations per prompt (`limit_generations`)</span>
-              </label>
-            )}
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={options.syncMode} onChange={e => onChange({ syncMode: e.target.checked })} className="accent-violet-400" />
-              <span>Sync mode (inline provider URI; omitted from fal history)</span>
-            </label>
-          </div>
-
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={() => onChange({ ...DEFAULT_NANO_BANANA_3_OPTIONS, mode: options.mode })}
-              className="text-[11px] text-gray-400 hover:text-white"
-            >
-              Reset Nano Banana 3 parameters
-            </button>
+                <RotateCcw aria-hidden="true" className="h-4 w-4 shrink-0" />
+                Reset Nano Banana 3 parameters
+              </button>
+            </div>
           </div>
         </div>,
         document.body,

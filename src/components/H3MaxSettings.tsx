@@ -39,7 +39,20 @@ export const H3MaxDuration: React.FC<{ config: GenerationConfig; onChange: React
   if (!capabilities.duration) {
     const source = mode === 'lip_sync' ? config.referenceAudios?.[0] : config.referenceVideos?.[0];
     const seconds = source?.duration;
-    return <span role="status" aria-label="Output duration" className="flex h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs text-gray-400" title={mode === 'lip_sync' ? 'Output duration follows the target audio.' : 'Output duration follows the source video.'}><Clock className="h-3.5 w-3.5 text-gray-500" />{typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? `${Number(seconds.toFixed(2))}s · ` : ''}{mode === 'lip_sync' ? 'From audio' : 'From source'}</span>;
+    return (
+      <span
+        role="status"
+        aria-label="Output duration"
+        title={mode === 'lip_sync' ? 'Output duration follows the target audio.' : 'Output duration follows the source video.'}
+        className="pr-chip inline-flex min-h-11 max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5 text-[13px]"
+      >
+        <Clock aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />
+        {typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 && (
+          <span className="border-r border-[var(--pr-line)] pr-2 font-medium tabular-nums text-[var(--pr-text)]">{`${Number(seconds.toFixed(2))}s`}</span>
+        )}
+        <span className="text-[var(--pr-muted)]">{mode === 'lip_sync' ? 'From audio' : 'From source'}</span>
+      </span>
+    );
   }
   const min = Math.ceil(capabilities.duration.min), max = Math.floor(capabilities.duration.max);
   const options = Array.from({ length: max - min + 1 }, (_, index) => ({ label: `${min + index}s`, value: String(min + index) }));
@@ -58,15 +71,42 @@ export const H3MaxTimeControl: React.FC<{ label: string; name: string; value: nu
     const corrected = Number.isFinite(parsed) ? Math.max(min, Math.min(Math.max(min, max), parsed)) : value;
     setDraft(String(corrected)); onCommit(corrected);
   };
-  return <label className="flex h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs text-gray-400" title={`${label} in seconds`}><Clock className="h-3.5 w-3.5 text-gray-500" /><span>{label}</span><input aria-label={name} type="number" inputMode="decimal" step="any" min={min} max={max} value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); } }} className="w-12 bg-transparent font-semibold text-gray-200 outline-none" /><span>s</span></label>;
+  return (
+    <label
+      title={`${label} in seconds`}
+      className="pr-field inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 px-3 text-[13px] focus-within:ring-2 focus-within:ring-[var(--pr-focus)]"
+    >
+      <Clock aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />
+      <span className="text-[var(--pr-muted)]">{label}</span>
+      <input
+        aria-label={name}
+        type="number"
+        inputMode="decimal"
+        step="any"
+        min={min}
+        max={max}
+        value={draft}
+        onChange={event => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }
+        }}
+        className="h-10 w-20 min-w-0 bg-transparent text-right text-base font-medium tabular-nums text-[var(--pr-text)] caret-[var(--pr-focus)] sm:text-sm"
+      />
+      <span className="text-[var(--pr-muted)]">s</span>
+    </label>
+  );
 };
 
-/** Model options use the same inline controls as the rest of the generation bar. */
 export const H3MaxSettings: React.FC<{ config: GenerationConfig; onChange: React.Dispatch<React.SetStateAction<GenerationConfig>> }> = ({ config, onChange }) => {
   const { mode, options, available } = getH3MaxUIState(config);
   if (!available) return null;
   const update = (patch: Partial<H3MaxOptions>) => onChange(current => ({ ...current, h3MaxOptions: { ...current.h3MaxOptions, ...patch }, ...(patch.promptExpansionMode ? { videoPromptExpansionMode: patch.promptExpansionMode } : {}) }));
-  return <>
+  return <div role="group" aria-label="H3 Max" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
     {['text_to_video', 'image_to_video', 'reference_to_video'].includes(mode) && <Dropdown label="H3 Max prompt expansion" value={options.promptExpansionMode} options={[{ label: 'Balanced prompt', value: 'balanced' }, { label: 'Prompt as written', value: 'disabled' }, { label: 'Quality prompt', value: 'quality' }]} onSelect={value => update({ promptExpansionMode: value })} icon={Wand2} compact />}
     {mode === 'extend_video' && <Dropdown label="Expand prompt using source video" value={options.enablePromptExpansion ? 'on' : 'off'} options={[{ label: 'Expand prompt', value: 'on' }, { label: 'Prompt as written', value: 'off' }]} onSelect={value => update({ enablePromptExpansion: value === 'on' })} icon={Wand2} compact />}
     {mode === 'reference_to_video' && <Dropdown label="H3 Max audio role" value={options.useTargetAudio ? 'target' : 'reference'} options={[{ label: 'Audio references', value: 'reference' }, { label: 'Target soundtrack', value: 'target' }]} onSelect={value => update({ useTargetAudio: value === 'target' })} icon={Volume2} compact />}
@@ -75,5 +115,5 @@ export const H3MaxSettings: React.FC<{ config: GenerationConfig; onChange: React
     {mode === 'extend_video' && <Dropdown label="H3 Max extend output" value={options.output} options={[{ label: 'Source + continuation', value: 'extended' }, { label: 'Continuation only', value: 'continuation' }]} onSelect={output => update({ output })} icon={Film} compact />}
     {mode === 'lip_sync' && <Dropdown label="Transcribe target audio" value={options.enableTranscription ? 'on' : 'off'} options={[{ label: 'Transcription off', value: 'off' }, { label: 'Transcription on', value: 'on' }]} onSelect={value => update({ enableTranscription: value === 'on' })} icon={Volume2} compact />}
     {mode === 'recast' && <Dropdown label="Enhance skin texture and blending" value={options.enhanceRealism ? 'on' : 'off'} options={[{ label: 'Realism off', value: 'off' }, { label: 'Realism on', value: 'on' }]} onSelect={value => update({ enhanceRealism: value === 'on' })} icon={Scan} compact />}
-  </>;
+  </div>;
 };

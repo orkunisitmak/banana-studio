@@ -30,9 +30,8 @@ test('the History row renders a Use Settings button', () => {
   assert.match(tag, /<button/);
 });
 
-test('Use Settings shows when the row has keyboard focus, not only on hover', () => {
-  assert.match(tag, /\bopacity-0\b/);
-  assert.match(tag, /group-focus-within:opacity-100/);
-  const row = html.slice(0, html.indexOf(tag)).match(/<[a-z]+\b[^>]*\bclass="[^"]*"[^>]*>/g).filter(t => /\bgroup\b/.test(t.match(/class="([^"]*)"/)[1]));
-  assert.ok(row.length, 'an ancestor of the button carries the group class, so the focus selector can match');
+test('Use Settings is visible and keyboard reachable without hovering the row', () => {
+  assert.ok(tag, 'a named Use Settings button is available');
+  assert.doesNotMatch(tag, /\s(?:disabled|inert|hidden)(?:=|\s|>)|\saria-(?:disabled|hidden)="true"|\stabindex="-\d+"/i);
+  assert.doesNotMatch(tag, /(?:^|["\s])(?:opacity-0|hidden|invisible)(?=["\s])/, 'the action is not initially concealed');
 });

@@ -39,6 +39,13 @@ const ANCHOR_LABELS: Record<'wide' | 'tall', Record<OutpaintAnchor, string>> = {
   tall: { start: 'Keep top', center: 'Keep centered', end: 'Keep bottom' },
 };
 
+const EDIT_WARNING_CLASS = 'rounded-2xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2.5 text-xs leading-relaxed text-amber-200 [overflow-wrap:anywhere]';
+const EDIT_ERROR_CLASS = 'rounded-2xl border border-red-300/20 bg-red-400/[0.08] px-3 py-2.5 text-xs leading-relaxed text-red-200 [overflow-wrap:anywhere]';
+
+const revealEdit = (target: HTMLDivElement | null) => target?.scrollIntoView({
+  block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+});
+
 interface GalleryImageEditorProps {
   image: GeneratedMedia;
   images?: GeneratedMedia[];
@@ -164,6 +171,8 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     aliases: `REF_IMAGE_${index + 1} ref_${index + 1} ref${index + 1}`,
   })).filter(option => !mention || `${option.label} ${option.text} ${option.aliases}`.toLocaleLowerCase().includes(mention.query.toLocaleLowerCase()));
   const mentionListId = `edit-reference-mentions-${image.id}`;
+  const activeMention = mention && mentionOptions.length ? mentionOptions[mentionIndex % mentionOptions.length] : undefined;
+  const activeMentionRef = useRef<HTMLButtonElement>(null);
   const jobs = useMemo(() => getGalleryEditJobs(image.id, images), [image.id, images]);
   const preview = jobs.find(job => job.id === previewId && !getEditJobProgress(job).pending && !getEditJobProgress(job).failed && job.url);
   const isStale = config ? isEnhancedPromptStale(config) : false;
@@ -212,11 +221,14 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   useEffect(() => {
     // Keep the mobile composer in view for repeated submissions. On desktop,
     // reveal the result strip within the independently scrolling image pane.
-    if (lastQueuedIds.length && window.innerWidth >= 768) resultsRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (lastQueuedIds.length && window.innerWidth >= 768) revealEdit(resultsRef.current);
   }, [lastQueuedIds]);
   useEffect(() => {
-    if (previewId) previewRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (previewId) revealEdit(previewRef.current);
   }, [previewId]);
+  useEffect(() => {
+    activeMentionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeMention?.reference.id]);
   useEffect(() => {
     // A chip can replace an existing mention with the same stored token, so
     // caret restoration must also run when only the selection state changes.
@@ -312,51 +324,57 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
     }
   };
 
-  if (!isEditing) return <div className="mt-4 flex w-full max-w-5xl items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#161b22] px-4 py-3" data-gallery-edit-controller>
-    <div className="flex min-w-0 items-center gap-2.5 text-sm text-gray-300"><Pencil className="h-4 w-4 shrink-0 text-lime-400" /><span className="truncate">Change part of this image</span></div>
-    <button ref={startButtonRef} type="button" onClick={onStart} aria-label="Edit this image" className="flex shrink-0 items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400">Edit image <ArrowRight className="h-3.5 w-3.5" /></button>
+  if (!isEditing) return <div className="w-fit max-w-full shrink-0 rounded-full bg-royal-950/90 shadow-lg" data-gallery-edit-controller>
+    <button ref={startButtonRef} type="button" onClick={onStart} aria-label="Edit this image" title="Change part of this image" className="pr-secondary flex min-h-[42px] max-w-full items-center justify-center gap-2 px-4 py-2 text-sm font-medium">
+      <Pencil className="h-4 w-4 shrink-0 text-royal-300" />Edit image<ArrowRight className="h-3.5 w-3.5 shrink-0" />
+    </button>
   </div>;
 
-  return <section className="w-full min-w-0 shrink-0 space-y-3" aria-label="Edit image" aria-busy={busy} data-gallery-image-editor onClick={event => event.stopPropagation()} onTouchStart={event => event.stopPropagation()} onTouchMove={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onKeyDown={event => {
+  return <section className="w-full min-w-0 shrink-0 space-y-3 text-[var(--pr-text)]" aria-label="Edit image" aria-busy={busy} data-gallery-image-editor onClick={event => event.stopPropagation()} onTouchStart={event => event.stopPropagation()} onTouchMove={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onKeyDown={event => {
     if (event.nativeEvent?.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); }
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); if (canGenerate) void handleGenerate(); }
   }}>
     <div className="flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2 text-sm font-semibold text-gray-100"><Pencil className="h-4 w-4 text-lime-400" /> Edit image <span className="hidden text-xs font-normal text-gray-500 sm:inline">{isExpanding ? 'The original stays as it is' : isWholeImage ? 'Text-based edit without mask' : 'Only the masked area changes'}</span></div>
-      <button type="button" onClick={onClose} disabled={busy} aria-label="Close image edit" className="grid h-8 w-8 place-items-center rounded-lg text-gray-400 hover:bg-white/[0.06] hover:text-white disabled:opacity-40"><X className="h-4 w-4" /></button>
+      <div className="min-w-0">
+        <h3 className="pr-title flex items-center gap-2 text-xl"><Pencil className="h-4 w-4 shrink-0 text-royal-300" />Edit image</h3>
+        <p className="pr-label mt-1">{isExpanding ? 'The original stays as it is' : isWholeImage ? 'Text-based edit without mask' : 'Only the masked area changes'}</p>
+      </div>
+      <button type="button" onClick={onClose} disabled={busy} aria-label="Close image edit" className="pr-icon grid h-10 w-10 shrink-0 place-items-center disabled:opacity-40"><X className="h-4 w-4" /></button>
     </div>
-    {preview && <div ref={previewRef} className="space-y-3" data-edit-result-preview>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400"><span>Edited result</span><div className="flex gap-2">
-        <button type="button" onClick={() => setPreviewId(undefined)} className="rounded-xl bg-white/[0.06] px-3 py-2 font-medium text-white hover:bg-white/10">Back to editing source</button>
-        {onEditResult && <button type="button" onClick={() => onEditResult(preview)} className="flex items-center gap-1.5 rounded-xl bg-lime-400/10 px-3 py-2 font-medium text-lime-300 hover:bg-lime-400/20"><Pencil className="h-3.5 w-3.5" />Edit this result</button>}
-      </div></div>
+    {preview && <div ref={previewRef} className="space-y-3 border-t border-[var(--pr-line)] pt-3" data-edit-result-preview>
+      <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+        <span className="pr-label mr-auto">Edited result</span>
+        <button type="button" onClick={() => setPreviewId(undefined)} className="pr-secondary min-h-10 px-3 py-2">Back to editing source</button>
+        {onEditResult && <button type="button" onClick={() => onEditResult(preview)} className="pr-primary flex min-h-10 items-center justify-center gap-1.5 px-3 py-2"><Pencil className="h-3.5 w-3.5 shrink-0" />Edit this result</button>}
+      </div>
       {previewExpands
         // The original has a different canvas, so a slider would misalign.
         ? <div className="flex items-center justify-center"><img src={preview.url} alt={preview.prompt} className="h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" /></div>
         : <ImageEditComparison source={image} result={preview} refreshSource={refreshSource}
           normalResult={<div className="flex items-center justify-center"><img src={preview.url} alt={preview.prompt} className="h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" /></div>} />}
-      <p className="px-1 text-xs text-gray-500">Your source, selections and prompt are kept. Choose “Edit this result” to start a new edit from this image.</p>
+      <p className="px-1 text-xs leading-relaxed text-[var(--pr-muted)]">Your source, selections and prompt are kept. Choose “Edit this result” to start a new edit from this image.</p>
     </div>}
-    {!preview && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Edit mode">
-      {([
-        ['select', 'Select area', SquareDashedMousePointer, false],
-        ['whole', 'Whole image', Pencil, !imageModel || !supportsWholeImageEdit(imageModel)],
-        ['expand', 'Expand canvas', Expand, !expandRatios.length],
-      ] as const).map(([value, label, Icon, modeDisabled]) => <button key={value} type="button" aria-pressed={mode === value} disabled={busy || modeDisabled}
-        onClick={() => { setMode(value); setError(null); setGenerationStarted(false); setEnhancement({}); }}
-        className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors disabled:opacity-40 ${mode === value ? 'bg-lime-400/15 text-lime-300' : 'bg-white/[0.04] text-gray-300 hover:bg-white/[0.08]'}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}
-      {isExpanding && canvas && <>
-        <span className="mx-1 h-5 w-px bg-white/10" aria-hidden="true" />
-        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="New aspect ratio">
+    {!preview && <div className="space-y-2">
+      <div className="mx-auto grid w-full max-w-lg grid-cols-3 gap-1 rounded-[1.35rem] border border-[var(--pr-line)] bg-[var(--pr-field)] p-1" role="group" aria-label="Edit mode">
+        {([
+          ['select', 'Select area', SquareDashedMousePointer, false],
+          ['whole', 'Whole image', Pencil, !imageModel || !supportsWholeImageEdit(imageModel)],
+          ['expand', 'Expand canvas', Expand, !expandRatios.length],
+        ] as const).map(([value, label, Icon, modeDisabled]) => <button key={value} type="button" aria-pressed={mode === value} disabled={busy || modeDisabled}
+          onClick={() => { setMode(value); setError(null); setGenerationStarted(false); setEnhancement({}); }}
+          className="pr-choice flex min-h-10 min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-2xl px-1 py-2 text-xs font-medium [overflow-wrap:anywhere] disabled:opacity-40"><Icon className="h-4 w-4 shrink-0" />{label}</button>)}
+      </div>
+      {isExpanding && canvas && <div className="flex flex-wrap items-center justify-center gap-2">
+        <div className="flex flex-wrap justify-center gap-1" role="radiogroup" aria-label="New aspect ratio">
           {expandRatios.map(option => <button key={option} type="button" role="radio" aria-checked={ratio === option} disabled={busy} onClick={() => { setExpandRatio(option); setEnhancement({}); setGenerationStarted(false); }}
-            className={`rounded-lg px-2.5 py-1.5 text-xs tabular-nums ${ratio === option ? 'bg-violet-600/30 text-white' : 'bg-white/[0.04] text-gray-400 hover:bg-white/[0.08]'}`}>{option}</button>)}
+            className="pr-choice min-h-10 rounded-full px-3 py-2 text-xs font-medium tabular-nums disabled:opacity-40">{option}</button>)}
         </div>
         {layout && <select value={expandAnchor} disabled={busy} aria-label="Position of the original" onChange={event => { setExpandAnchor(event.target.value as OutpaintAnchor); setEnhancement({}); setGenerationStarted(false); }}
-          className="rounded-lg border border-white/10 bg-[#0d1117] px-2 py-1.5 text-xs text-gray-200">
+          className="pr-field min-h-10 max-w-full rounded-full px-3 py-2 text-sm [color-scheme:dark] disabled:opacity-40">
           {(['start', 'center', 'end'] as const).map(anchor => <option key={anchor} value={anchor}>{ANCHOR_LABELS[layout.image.width < layout.width ? 'wide' : 'tall'][anchor]}</option>)}
         </select>}
-      </>}
+      </div>}
     </div>}
     <div inert={busy || undefined} className={preview || isExpanding || isWholeImage ? 'hidden' : busy ? 'pointer-events-none opacity-70' : undefined}>
       <ImageEditCanvas key={current?.attempt ?? 0} source={source} region={region}
@@ -367,45 +385,47 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         }}
         onCanvasError={() => reportSource('failed')} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
     </div>
-    {sourceFailed && !preview && <div role="alert" className="flex items-center gap-3 text-xs text-red-300">
+    {sourceFailed && !preview && <div role="alert" className={`${EDIT_ERROR_CLASS} flex flex-wrap items-center justify-between gap-2`}>
       This image could not be loaded.
-      <button type="button" disabled={current.status === 'retrying'} onClick={retrySource} className="rounded-lg bg-violet-600 px-3 py-2 text-white disabled:opacity-40">Retry loading image</button>
+      <button type="button" disabled={current.status === 'retrying'} onClick={retrySource} className="pr-secondary min-h-10 px-3 py-2 disabled:opacity-40">Retry loading image</button>
     </div>}
-    {isWholeImage && !preview && canvas && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
+    {isWholeImage && !preview && canvas && <div className={`flex items-center justify-center rounded-[var(--pr-radius)] bg-[var(--pr-bg)] ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
       <img src={sourceImage.url} alt={image.prompt} onError={() => reportSource('failed')} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
     </div>}
     {isExpanding && !preview && !sourceFailed && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-outpaint-preview>
-      {expansion ? <figure className="max-w-full">
+      {expansion ? <figure className="w-full min-w-0 rounded-[var(--pr-radius)] bg-[var(--pr-bg)] p-2">
         <div className="relative mx-auto w-fit max-w-full">
           <img src={expansion.url} alt="Expanded canvas preview" className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
-          <span aria-hidden="true" className="pointer-events-none absolute rounded-sm border-2 border-dashed border-lime-300/80" style={{
+          <span aria-hidden="true" className="pointer-events-none absolute rounded-sm border-2 border-dashed border-royal-200 ring-1 ring-royal-950/75" style={{
             left: `${expansion.layout.image.left / expansion.layout.width * 100}%`, top: `${expansion.layout.image.top / expansion.layout.height * 100}%`,
             width: `${expansion.layout.image.width / expansion.layout.width * 100}%`, height: `${expansion.layout.image.height / expansion.layout.height * 100}%` }} />
         </div>
-        <figcaption className="mt-2 text-center text-[11px] text-gray-500">{expansion.layout.width}×{expansion.layout.height}. The dashed frame is the original; the blurred areas will be painted.</figcaption>
-      </figure> : expandError ? null : <p role="status" className="flex items-center gap-2 py-10 text-xs text-gray-400"><Loader2 className="h-4 w-4 animate-spin" />Preparing the expanded canvas…</p>}
+        <figcaption className="mt-2 px-2 text-center text-xs leading-relaxed text-[var(--pr-muted)]"><span className="mr-2 inline-block font-medium tabular-nums text-royal-200">{expansion.layout.width}×{expansion.layout.height}</span>The dashed frame is the original; the blurred areas will be painted.</figcaption>
+      </figure> : expandError ? null : <p role="status" className="flex items-center gap-2 py-10 text-sm text-[var(--pr-muted)]"><Loader2 className="h-4 w-4 shrink-0 text-royal-300 motion-safe:animate-spin" />Preparing the expanded canvas…</p>}
     </div>}
-    {readyToPrompt ? <div className={`${PROMPT_PANEL_CLASS} rounded-[1.6rem] border border-white/[0.09] ${preview ? 'hidden' : ''}`} data-gallery-edit-prompt>
-      <div className="flex items-center gap-2 overflow-x-auto border-b border-white/[0.06] px-3 py-3 sm:px-4" data-edit-reference-tray>
+    {readyToPrompt ? <div className={`${PROMPT_PANEL_CLASS} mx-auto w-full min-w-0 max-w-4xl ${preview ? '!hidden' : ''}`} data-gallery-edit-prompt>
+      <div className="pr-label flex flex-wrap items-center justify-between gap-1">References <span className="tabular-nums">{references.length} / {referenceLimit}</span></div>
+      <div className="flex min-w-0 items-center gap-3 overflow-x-auto overscroll-x-contain px-1.5 py-2" data-edit-reference-tray>
         <input ref={referenceInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" aria-label="Upload edit reference files" disabled={busy} onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
           const files = Array.from<File>(event.currentTarget.files || []);
           event.currentTarget.value = '';
           void addReferences(files);
         }} />
-        <button type="button" onClick={() => referenceInputRef.current?.click()} disabled={busy || references.length >= referenceLimit} aria-label="Upload edit references" title="Add reference images for this edit" className="flex h-14 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-gray-700 text-gray-400 transition-colors hover:border-violet-400 hover:bg-violet-500/10 hover:text-violet-300 disabled:cursor-not-allowed disabled:opacity-40">
-          {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}<span className="text-[9px] font-bold uppercase tracking-wider">Ref</span>
+        <button type="button" onClick={() => referenceInputRef.current?.click()} disabled={busy || references.length >= referenceLimit} aria-label="Upload edit references" title="Add reference images for this edit" className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-royal-300/50 bg-royal-400/5 text-royal-200 transition-colors enabled:hover:border-royal-200 enabled:hover:bg-royal-500/20 disabled:cursor-not-allowed disabled:opacity-40">
+          {isUploading ? <Loader2 className="h-5 w-5 motion-safe:animate-spin" /> : <ImagePlus className="h-5 w-5" />}<span className="text-xs font-medium">Ref</span>
         </button>
-        {references.map((reference, index) => <div key={reference.id} className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-gray-700" data-edit-reference={reference.id}>
-          <button type="button" disabled={busy} aria-label={`Insert Reference ${index + 2}`} title={`Insert ${displayReferencePrompt(getStableImageTag(reference.id), editReferences)}`} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(displayReferencePrompt(getStableImageTag(reference.id), editReferences))} className="h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400">
+        {references.map((reference, index) => <div key={reference.id} className="relative h-16 w-16 shrink-0" data-edit-reference={reference.id}>
+          <button type="button" disabled={busy} aria-label={`Insert Reference ${index + 2}`} title={`Insert ${displayReferencePrompt(getStableImageTag(reference.id), editReferences)}`} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(displayReferencePrompt(getStableImageTag(reference.id), editReferences))} className="relative h-full w-full overflow-hidden rounded-2xl border border-[var(--pr-line)] hover:border-royal-300">
             <img src={reference.data} alt={`Reference ${index + 2}`} className="h-full w-full object-cover" />
-            <span className="absolute bottom-0 inset-x-0 bg-black/70 px-1 py-0.5 text-center text-[9px] font-semibold text-white">Ref {index + 2}</span>
+            <span className="absolute inset-x-0 bottom-0 bg-royal-950/85 px-1 py-0.5 text-center text-[11px] font-medium text-white">Ref {index + 2}</span>
           </button>
-          <button type="button" disabled={busy} aria-label={`Remove Reference ${index + 2}`} onClick={() => { setReferences(current => current.filter(ref => ref.id !== reference.id)); setMention(undefined); setError(null); setGenerationStarted(false); }} className="absolute right-0 top-0 grid h-6 w-6 place-items-center rounded-full bg-black/75 text-gray-200 hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:opacity-40"><X className="h-3 w-3" /></button>
+          <button type="button" disabled={busy} aria-label={`Remove Reference ${index + 2}`} onClick={() => { setReferences(current => current.filter(ref => ref.id !== reference.id)); setMention(undefined); setError(null); setGenerationStarted(false); }} className="absolute -right-1 -top-1 grid h-7 w-7 place-items-center rounded-full border border-[var(--pr-line)] bg-royal-950 text-white hover:bg-red-700 disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>
         </div>)}
-        {!references.length && <p className="px-1 text-xs text-gray-500">Add reference images for {isExpanding ? 'the new areas' : isWholeImage ? 'the whole image' : 'the selected area'}.</p>}
+        {!references.length && <p className="min-w-0 text-xs leading-relaxed text-[var(--pr-muted)]">Add reference images for {isExpanding ? 'the new areas' : isWholeImage ? 'the whole image' : 'the selected area'}.</p>}
       </div>
+      <label htmlFor={`edit-prompt-${image.id}`} className="pr-label">Edit prompt</label>
       <div className={PROMPT_INPUT_CLASS}>
-        <button type="button" aria-label="Resize edit prompt field" title="Drag up or down to resize the prompt" disabled={busy} className={promptResizeClass(isResizingPrompt)} aria-valuemin={96} aria-valuemax={600} aria-valuenow={Math.round(promptHeight)}
+        <button type="button" role="slider" aria-orientation="vertical" aria-label="Resize edit prompt field" title="Drag up or down to resize the prompt" disabled={busy} className={promptResizeClass(isResizingPrompt)} aria-valuemin={96} aria-valuemax={600} aria-valuenow={Math.round(promptHeight)}
           onPointerDown={event => {
             if (busyRef.current || (event.pointerType === 'mouse' && event.button !== 0)) return;
             event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId);
@@ -420,7 +440,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
           onKeyDown={event => { if (!busy && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) { event.preventDefault(); event.stopPropagation(); setPromptHeight(current => clampPromptHeight(current + (event.key === 'ArrowUp' ? 24 : -24))); } }}>
           <span className="h-1 w-12 rounded-full bg-current shadow-sm transition-colors" />
         </button>
-        <textarea ref={promptRef} value={displayPrompt} onChange={handlePromptChange} disabled={busy} aria-label="Edit prompt" aria-autocomplete="list" aria-controls={mention ? mentionListId : undefined} aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${mentionOptions[mentionIndex % mentionOptions.length].reference.id}` : undefined} placeholder={isExpanding ? 'Optional: describe what should appear in the new areas. Type @ to use a reference.' : isWholeImage ? 'Describe what to change across the image (no mask needed). Type @ to use a reference.' : 'What would you like to change? Type @ to use a reference.'} spellCheck={false} className={PROMPT_TEXTAREA_CLASS} style={{ height: `${promptHeight}px`, minHeight: '96px', maxHeight: 'min(600px, calc(100dvh - 17.5rem))', outline: 'none', boxShadow: 'none' }}
+        <textarea ref={promptRef} id={`edit-prompt-${image.id}`} value={displayPrompt} onChange={handlePromptChange} disabled={busy} aria-label="Edit prompt" aria-autocomplete="list" aria-controls={mention ? mentionListId : undefined} aria-activedescendant={activeMention ? `${mentionListId}-${activeMention.reference.id}` : undefined} placeholder={isExpanding ? 'Optional: describe what should appear in the new areas. Type @ to use a reference.' : isWholeImage ? 'Describe what to change across the image (no mask needed). Type @ to use a reference.' : 'What would you like to change? Type @ to use a reference.'} spellCheck={false} className={PROMPT_TEXTAREA_CLASS} style={{ height: `${promptHeight}px`, minHeight: '96px', maxHeight: 'min(600px, calc(100dvh - 17.5rem))' }}
           onPaste={(event: React.ClipboardEvent<HTMLTextAreaElement>) => {
             const files = getClipboardImages(event.clipboardData);
             if (files.length) { event.preventDefault(); void addReferences(files); }
@@ -436,13 +456,16 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
               event.preventDefault(); event.stopPropagation(); insertMention(mentionOptions[mentionIndex % mentionOptions.length].text);
             }
           }} />
-        {mention && <div id={mentionListId} role="listbox" aria-label="Edit image references" className="absolute inset-x-3 bottom-full z-50 mb-2 max-h-60 overflow-y-auto rounded-xl border border-gray-700 bg-[#1c2128] shadow-2xl sm:left-4 sm:right-auto sm:w-72">
-          {mentionOptions.length ? mentionOptions.map((option, index) => <button key={option.reference.id} id={`${mentionListId}-${option.reference.id}`} type="button" role="option" aria-selected={index === mentionIndex % mentionOptions.length} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(option.text)} className={`flex w-full items-center gap-3 p-2 text-left text-sm transition-colors ${index === mentionIndex % mentionOptions.length ? 'bg-violet-600/20 text-white' : 'text-gray-300 hover:bg-gray-800'}`}>
-            <img src={option.reference.data} alt="" className="h-8 w-8 shrink-0 rounded-lg object-cover" /><span className="min-w-0 truncate">{option.label}<span className="ml-2 text-[10px] text-gray-400">{option.text}</span></span>
-          </button>) : <p className="p-3 text-xs text-gray-400">No matching reference.</p>}
+        {mention && <div id={mentionListId} role="listbox" aria-label="Edit image references" className="pr-popover mb-2 max-h-[min(13rem,40dvh)] overflow-y-auto overscroll-contain p-1.5">
+          {mentionOptions.length ? mentionOptions.map(option => <button key={option.reference.id} ref={option === activeMention ? activeMentionRef : undefined} id={`${mentionListId}-${option.reference.id}`} type="button" role="option" aria-selected={option === activeMention} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(option.text)} className="pr-choice flex w-full items-center gap-3 rounded-xl p-2 text-left text-sm">
+            <img src={option.reference.data} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" /><span className="min-w-0 [overflow-wrap:anywhere]">{option.label}<span className="block text-xs opacity-80">{option.text}</span></span>
+          </button>) : <p className="p-3 text-xs text-[var(--pr-muted)]">No matching reference.</p>}
         </div>}
       </div>
-      <div role="status" className="px-4 py-2 text-xs text-gray-400">{modelError || (providerRoute.provider && `Provider · ${PROVIDER_LABELS[providerRoute.provider]}`)}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs leading-relaxed [overflow-wrap:anywhere]">
+        <div role="status" className={modelError ? EDIT_WARNING_CLASS : 'text-[var(--pr-muted)]'}>{modelError || (providerRoute.provider && `Provider · ${PROVIDER_LABELS[providerRoute.provider]}`)}</div>
+        {!isStale && imageCostPreview && <span id={`edit-cost-${image.id}`} title={imageCostPreview.description} className="ml-auto text-right font-medium tabular-nums text-royal-200">{imageCostPreview.label}</span>}
+      </div>
       <div className={PROMPT_TOOLBAR_CLASS}>
         <div className={PROMPT_SETTINGS_CLASS} role="group" aria-label="Edit settings">
           <Dropdown label="Edit model" value={imageModel ?? 'No edit model'} options={editModels.map(model => ({ ...model, disabled: !isOpenAIImageModel(model.value) && model.value !== NANO_BANANA_3_MODEL && (!nanoCanvasSupported || references.length > getGalleryEditReferenceLimit(model.value)) }))} onSelect={value => { if (busyRef.current) return; setImageModel(value as ImageModelId); setError(null); setGenerationStarted(false); }} icon={ImageIcon} compact disabled={busy || !editModels.length || settings.loading || !!settings.error} />
@@ -453,27 +476,24 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
           </>}
           <ImageCountControl count={count} onChange={value => { if (!busyRef.current) { setCount(value); setGenerationStarted(false); } }} disabled={busy} />
         </div>
-        <div className={PROMPT_ACTIONS_CLASS}>
+        <div className={`${PROMPT_ACTIONS_CLASS} max-w-full flex-wrap`}>
           {enhancement.originalPrompt != null && <button type="button" disabled={busy} onClick={() => { setPrompt(enhancement.originalPrompt!); setEnhancement({}); setError(null); }} className={PROMPT_REVERT_CLASS} aria-label="Revert edit prompt" title="Restore the brief before Enhance"><RotateCcw className="w-4 h-4" /><span>Revert</span></button>}
-          <button type="button" onClick={() => { setMention(undefined); void handleEnhance(); }} disabled={busy || !!modelError || !textAvailable || !prompt.trim() || !canvas || !!referenceError} className={promptEnhanceClass(isEnhancing, false)} aria-label="Enhance edit prompt" title={isEnhancing ? 'Enhancing...' : 'Enhance prompt'}>{isEnhancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}</button>
-          <button type="button" onClick={() => void handleGenerate()} disabled={!canGenerate} className={promptGenerateClass(canGenerate)} aria-label="Generate image edit" title={isStale ? 'Enhance again or revert to your original prompt for the selected model.' : imageCostPreview?.description}>
-            <div className="relative z-10 flex flex-col items-center gap-0.5 leading-tight">
-              {isGenerating ? <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-gray-200"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-violet-400" />Adding to queue…</span> : <>
-                <span className="flex items-center gap-1.5 whitespace-nowrap text-xs">{isStale ? 'Re-enhance required' : 'Generate image'}{isStale ? <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> : <Sparkles className="h-3.5 w-3.5 shrink-0 fill-black" />}</span>
-                {!isStale && imageCostPreview && <span className="whitespace-nowrap text-[10px] font-medium opacity-80">{imageCostPreview.label}</span>}
-              </>}
-            </div>
+          <button type="button" onClick={() => { setMention(undefined); void handleEnhance(); }} disabled={busy || !!modelError || !textAvailable || !prompt.trim() || !canvas || !!referenceError} className={promptEnhanceClass(isEnhancing, false)} aria-label="Enhance edit prompt" title={isEnhancing ? 'Enhancing...' : 'Enhance prompt'}>{isEnhancing ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" /> : <Wand2 className="h-4 w-4" />}</button>
+          <button type="button" onClick={() => void handleGenerate()} disabled={!canGenerate} className={promptGenerateClass(canGenerate)} aria-label="Generate image edit" aria-describedby={!isStale && imageCostPreview ? `edit-cost-${image.id}` : undefined} title={isStale ? 'Enhance again or revert to your original prompt for the selected model.' : imageCostPreview?.description}>
+            <span className="flex min-w-0 items-center justify-center gap-1.5 whitespace-normal text-xs leading-tight">
+              {isGenerating ? <><Loader2 className="h-4 w-4 shrink-0 motion-safe:animate-spin" />Adding to queue…</> : isStale ? <>Re-enhance required<AlertTriangle className="h-4 w-4 shrink-0" /></> : <>Generate image<Sparkles className="h-4 w-4 shrink-0" /></>}
+            </span>
           </button>
         </div>
       </div>
-    </div> : !preview && !sourceFailed && mode === 'select' && <p className="px-1 text-xs text-gray-500">Draw around the part you want to edit. Then describe your change below.</p>}
-    {expandError && !preview && <p role="alert" className="px-1 text-xs text-red-400">{expandError} <button type="button" className="rounded-lg bg-violet-600 px-3 py-2 text-white" onClick={() => setExpanded(undefined)}>Retry expansion</button></p>}
-    {isStale && <p role="status" className="px-1 text-xs text-amber-300">References or model changed. Enhance again or revert before generating.</p>}
-    {referenceError && <p role="status" className="px-1 text-xs text-amber-300">{referenceError}</p>}
-    {canvasError && <p role="status" className="px-1 text-xs text-amber-300">{canvasError}</p>}
-    {editCanvas && !nanoCanvasSupported && !canvasError && imageModel !== NANO_BANANA_3_MODEL && <p className="px-1 text-[11px] text-gray-500">GPT Image keeps this canvas. Nano Banana needs a standard image ratio.</p>}
-    {error && <p role="alert" className="px-1 text-xs text-red-400">{error}</p>}
-    {generationStarted && <p role="status" className="flex items-center gap-1.5 px-1 text-xs text-lime-300"><Check className="h-3.5 w-3.5" /> {lastQueuedIds.length} image{lastQueuedIds.length === 1 ? '' : 's'} added to the queue.</p>}
-    <div ref={resultsRef}><GalleryEditResults source={image} jobs={jobs} selectedId={preview?.id} onSelect={id => setPreviewId(id)} /></div>
+    </div> : !preview && !sourceFailed && mode === 'select' && <p className="rounded-2xl bg-royal-400/10 px-3 py-2.5 text-xs leading-relaxed text-royal-200">Draw around the part you want to edit. Then describe your change below.</p>}
+    {expandError && !preview && <p role="alert" className={`${EDIT_ERROR_CLASS} flex flex-wrap items-center justify-between gap-2`}>{expandError} <button type="button" className="pr-secondary min-h-10 px-3 py-2" onClick={() => setExpanded(undefined)}>Retry expansion</button></p>}
+    {isStale && <p role="status" className={EDIT_WARNING_CLASS}>References or model changed. Enhance again or revert before generating.</p>}
+    {referenceError && <p role="status" className={EDIT_WARNING_CLASS}>{referenceError}</p>}
+    {canvasError && <p role="status" className={EDIT_WARNING_CLASS}>{canvasError}</p>}
+    {editCanvas && !nanoCanvasSupported && !canvasError && imageModel !== NANO_BANANA_3_MODEL && <p className="px-1 text-xs leading-relaxed text-[var(--pr-muted)]">GPT Image keeps this canvas. Nano Banana needs a standard image ratio.</p>}
+    {error && <p role="alert" className={EDIT_ERROR_CLASS}>{error}</p>}
+    {generationStarted && <p role="status" className="flex items-center gap-2 rounded-2xl bg-royal-400/10 px-3 py-2.5 text-xs text-royal-200"><Check className="h-4 w-4 shrink-0" /> {lastQueuedIds.length} image{lastQueuedIds.length === 1 ? '' : 's'} added to the queue.</p>}
+    <div ref={resultsRef} className="min-w-0 scroll-m-3 empty:hidden"><GalleryEditResults source={image} jobs={jobs} selectedId={preview?.id} onSelect={id => setPreviewId(id)} /></div>
   </section>;
 };

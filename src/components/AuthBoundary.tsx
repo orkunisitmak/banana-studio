@@ -155,7 +155,8 @@ export function AuthBoundary({ children }: {
     };
   }, [forgetIdentity]);
 
-  if (loading) return <div className="h-screen w-screen bg-[#0d1117] flex items-center justify-center"><div className="w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" /></div>;
+  // Keep a new access check separate from the previous login's redirect/error state.
+  if (loading) return <LoginScreen key="checking" checkingAccess />;
   if (!access) return <LoginScreen notice={notice} onRetry={() => retry.current()} />;
   return <>{children(access, handleSignOut)}</>;
 }

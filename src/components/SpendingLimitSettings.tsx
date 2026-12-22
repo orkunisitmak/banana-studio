@@ -18,19 +18,23 @@ const SOURCE_LABELS: Record<SpendingStatus['source'], string> = {
 export function SpendingMeter({ status, compact = false }: { status: SpendingStatus; compact?: boolean }) {
   const share = spendingShare(status);
   const blocked = status.blocked || (share != null && share >= 1);
-  const tone = share == null ? 'bg-violet-500' : blocked ? 'bg-red-500' : share >= 0.8 ? 'bg-amber-400' : 'bg-emerald-500';
+  const percent = share == null ? null : Math.round(share * 100);
+  const tone = blocked ? 'bg-red-400' : share != null && share >= 0.8 ? 'bg-amber-400' : 'bg-gradient-to-r from-royal-600 to-royal-300';
   const label = status.limitUsd == null ? `${formatUsd(status.spentUsd)} this month` : `${formatUsd(status.spentUsd)} of ${formatUsd(status.limitUsd)} this month`;
   const unknown = status.unknownCostRequests;
   const unknownNote = unknown > 0 && (compact
     ? `Includes ${unknown} estimated`
     : `Includes ${unknown === 1 ? '1 generation' : `${unknown} generations`} counted at an estimate.`);
-  return <div className={compact ? 'min-w-0' : 'min-w-0 space-y-1.5'}>
-    <p className={`text-xs ${blocked ? 'text-red-300' : 'text-gray-300'}`}>{label}</p>
-    {unknownNote && <p className="text-[11px] text-gray-400">{unknownNote}</p>}
-    {share != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={label}
-      className={`${compact ? 'mt-1 h-1 w-24' : 'h-1.5 w-full'} overflow-hidden rounded-full bg-white/10`}>
-      <div className={`h-full ${tone}`} style={{ width: `${Math.round(share * 100)}%` }} />
+  return <div className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <p className={`font-medium ${compact ? 'text-xs leading-[14px]' : 'text-base leading-snug'} ${blocked ? 'text-red-200' : 'text-white'}`}>{label}</p>
+      {!compact && blocked && <span className="rounded-full bg-red-400/15 px-2.5 py-1 text-xs font-medium text-red-200">Limit reached</span>}
+    </div>
+    {percent != null && <div role="meter" aria-label="Monthly spending" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={label}
+      className={`${compact ? 'mt-0.5 h-1' : 'mt-2.5 h-2'} w-full overflow-hidden rounded-full bg-white/10`}>
+      <div className={`h-full rounded-full motion-safe:transition-[width] ${tone}`} style={{ width: `${percent}%` }} />
     </div>}
+    {unknownNote && <p className={`text-amber-200 ${compact ? 'text-[11px] leading-[14px]' : 'mt-2 text-xs leading-relaxed'}`}>{unknownNote}</p>}
   </div>;
 }
 
@@ -51,25 +55,30 @@ export function useSpendingStatus(enabled: boolean) {
 }
 
 const limitText = (value: number | null) => value == null ? '' : String(value);
+const saveButton = 'pr-primary inline-flex min-h-11 shrink-0 items-center justify-center gap-2 px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50';
+const spendingError = 'rounded-xl border border-red-300/20 bg-red-400/10 px-3 py-2.5 text-sm leading-snug text-red-200 [overflow-wrap:anywhere]';
 
 function LimitForm({ initial, busy, onSave, allowEmpty, label }: { initial: number | null; busy: boolean; onSave: (value: number | null) => void; allowEmpty: boolean; label: string }) {
   const [text, setText] = useState(limitText(initial));
   useEffect(() => setText(limitText(initial)), [initial]);
   const parsed = parseLimitInput(text);
   const invalid = parsed === undefined || (!allowEmpty && parsed === null);
-  return <form className="flex min-w-0 items-start gap-2" onSubmit={event => { event.preventDefault(); if (!invalid) onSave(parsed ?? null); }}>
-    <label className="min-w-0 flex-1">
+  const errorId = React.useId();
+  return <form className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2" onSubmit={event => { event.preventDefault(); if (!invalid) onSave(parsed ?? null); }}>
+    <label className="min-w-0">
       <span className="sr-only">{label}</span>
       <input inputMode="decimal" value={text} onChange={event => setText(event.target.value)} placeholder={allowEmpty ? 'No limit' : 'Amount in USD'} aria-invalid={invalid}
-        className="w-full rounded-lg border border-gray-800 bg-gray-950 px-3 py-2 text-base text-white placeholder:text-gray-600 sm:text-sm focus:border-violet-500 focus:outline-none" />
+        aria-describedby={parsed === undefined ? errorId : undefined}
+        className={`pr-field min-h-11 w-full min-w-0 rounded-xl px-3 py-2 text-base tabular-nums md:text-sm ${parsed === undefined ? 'ring-1 ring-red-300/70' : ''}`} />
     </label>
-    <button type="submit" disabled={busy || invalid} className="flex shrink-0 items-center gap-2 rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40">
-      {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Save
+    <button type="submit" disabled={busy || invalid} className={saveButton}>
+      {busy && <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />}Save
     </button>
+    {parsed === undefined && <p id={errorId} className="col-span-2 text-xs leading-relaxed text-red-200">Enter $0 to $1,000,000 with up to two decimal places.</p>}
   </form>;
 }
 
-function AccountRow({ account, onSaved }: { account: AccountSpending; onSaved: () => void }) {
+const AccountRow: React.FC<{ account: AccountSpending; onSaved: () => void }> = ({ account, onSaved }) => {
   const initialMode: AccountLimitMode = account.source === 'account' ? 'limit' : account.source === 'exempt' ? 'exempt' : 'inherit';
   const [mode, setMode] = useState<AccountLimitMode>(initialMode);
   const [busy, setBusy] = useState(false);
@@ -82,24 +91,31 @@ function AccountRow({ account, onSaved }: { account: AccountSpending; onSaved: (
     finally { setBusy(false); }
   };
   const name = account.displayName || account.email || 'Account';
-  return <li className="space-y-2 rounded-xl border border-gray-800 bg-gray-900/40 p-3">
-    <div className="flex min-w-0 items-start justify-between gap-3">
-      <div className="min-w-0"><p className="truncate text-sm text-white">{name}{account.role === 'admin' && <span className="ml-2 text-[10px] uppercase text-violet-300">Admin</span>}</p>
-        {account.displayName && account.email && <p className="truncate text-xs text-gray-500">{account.email}</p>}</div>
+  return <li className="min-w-0 space-y-3 rounded-2xl border border-[var(--pr-line)] bg-royal-400/[0.06] p-3 sm:p-4">
+    <div className="grid min-w-0 items-center gap-2 sm:grid-cols-2 sm:gap-4">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-white">
+          <span className="min-w-0">{name}</span>
+          {account.role === 'admin' && <span className="pr-chip px-2 py-0.5 text-xs text-royal-200">Admin</span>}
+        </p>
+        {account.displayName && account.email && <p className="mt-0.5 text-xs text-[var(--pr-muted)]">{account.email}</p>}
+      </div>
       <SpendingMeter status={account} compact />
     </div>
     <div className="flex min-w-0 flex-wrap items-start gap-2">
       <select value={mode} onChange={event => setMode(event.target.value as AccountLimitMode)} aria-label={`Spending limit for ${name}`}
-        className="rounded-lg border border-gray-800 bg-gray-950 px-2 py-2 text-base text-gray-200 sm:text-xs">
+        className="pr-field min-h-11 min-w-0 max-w-full flex-[1_1_15rem] rounded-xl px-2 py-2 text-base [color-scheme:dark] md:text-sm">
         <option value="inherit">{account.role === 'admin' ? 'Default (unlimited for admins)' : 'Workspace default'}</option>
         <option value="limit">Custom limit</option>
         <option value="exempt">No limit</option>
       </select>
       {mode === 'limit'
-        ? <div className="min-w-[12rem] flex-1"><LimitForm initial={account.source === 'account' ? account.limitUsd : null} busy={busy} allowEmpty={false} label={`Monthly limit for ${name}`} onSave={save} /></div>
-        : mode !== initialMode && <button type="button" disabled={busy} onClick={() => void save(null)} className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40">Save</button>}
+        ? <div className="min-w-0 flex-[1_1_15rem]"><LimitForm initial={account.source === 'account' ? account.limitUsd : null} busy={busy} allowEmpty={false} label={`Monthly limit for ${name}`} onSave={save} /></div>
+        : mode !== initialMode && <button type="button" disabled={busy} onClick={() => void save(null)} className={saveButton}>
+          {busy && <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />}Save
+        </button>}
     </div>
-    {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+    {error && <p role="alert" className={spendingError}>{error}</p>}
   </li>;
 }
 
@@ -145,22 +161,32 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
   };
   const editable = local || admin;
   return <fieldset className="mb-6 min-w-0" aria-busy={!status && !error}>
-    <legend className="mb-1 flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-emerald-400" aria-hidden="true" />Monthly spending</legend>
-    <p className="mb-4 text-xs text-gray-500">
+    <legend className="mb-2 flex items-center gap-2 text-lg font-semibold tracking-tight text-white">
+      <Wallet className="size-5 shrink-0 text-royal-300" aria-hidden="true" />Monthly spending
+    </legend>
+    <p className="mb-4 text-sm leading-relaxed text-[var(--pr-muted)]">
       Estimated provider cost of generations this calendar month (UTC). Once the limit is reached, new generations stop; tasks that were already accepted still finish. Providers bill you separately, so their totals can differ slightly.
     </p>
-    {!status && !error && <p role="status" className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</p>}
-    {status && <div className="mb-4 space-y-1"><SpendingMeter status={status} />{!local && <p className="text-xs text-gray-500">{SOURCE_LABELS[status.source]}</p>}</div>}
-    {status && editable && <div className="mb-4">
-      <p className="mb-2 text-xs font-medium text-gray-300">{local ? 'Monthly budget (USD)' : 'Workspace default per member (USD)'}</p>
-      <LimitForm initial={local ? status.limitUsd : status.workspaceLimitUsd} busy={busy} allowEmpty label={local ? 'Monthly budget in USD' : 'Workspace default monthly limit in USD'} onSave={value => void saveDefault(value)} />
-      <p className="mt-1.5 text-xs text-gray-600">Leave empty for no limit.</p>
-    </div>}
-    {admin && !local && accounts.length > 0 && <div>
-      <p className="mb-2 text-xs font-medium text-gray-300">Accounts</p>
-      <ul className="space-y-2">{accounts.map(account => <React.Fragment key={account.userId}><AccountRow account={account} onSaved={() => void reload()} /></React.Fragment>)}</ul>
-    </div>}
-    {message && <p role="status" className="mt-3 text-xs text-emerald-300">{message}</p>}
-    {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
+    <div className="space-y-4">
+      {!status && !error && <p role="status" className="flex items-center gap-2 rounded-2xl border border-[var(--pr-line)] bg-royal-500/10 p-4 text-sm text-royal-200">
+        <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />Loading…
+      </p>}
+      {status && <div className="space-y-2 rounded-2xl border border-[var(--pr-line)] bg-gradient-to-br from-royal-500/20 to-royal-900/10 p-4">
+        {admin && !local && <p className="pr-label">Your spending</p>}
+        <SpendingMeter status={status} />
+        {!local && <p className="text-sm text-[var(--pr-muted)]">{SOURCE_LABELS[status.source]}</p>}
+      </div>}
+      {status && editable && <div>
+        <p className="mb-2 text-sm font-medium text-white">{local ? 'Monthly budget (USD)' : 'Workspace default per member (USD)'}</p>
+        <LimitForm initial={local ? status.limitUsd : status.workspaceLimitUsd} busy={busy} allowEmpty label={local ? 'Monthly budget in USD' : 'Workspace default monthly limit in USD'} onSave={value => void saveDefault(value)} />
+        <p className="mt-2 text-xs text-[var(--pr-muted)]">Leave empty for no limit.</p>
+      </div>}
+      {message && <p role="status" className="rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-3 py-2.5 text-sm text-emerald-200">{message}</p>}
+      {error && <p role="alert" className={spendingError}>{error}</p>}
+      {admin && !local && accounts.length > 0 && <div className="border-t border-[var(--pr-line)] pt-4">
+        <h4 className="mb-3 text-base font-semibold text-white">Accounts</h4>
+        <ul className="space-y-3">{accounts.map(account => <AccountRow key={account.userId} account={account} onSaved={() => void reload()} />)}</ul>
+      </div>}
+    </div>
   </fieldset>;
 }

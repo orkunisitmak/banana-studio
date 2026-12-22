@@ -10,20 +10,24 @@ For personal work on a Mac or Windows PC, use the [standalone download](desktop.
 
 For a shared browser workspace, use a [self-hosted web deployment](deploy.md). Its owner manages Google sign-in, access and server API keys. Desktop and web galleries are separate; there is no automatic transfer between them.
 
+## Move between Gallery and Create
+
+The header has two views. **Gallery** holds your results, folders and search. **Create** holds the prompt, references, model, settings and cost estimate. Switching views keeps your draft and your place in the gallery, and never starts a generation. The header also stays visible while an item is open; choosing either view closes that item. Create is not available in a read-only gallery.
+
 ## Make your first image
 
 1. Open **Provider keys** in the desktop app, or ask your web workspace owner to configure a provider.
 2. Add the key for your intended route. For example, add a fal.ai key to use the default image routes.
-3. Select image generation and your model. If using an alternative such as direct OpenAI for Sunburst, select that provider in **AI settings → Provider routing**.
+3. Open **Create**, then select image generation and your model. If using an alternative such as direct OpenAI for Sunburst, select that provider in **AI settings → Provider routing**.
 4. Describe your idea: “A warm editorial illustration of a mountain cabin at sunrise, simple shapes, wide composition.”
 5. Choose aspect ratio, size, quality and image count where supported. The cost estimate is a guide, not a fixed price.
-6. Select **Generate image**. Follow the job in the gallery, then open or download the result.
+6. Select **Generate image**. Follow the job in **Gallery**, then open or download the result.
 
 You can write the prompt yourself. Enhance and Brainstorm are optional and may need a different provider key.
 
 ## Use references without accidentally editing them
 
-Add images with **REF / Add reference images**, from the reference library or from a gallery result. Use the `@` menu to identify their roles: an object, a person, a color palette or a style example.
+In **Create**, add images with **REF / Add reference images** or from the reference library. For a quick start, select one of the gallery thumbnails shown beside the composer (in a strip on phones); up to four suitable images appear. To use any other result, choose **Use as Reference** on its gallery card or **Reference** in its details. Use the `@` menu to identify their roles: an object, a person, a color palette or a style example.
 
 For example: “Create a new split-screen scene. Use the person from `@[Reference 1]` on the left and the person from `@[Reference 2]` on the right.” Use the actual labels offered by the editor.
 
@@ -37,7 +41,7 @@ Saved **People** entries group identity photos of the same person. Multiple phot
 
 ![The real Brainstorm panel over existing generated covers](../assets/brainstorm-real.jpg)
 
-For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the generation toolbar. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
+For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the **Create** settings. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
@@ -53,7 +57,7 @@ For YouTube covers, Brainstorm includes camera-facing gaze guidance and distinct
 
 ## Edit only a selected part
 
-1. Open a gallery image and choose **Edit image**.
+1. In **Gallery**, open an image and choose **Edit image**.
 2. Use **Mask** to draw an outline or **Rectangle** to select a box. Closed masks fill their interior.
 3. Use layers for multiple areas. **Shift + draw** adds a layer; select a layer to redraw it or remove it from the layer strip.
 4. Describe the change, select the edit model, quality and image count, and optionally enhance the prompt.
@@ -89,7 +93,7 @@ Footage analysis accepts published videos with a known duration up to 2.5 hours;
 
 ## Generate video
 
-Choose a video model first: supported modes, durations, sizes and inputs differ.
+In **Create**, switch to video and choose a model first: supported modes, durations, sizes and inputs differ.
 
 | Family | Workflow |
 | --- | --- |
@@ -140,11 +144,15 @@ This is an existing MiniMax H3 clip, compressed and muted for documentation. [Do
 
 ## Organize and reuse
 
-Use folders, favorites and search. Save references, people and templates. Details show available prompts, models, dimensions, cost and reference/edit metadata; older records may lack some fields. Re-create restores settings, while variations explore alternatives.
+Use folders, favorites and search. Save references, people and templates. Details show available prompts, models, dimensions, cost and reference/edit metadata; older records may lack some fields.
 
-Open gallery images at their natural proportions. Scroll/pinch to zoom, drag to pan and double-click to fit. Use the Details toggle or **Shift+B** to hide the sidebar, and the left/right arrows to change items outside text fields. On mobile, swipe left/right to navigate and down on the image to dismiss the viewer. Editing gestures stay dedicated to drawing the selection.
+The gallery opens in **Mosaic**, a composed layout that may crop the edges of a preview. Open **Grid density** and choose **Original ratios** to see whole images at their own proportions. Changing the number of columns also switches to Original ratios; choose **Mosaic** to go back. The layout affects previews only, never the saved files.
 
-Use multi-select to move or download work together, change the grid density and filter images/videos. The image comparison dialog can compare selected images; an edited image also has its own **Comparison** switch for the source/result slider. Search with the gallery search control (**⌘K / Ctrl+K**). Save templates to reuse prompts and settings, and keep identity collections in People separately from general references.
+Open an image to see it uncropped. Scroll/pinch to zoom, drag to pan and double-click to fit. The filmstrip shows nearby items; select one to jump to it, or use the left/right arrows outside text fields. Use the Details toggle or **Shift+B** to hide the details panel. On mobile, swipe left/right to navigate and down on the image to dismiss the viewer. Editing gestures stay dedicated to drawing the selection.
+
+To reuse an open result, choose **Re-create** to restore its prompt and settings in **Create**, or **Reference** to add it to your current draft. Neither starts a generation. Variations explore alternatives and do submit a new request.
+
+Use multi-select to move or download work together, and filter by images, videos or favorites. The image comparison dialog can compare selected images; an edited image also has its own **Comparison** switch for the source/result slider. Search with the header search control (**⌘K / Ctrl+K**); choosing a result from Create returns you to Gallery. Save templates to reuse prompts and settings, and keep identity collections in People separately from general references.
 
 Public folder links and multi-user administration belong to the hosted web workspace. Local Mac folders do not get public URLs.
 

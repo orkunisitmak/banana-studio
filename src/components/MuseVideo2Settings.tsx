@@ -54,7 +54,7 @@ export function selectMuseVideo2(config: GenerationConfig): GenerationConfig {
 export function MuseVideo2Settings({ config, onChange }: { config: GenerationConfig; onChange: (config: GenerationConfig) => void }) {
   const mode = config.museVideo2Mode ?? 'text_to_video';
   const ratios = getMuseVideo2AspectRatios(mode);
-  return <>
+  return <div role="group" aria-label="Muse Video 2 settings" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
     <Dropdown label="Muse Video 2 action" icon={Film} compact value={mode} options={actions} onSelect={(museVideo2Mode: MuseVideo2Mode) => {
       if (museVideo2Mode === mode) return;
       onChange(withMuseAction(config, museVideo2Mode, config.videoDuration));
@@ -64,8 +64,11 @@ export function MuseVideo2Settings({ config, onChange }: { config: GenerationCon
       onSelect={(videoAspectRatio: VideoAspectRatio) => onChange({ ...config, videoAspectRatio })} />
     <Dropdown label="Duration" icon={Clock} compact value={String(config.videoDuration ?? 5)} options={durations}
       onSelect={value => onChange({ ...config, videoDuration: Number(value) })} />
-    <span className="flex h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs font-medium text-gray-300">
-      720p <Volume2 className="h-3.5 w-3.5 text-gray-500" aria-hidden="true" /> Synchronized sound
+    <span className="inline-flex min-w-0 items-center gap-2 py-1 text-xs text-[var(--pr-muted)]">
+      <span className="pr-chip px-2 py-1 font-medium tabular-nums">720p</span>
+      <span className="inline-flex items-center gap-1.5">
+        <Volume2 className="h-4 w-4 shrink-0 text-royal-300" aria-hidden="true" /> Synchronized sound
+      </span>
     </span>
-  </>;
+  </div>;
 }

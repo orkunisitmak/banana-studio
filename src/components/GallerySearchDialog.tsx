@@ -23,13 +23,15 @@ const STATUS_OPTIONS: Option[] = [{ value: 'all', label: 'Any status' }, { value
 const PICKER_LABELS: Record<Picker, string> = { type: 'Type', person: 'Person', model: 'Model', folder: 'Folder', days: 'Date', status: 'Status' };
 
 const SearchPreview: React.FC<{ entry: GallerySearchEntry }> = ({ entry }) => {
-  const sources = entry.type === 'image' ? [entry.media?.thumbnailUrl, entry.media?.url].filter(Boolean) : [entry.media?.thumbnailUrl].filter(Boolean);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => setAttempt(0), [entry.media?.thumbnailUrl, entry.media?.url]);
+  const poster = entry.media?.thumbnailUrl;
+  const image = entry.type === 'image' ? entry.media?.url : undefined;
+  const source = attempt === 0 ? poster || image : attempt === 1 && poster && image !== poster ? image : undefined;
+  useEffect(() => setAttempt(0), [poster, image]);
   const Icon = entry.type === 'folder' ? Folder : entry.type === 'video' ? Film : Image;
-  return <span className={`gs-preview ${entry.type === 'folder' ? 'gs-folder' : ''}`}>
-    <Icon size={20} />
-    {sources[attempt] && <img src={sources[attempt]} alt="" loading="lazy" onError={() => setAttempt(value => value + 1)} />}
+  return <span aria-hidden="true" className={`gs-preview relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-2xl border border-white/10 text-royal-300 sm:size-16 ${entry.type === 'folder' ? 'gs-folder bg-gradient-to-br from-royal-400/30 to-royal-800/30' : 'bg-royal-950/70'}`}>
+    <Icon size={22} />
+    {source && <img className="absolute inset-0 size-full object-cover" src={source} alt="" loading="lazy" decoding="async" onError={() => setAttempt(value => value + 1)} />}
   </span>;
 };
 
@@ -47,6 +49,7 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const resultsList = useRef<HTMLDivElement>(null);
+  const revealSelection = useRef(false);
   const index = useMemo(() => buildGallerySearchIndex(folders, images, people), [folders, images, people]);
   const facets = useMemo(() => getSearchFacets(index), [index]);
   const personFilterUnavailable = !!filters.person && (peopleLoading || !!peopleError);
@@ -64,7 +67,8 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
     ? options.findIndex(option => option.value === activeKey)
     : results.findIndex(entry => entry.key === activeKey));
   const visibleCount = Math.max(limit, activeIndex + 1);
-  const activate = useCallback((index: number) => {
+  const activate = useCallback((index: number, reveal = true) => {
+    revealSelection.current = reveal;
     setActiveKey(picker ? options[index]?.value ?? null : results[index]?.key ?? null);
     if (index >= limit) setLimit(index + PAGE_SIZE);
   }, [picker, options, results, limit]);
@@ -99,19 +103,30 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
 
   useEffect(() => {
     const viewport = window.visualViewport;
-    const resize = () => root.current?.style.setProperty('--gs-height', `${viewport?.height || window.innerHeight}px`);
+    const resize = () => {
+      root.current?.style.setProperty('--gs-height', `${viewport?.height || window.innerHeight}px`);
+      root.current?.style.setProperty('--gs-top', `${viewport?.offsetTop || 0}px`);
+    };
     resize();
     viewport?.addEventListener('resize', resize);
-    return () => viewport?.removeEventListener('resize', resize);
+    viewport?.addEventListener('scroll', resize);
+    return () => {
+      viewport?.removeEventListener('resize', resize);
+      viewport?.removeEventListener('scroll', resize);
+    };
   }, []);
 
   const resetPosition = useCallback(() => {
+    revealSelection.current = false;
     setActiveKey(null); setLimit(PAGE_SIZE);
     if (resultsList.current) resultsList.current.scrollTop = 0;
   }, []);
   useEffect(() => {
-    resultsList.current?.querySelector(`[data-search-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex]);
+    // Filters and notices also scroll on short screens. Don't move them on pointer hover.
+    if (revealSelection.current) {
+      resultsList.current?.querySelector(`[data-search-index="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, activeKey]);
 
   const openPicker = useCallback((next: Picker | null) => {
     resetPosition();
@@ -167,73 +182,123 @@ export const GallerySearchDialog: React.FC<Props> = ({ images, folders, ownerId,
     return () => document.removeEventListener('keydown', keydown, true);
   }, [picker, leavePicker, onClose, choose, activate, activeIndex, count]);
 
-  const chip = (key: Picker, Icon: typeof Search, fallback: string) => {
+  const searchText = picker ? pickerQuery : query;
+  const changeSearch = (value: string) => {
+    resetPosition();
+    if (picker) setPickerQuery(value); else setQuery(value);
+  };
+  const chip = (key: Picker, Icon: typeof Search) => {
     const value = String(filters[key]);
     const selected = value !== String(EMPTY_SEARCH_FILTERS[key]);
-    const label = selected ? choices[key].find(option => option.value === value)?.label || fallback : fallback;
+    const label = (selected && choices[key].find(option => option.value === value)?.label) || PICKER_LABELS[key];
     const unavailable = key === 'person' && (peopleLoading || !!peopleError);
-    return <button key={key} type="button" disabled={unavailable} className={`gs-chip ${selected || picker === key ? 'gs-chip-on' : ''}`} aria-label={`Filter by ${PICKER_LABELS[key].toLowerCase()}: ${label}`} aria-expanded={picker === key} onClick={() => openPicker(key)} title={unavailable ? peopleError || 'Loading person filters…' : label}>
-      <Icon size={14} /><span>{label}</span><ChevronDown size={12} />
+    return <button type="button" disabled={unavailable} className={filterStyle(selected || picker === key)}
+      aria-label={`Filter by ${PICKER_LABELS[key].toLowerCase()}: ${label}`} aria-expanded={picker === key}
+      aria-controls="gallery-search-results" aria-haspopup="listbox" onClick={() => openPicker(key)}
+      title={unavailable ? peopleError || 'Loading person filters…' : label}>
+      <Icon aria-hidden="true" size={15} /><span className="min-w-0 [overflow-wrap:anywhere]">{label}</span><ChevronDown aria-hidden="true" size={13} />
     </button>;
   };
+  const optionProps = (i: number) => ({
+    id: `gallery-search-option-${i}`,
+    role: 'option',
+    'aria-selected': i === activeIndex,
+    'aria-posinset': i + 1,
+    'aria-setsize': count,
+    'data-search-index': i,
+    className: `gs-option pr-choice flex cursor-pointer items-center gap-3 rounded-2xl border p-2.5 sm:gap-4 sm:p-3 ${picker ? 'gs-filter-option min-h-12 justify-between text-sm' : ''} ${i === activeIndex ? 'gs-active border-royal-300/40 bg-gradient-to-r from-royal-500/30 to-royal-600/15' : 'border-transparent hover:bg-white/5'}`,
+    onMouseMove: () => { if (i !== activeIndex) activate(i, false); },
+    onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
+    onClick: () => choose(i),
+  });
 
-  return createPortal(<div ref={root} className="gs-overlay" role="dialog" aria-modal="true" aria-labelledby="gallery-search-title" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <style>{SEARCH_STYLES}</style>
-    <section className="gs-dialog">
-      <h2 id="gallery-search-title" className="sr-only">Search gallery</h2>
-      <div className="gs-input-row">
-        {picker ? <button className="gs-icon-button" aria-label="Back to search results" onClick={leavePicker}><ArrowLeft size={20} /></button> : <Search className="gs-search-icon" size={22} />}
-        <input ref={input} role="combobox" aria-label={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}` : 'Search all folders and generations'} aria-expanded="true" aria-controls="gallery-search-results" aria-autocomplete="list" aria-activedescendant={count ? `gallery-search-option-${activeIndex}` : undefined}
-          autoComplete="off" spellCheck={false} value={picker ? pickerQuery : query} onChange={event => {
-            resetPosition();
-            if (picker) setPickerQuery(event.target.value); else setQuery(event.target.value);
-          }}
-          placeholder={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}…` : 'Search folders, prompts, people…'} />
-        <button className="gs-icon-button" aria-label="Close search" title="Close search (Esc)" onClick={onClose}><X size={18} /></button>
-      </div>
-      <div className="gs-filters" aria-label="Search filters">
-        {chip('type', SlidersHorizontal, 'Type')}{chip('person', UserRound, 'Person')}{chip('model', Cpu, 'Model')}{chip('folder', Folder, 'Folder')}
-        <button className={`gs-chip ${filters.favorites ? 'gs-chip-on' : ''}`} aria-pressed={filters.favorites} onClick={() => { setFilters(previous => ({ ...previous, favorites: !previous.favorites, type: previous.type === 'folder' ? 'all' : previous.type })); leavePicker(); }}><Heart size={14} />Favorites</button>
-        {chip('days', Clock, 'Date')}{chip('status', SlidersHorizontal, 'Status')}
-        {hasFilters && <button className="gs-clear" onClick={() => { setFilters({ ...EMPTY_SEARCH_FILTERS }); leavePicker(); }}>Clear filters</button>}
-      </div>
-      {loadError && <div className="gs-notice" role="status"><AlertTriangle size={15} /><span>{loadError}</span></div>}
-      {peopleError && <div className="gs-notice" role="status"><AlertTriangle size={15} /><span>{peopleError} {!loadError && 'Other search results are still available.'}</span><button onClick={() => { setRetry(value => value + 1); input.current?.focus(); }}>Retry</button></div>}
-      <div className="gs-section-label">
-        <span>{picker ? `${PICKER_LABELS[picker]}${picker === 'folder' ? ' · includes subfolders' : picker === 'person' ? ' · saved reference labels' : ''}` : query || hasFilters ? 'Results across your gallery' : 'Folders & recent generations'}</span>
-        {(isLoading || peopleLoading) && <span className="gs-loading"><Loader2 size={12} />{isLoading ? 'Loading gallery…' : 'Loading people…'}</span>}
-      </div>
-      <div ref={resultsList} id="gallery-search-results" className="gs-results" role="listbox" aria-label={picker ? `${PICKER_LABELS[picker]} options` : 'Search results'} aria-busy={searching}>
-        {picker ? options.slice(0, visibleCount).map((option, i) => <div key={option.value} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option gs-filter-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => activate(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
-          <span>{option.label}</span>{String(filters[picker]) === option.value && <Check size={16} />}
-        </div>) : results.slice(0, visibleCount).map((entry, i) => <div key={entry.key} id={`gallery-search-option-${i}`} role="option" aria-selected={i === activeIndex} data-search-index={i} className={`gs-option ${i === activeIndex ? 'gs-active' : ''}`} onMouseMove={() => activate(i)} onMouseDown={event => event.preventDefault()} onClick={() => choose(i)}>
-          <SearchPreview entry={entry} />
-          <div className="gs-result-copy"><div className="gs-result-title">{entry.title}</div><div className="gs-result-path">{entry.type === 'folder' ? 'Folder · ' : ''}{entry.path}</div>
-            {entry.type !== 'folder' && <div className="gs-meta"><span>{entry.type === 'video' ? 'Video' : 'Image'}</span>{entry.modelLabel && <span>{entry.modelLabel}</span>}{entry.people.length > 0 && <span>{entry.people.join(', ')}</span>}{entry.createdAt > 0 && <span>{new Date(entry.createdAt).toLocaleDateString()}</span>}{entry.status !== 'completed' && <span className={entry.status === 'failed' ? 'gs-failed' : ''}>{entry.status === 'running' ? 'Generating' : 'Failed'}</span>}</div>}
+  return createPortal(
+    <div ref={root} className="gs-overlay fixed inset-x-0 top-[var(--gs-top,0px)] z-[180] flex h-[var(--gs-height,100dvh)] items-start justify-center bg-[#020716]/70 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-[max(0.5rem,env(safe-area-inset-top))] text-[var(--pr-text)] backdrop-blur-sm sm:px-5 sm:pb-5 sm:pt-[clamp(1rem,8dvh,5rem)]"
+      role="dialog" aria-modal="true" aria-labelledby="gallery-search-title"
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="gs-dialog pr-popover flex max-h-[min(47rem,100%)] w-full max-w-[52rem] flex-col overflow-hidden text-sm">
+        <h2 id="gallery-search-title" className="sr-only">Search gallery</h2>
+        <div className="gs-input-row flex shrink-0 items-center gap-2 p-2.5 sm:gap-3 sm:p-4">
+          <div className="pr-field flex min-w-0 flex-1 items-center gap-2 rounded-full px-1.5 focus-within:ring-2 focus-within:ring-[var(--pr-focus)] sm:gap-3">
+            {picker ? (
+              <button type="button" className="gs-icon-button pr-icon grid size-10 shrink-0 place-items-center" aria-label="Back to search results" onClick={leavePicker}><ArrowLeft size={18} /></button>
+            ) : <Search aria-hidden="true" className="gs-search-icon ml-2 shrink-0 text-royal-300" size={20} />}
+            <input ref={input} role="combobox" aria-label={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}` : 'Search all folders and generations'}
+              aria-expanded="true" aria-controls="gallery-search-results" aria-autocomplete="list" aria-activedescendant={count ? `gallery-search-option-${activeIndex}` : undefined}
+              className="h-12 min-w-0 flex-1 border-0 bg-transparent text-base text-white caret-royal-300 outline-none placeholder:text-[var(--pr-muted)] sm:h-14 sm:text-lg"
+              autoComplete="off" spellCheck={false} enterKeyHint="go" value={searchText} onChange={event => changeSearch(event.target.value)}
+              placeholder={picker ? `Find ${PICKER_LABELS[picker].toLowerCase()}…` : 'Search folders, prompts, people…'} />
+            {searchText && <button type="button" className="grid size-10 shrink-0 place-items-center rounded-full text-royal-200 hover:bg-white/10" aria-label={picker ? 'Clear filter search' : 'Clear search'}
+              onClick={() => { changeSearch(''); input.current?.focus(); }}><X size={16} /></button>}
           </div>
-          {entry.favorite && <Heart size={14} className="gs-favorite" />}<CornerDownLeft size={15} className="gs-enter" />
-        </div>)}
-        {!count && <div className="gs-empty"><Search size={28} /><strong>{personFilterUnavailable && peopleError ? 'Person filter unavailable' : searching ? 'Still loading…' : 'No matches found'}</strong>{!searching && <span>{personFilterUnavailable && peopleError ? 'Retry loading people or clear this filter.' : picker ? 'Try another name.' : 'Try fewer words or clear a filter.'}</span>}</div>}
-      </div>
-      {count > visibleCount && <button className="gs-more" onClick={() => { activate(visibleCount); input.current?.focus(); }}>Show more ({count - visibleCount})</button>}
-      <footer className="gs-footer"><span aria-live="polite">{count.toLocaleString()} {picker ? 'options' : 'results'}</span><span className="gs-key-hints"><kbd>↑</kbd><kbd>↓</kbd> navigate <kbd>↵</kbd> open <kbd>esc</kbd> {picker ? 'back' : 'close'}</span></footer>
-    </section>
-  </div>, document.body);
+          <button type="button" className="gs-icon-button pr-icon grid size-11 shrink-0 place-items-center" aria-label="Close search" title="Close search (Esc)" onClick={onClose}><X size={19} /></button>
+        </div>
+
+        <div ref={resultsList} className="min-h-0 overflow-y-auto overscroll-contain scroll-py-2 px-2 pb-2 sm:px-3 sm:pb-3">
+          <div className={`gs-filters flex-wrap items-center gap-1.5 px-0.5 pb-3 sm:flex sm:px-1 ${picker ? 'hidden' : 'flex'}`} role="group" aria-label="Search filters">
+            {chip('type', SlidersHorizontal)}{chip('person', UserRound)}{chip('model', Cpu)}{chip('folder', Folder)}
+            <button type="button" className={filterStyle(filters.favorites)} aria-pressed={filters.favorites} onClick={() => {
+              setFilters(previous => ({ ...previous, favorites: !previous.favorites, type: previous.type === 'folder' ? 'all' : previous.type }));
+              leavePicker();
+            }}><Heart aria-hidden="true" size={15} fill={filters.favorites ? 'currentColor' : 'none'} />Favorites</button>
+            {chip('days', Clock)}{chip('status', SlidersHorizontal)}
+            {hasFilters && <button type="button" className="gs-clear min-h-10 rounded-full px-2 text-xs font-medium text-royal-200 hover:bg-white/5" onClick={() => { setFilters({ ...EMPTY_SEARCH_FILTERS }); leavePicker(); }}>Clear filters</button>}
+          </div>
+          {loadError && <div className={noticeStyle} role="status"><AlertTriangle aria-hidden="true" size={16} className="shrink-0" /><span>{loadError}</span></div>}
+          {peopleError && <div className={noticeStyle} role="status">
+            <AlertTriangle aria-hidden="true" size={16} className="shrink-0" />
+            <span className="min-w-0 flex-1">{peopleError} {!loadError && 'Other search results are still available.'}</span>
+            <button type="button" className="pr-secondary min-h-10 shrink-0 px-3" onClick={() => { setRetry(value => value + 1); input.current?.focus(); }}>Retry</button>
+          </div>}
+          <div className="gs-section-label pr-label flex flex-wrap items-center justify-between gap-2 border-t border-[var(--pr-line)] px-2 py-3 sm:px-3">
+            <span>{picker ? `${PICKER_LABELS[picker]}${picker === 'folder' ? ' · includes subfolders' : picker === 'person' ? ' · saved reference labels' : ''}` : query || hasFilters ? 'Results across your gallery' : 'Folders & recent generations'}</span>
+            {(isLoading || peopleLoading) && <span role="status" className="gs-loading flex items-center gap-1.5 text-royal-200"><Loader2 aria-hidden="true" className="motion-safe:animate-spin" size={14} />{isLoading ? 'Loading gallery…' : 'Loading people…'}</span>}
+          </div>
+          <div id="gallery-search-results" className="gs-results space-y-1 [overflow-wrap:anywhere]" role="listbox" aria-label={picker ? `${PICKER_LABELS[picker]} options` : 'Search results'} aria-busy={searching}>
+            {picker ? options.slice(0, visibleCount).map((option, i) => (
+              <div key={option.value} {...optionProps(i)}>
+                <span className="min-w-0">{option.label}</span>
+                {String(filters[picker]) === option.value && <span className="grid size-7 shrink-0 place-items-center rounded-full bg-royal-600 text-white"><Check aria-hidden="true" size={16} /><span className="sr-only">Applied</span></span>}
+              </div>
+            )) : results.slice(0, visibleCount).map((entry, i) => (
+              <div key={entry.key} {...optionProps(i)}>
+                <SearchPreview entry={entry} />
+                <div className="gs-result-copy min-w-0 flex-1">
+                  <div className="flex items-start gap-2">
+                    <div className={`gs-result-title min-w-0 flex-1 text-sm font-medium leading-5 text-white sm:text-base ${entry.type !== 'folder' ? 'line-clamp-3 sm:line-clamp-2' : ''}`} title={entry.title}>{entry.title}</div>
+                    {entry.favorite && <span className="shrink-0 text-royal-200"><Heart aria-hidden="true" size={15} fill="currentColor" className="gs-favorite mt-1" /><span className="sr-only">Favorite</span></span>}
+                  </div>
+                  <div className="gs-result-path mt-1 text-xs leading-5 text-[var(--pr-muted)]">{entry.type === 'folder' ? 'Folder · ' : ''}{entry.path}</div>
+                  {entry.type !== 'folder' && <div className="gs-meta mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--pr-muted)]">
+                    <span className="pr-chip">{entry.type === 'video' ? 'Video' : 'Image'}</span>
+                    {entry.status !== 'completed' && <span className={entry.status === 'failed' ? 'gs-failed text-red-300' : 'text-royal-200'}>{entry.status === 'running' ? 'Generating' : 'Failed'}</span>}
+                    {entry.modelLabel && <span className="text-royal-200">{entry.modelLabel}</span>}
+                    {entry.createdAt > 0 && <span>{resultDate.format(entry.createdAt)}</span>}
+                    {entry.people.length > 0 && <span className="inline-flex min-w-0 items-center gap-1"><UserRound aria-hidden="true" size={13} className="shrink-0" />{entry.people.join(', ')}</span>}
+                  </div>}
+                </div>
+                <CornerDownLeft aria-hidden="true" size={16} className={`gs-enter mr-1 hidden shrink-0 text-royal-200 sm:block ${i === activeIndex ? '' : 'invisible'}`} />
+              </div>
+            ))}
+          </div>
+          {!count && <div role="status" className="gs-empty pr-empty flex min-h-44 flex-col items-center justify-center gap-2 px-4 py-6 text-center text-[var(--pr-muted)]">
+            {searching ? <Loader2 aria-hidden="true" size={26} className="text-royal-300 motion-safe:animate-spin" /> : <Search aria-hidden="true" size={26} className="text-royal-300" />}
+            <strong className="pr-title text-lg text-white">{personFilterUnavailable && peopleError ? 'Person filter unavailable' : searching ? 'Still loading…' : !picker && loadError ? 'Gallery unavailable' : 'No matches found'}</strong>
+            {!searching && <span>{personFilterUnavailable && peopleError ? 'Retry loading people or clear this filter.' : picker ? 'Try another name.' : !loadError && 'Try fewer words or clear a filter.'}</span>}
+          </div>}
+          {count > visibleCount && <button type="button" className="gs-more pr-secondary mx-auto mt-3 block min-h-11 px-5 text-sm" onClick={() => { activate(visibleCount); input.current?.focus({ preventScroll: true }); }}>Show more ({count - visibleCount})</button>}
+        </div>
+        <footer className="gs-footer flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--pr-line)] bg-royal-950/30 px-3 py-2 text-[11px] text-[var(--pr-muted)] sm:px-5 sm:py-3 sm:text-xs">
+          <span aria-live="polite" aria-atomic="true" className="tabular-nums">{count.toLocaleString()} {picker ? 'options' : 'results'}</span>
+          <span className="gs-key-hints flex items-center gap-1 [&_kbd]:rounded-md [&_kbd]:border [&_kbd]:border-white/15 [&_kbd]:bg-white/5 [&_kbd]:px-1.5 [&_kbd]:py-0.5 [&_kbd]:text-white">
+            <kbd>↑</kbd><kbd>↓</kbd><span className="sr-only sm:not-sr-only">navigate</span><kbd className="ml-1.5">↵</kbd> {picker ? 'apply' : 'open'} <kbd className="ml-1.5">esc</kbd> {picker ? 'back' : 'close'}
+          </span>
+        </footer>
+      </section>
+    </div>, document.body,
+  );
 };
 
-const SEARCH_STYLES = `
-.gs-overlay{position:fixed;inset:0;z-index:180;background:#030609aa;backdrop-filter:blur(7px);display:flex;align-items:flex-start;justify-content:center;padding:clamp(16px,10vh,100px) 20px 20px;color:#e8e9ed}
-.gs-dialog{width:760px;max-width:100%;max-height:min(780px,80dvh);display:flex;flex-direction:column;overflow:hidden;background:#15181e;border:1px solid #ffffff22;border-radius:18px;box-shadow:0 30px 100px #0009;font-size:13px}
-.gs-input-row{display:flex;align-items:center;gap:12px;padding:15px 18px;border-bottom:1px solid #ffffff0d;flex-shrink:0}
-.gs-search-icon{flex-shrink:0;color:#a8a0bf}.gs-input-row input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#fff;font-size:17px;height:30px}.gs-input-row input::placeholder{color:#727783}
-.gs-icon-button{display:grid;place-items:center;flex-shrink:0;width:32px;height:32px;border-radius:7px;color:#9398a5}.gs-icon-button:hover{background:#ffffff10;color:white}
-.gs-filters{display:flex;flex-wrap:wrap;gap:7px;padding:12px 18px;flex-shrink:0;border-bottom:1px solid #ffffff0b}
-.gs-chip{display:flex;align-items:center;gap:6px;padding:6px 9px;max-width:210px;background:#ffffff04;border:1px solid #ffffff10;border-radius:7px;color:#a5aab6;font-size:12px;line-height:18px}.gs-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gs-chip svg{flex-shrink:0}.gs-chip:hover{background:#ffffff0b;color:white}.gs-chip-on{color:#d3c2ff;background:#8b5cf61a;border-color:#a78bfa50}.gs-clear{padding:4px;color:#b5a1ed;font-size:12px}
-.gs-section-label{padding:12px 20px 8px;font-size:11px;color:#818794;display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;flex-shrink:0}.gs-loading{display:flex;align-items:center;gap:5px}.gs-loading svg{animation:gs-spin 1s linear infinite}@keyframes gs-spin{to{transform:rotate(360deg)}}
-.gs-results{overflow:auto;overscroll-behavior:contain;min-height:100px;padding:0 8px 8px;scroll-padding:8px;flex:1}.gs-option{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;cursor:pointer;border:1px solid transparent;margin:2px 0}.gs-active{background:#a78bfa12;border-color:#a78bfa27}.gs-filter-option{min-height:44px;justify-content:space-between;overflow-wrap:anywhere}.gs-result-copy{flex:1;min-width:0}.gs-result-title{font-size:14px;font-weight:500;color:#f0f0f4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gs-result-path{color:#9399a5;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.gs-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;color:#838998;font-size:10px;margin-top:5px;max-height:30px;overflow:hidden}.gs-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.gs-meta .gs-failed{color:#f89898}
-.gs-preview{position:relative;width:48px;height:44px;border-radius:8px;flex-shrink:0;display:grid;place-items:center;overflow:hidden;background:#ffffff06;color:#77808e}.gs-preview img{position:absolute;width:100%;height:100%;object-fit:cover}.gs-folder{background:#8b5cf618;color:#b8a0ee}.gs-favorite{flex-shrink:0;color:#e799bc}.gs-enter{color:#b0a1d1;opacity:0;flex-shrink:0}.gs-active .gs-enter{opacity:1}
-.gs-empty{min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;color:#727989}.gs-empty strong{color:#c2c6ce;font-weight:500}.gs-empty svg{margin-bottom:5px;color:#58516d}
-.gs-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;background:#11141a;border-top:1px solid #ffffff0c;color:#818795;font-size:11px;flex-shrink:0}.gs-key-hints{display:flex;align-items:center;gap:5px}.gs-footer kbd{background:#ffffff07;border:1px solid #ffffff10;border-radius:4px;padding:1px 4px;line-height:17px;color:#bbc0cb}.gs-more{font-size:12px;color:#b7a4e8;padding:7px;border-top:1px solid #ffffff08;flex-shrink:0}.gs-notice{display:flex;align-items:center;gap:8px;padding:9px 18px;background:#e3ab3910;color:#dfba79;font-size:12px;flex-shrink:0}.gs-notice svg{flex-shrink:0}.gs-notice span{flex:1}.gs-notice button{text-decoration:underline}
-.gs-dialog button:focus-visible,.gs-option:focus-visible{outline:2px solid #a78bfa;outline-offset:2px}.gs-chip:disabled{opacity:.5;cursor:wait}
-@media(max-width:600px){.gs-overlay{padding:12px 8px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}.gs-dialog{max-height:calc(var(--gs-height,100dvh) - 32px);border-radius:14px}.gs-input-row{padding:12px;gap:8px}.gs-input-row input{font-size:16px}.gs-filters{padding:10px 12px;gap:6px}.gs-chip{max-width:155px;min-height:34px;font-size:11px;gap:4px;padding:6px}.gs-section-label{padding-left:14px;padding-right:14px}.gs-option{gap:10px;padding:10px 8px}.gs-preview{width:40px;height:40px}.gs-enter{display:none}.gs-result-title{font-size:13px}.gs-footer{padding:10px 12px}.gs-key-hints{display:none}}
-`;
+const resultDate = new Intl.DateTimeFormat();
+const noticeStyle = 'gs-notice mb-2 flex items-center gap-2 rounded-2xl border border-amber-300/20 bg-amber-400/10 p-3 text-xs leading-5 text-amber-200 [overflow-wrap:anywhere]';
+const filterStyle = (active: boolean) => `gs-chip flex min-h-10 max-w-full items-center gap-1 rounded-full border px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:shrink-0 ${active ? 'gs-chip-on border-royal-300/50 bg-royal-600/40 text-white' : 'border-[var(--pr-line)] bg-white/5 text-royal-100 hover:bg-white/10'}`;

@@ -84,7 +84,7 @@ test('real Controls after Re-create on a video then Image tab shows a valid Reso
   const config = { ...createRecreateConfig(video, 'gemini-nano-banana-2.1'), mode: 'image' };
   const noop = () => {};
   const html = renderToStaticMarkup(React.createElement(mod.exports.Controls, { config, templates: [], onChange: noop, onGenerate: noop, onSaveTemplate: noop, onUpdateTemplate: noop, onDeleteTemplate: noop, onSelectTemplate: noop, activeRequests: 0 }));
-  const label = name => (html.match(new RegExp('aria-label="' + name + '"[^>]*>[\\s\\S]*?font-semibold[^>]*>([^<]+)<')) || [])[1];
+  const label = name => (html.match(new RegExp('aria-label="' + name + '" aria-description="([^"]+)"')) || [])[1];
   const res = label('Resolution'), ratio = label('Aspect Ratio');
   assert.ok(['1K', '2K', '4K'].includes(res), `Resolution dropdown reads: ${res}; Aspect Ratio dropdown reads: ${ratio}`);
 });

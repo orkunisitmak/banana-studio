@@ -12,24 +12,26 @@ export const PromptPreparationDetails: React.FC<{ media: GeneratedMedia }> = ({ 
   if (!preparation && media.originalPrompt == null) return null;
   const modelLabel = preparation && TEXT_MODEL_OPTIONS.find(option => option.value === preparation.model)?.label;
   return (
-    <section aria-label="Prompt preparation" data-prompt-preparation>
-      <div className="mb-2 flex items-center gap-2">
-        <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-        <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">Prompt preparation</h4>
+    <section aria-label="Prompt preparation" data-prompt-preparation className="min-w-0 space-y-3 border-t border-[var(--pr-line)] pt-4 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="flex items-center gap-2 text-sm font-medium text-gray-50">
+          <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />Prompt preparation
+        </h4>
+        {preparation && <span className="pr-chip px-2.5 py-1 text-xs">{ACTION_LABELS[preparation.action]}</span>}
       </div>
-      <div className="rounded-xl border border-gray-700/50 bg-gray-800/50 p-4">
-        {preparation ? (
-          <>
-            <div className="mb-2 text-xs font-semibold text-violet-300">{ACTION_LABELS[preparation.action]}</div>
-            <div className="break-words text-sm font-semibold text-white">{modelLabel || preparation.model}</div>
-            {modelLabel && <div className="mt-1 break-all font-mono text-xs text-gray-500">{preparation.model}</div>}
-            {preparation.reasoningEffort && <div className="mt-2 text-xs text-gray-400">Reasoning: {settingLabel(preparation.reasoningEffort)}</div>}
-            {preparation.thinkingLevel && <div className="mt-2 text-xs text-gray-400">Thinking: {settingLabel(preparation.thinkingLevel)}</div>}
-          </>
-        ) : (
-          <div className="text-sm text-gray-400">Text model: <span className="text-gray-300">Not recorded</span></div>
-        )}
-      </div>
+      <dl>
+        <dt className="pr-label">Text model:</dt>
+        <dd className="mt-1 text-sm font-medium text-gray-50">
+          {preparation ? modelLabel || preparation.model : 'Not recorded'}
+          {preparation && modelLabel && <code className="mt-0.5 block font-mono text-xs font-normal leading-5 text-gray-300">{preparation.model}</code>}
+        </dd>
+      </dl>
+      {preparation && (preparation.reasoningEffort || preparation.thinkingLevel) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-royal-200">
+          {preparation.reasoningEffort && <span>Reasoning: {settingLabel(preparation.reasoningEffort)}</span>}
+          {preparation.thinkingLevel && <span>Thinking: {settingLabel(preparation.thinkingLevel)}</span>}
+        </div>
+      )}
     </section>
   );
 };
@@ -45,45 +47,73 @@ export const ImageEditDetails: React.FC<{
   const rectangles = details.layers.length - masks;
   const tools = [masks ? `${masks} ${masks === 1 ? 'mask' : 'masks'}` : '', rectangles ? `${rectangles} ${rectangles === 1 ? 'rectangle' : 'rectangles'}` : ''].filter(Boolean).join(' · ');
   return (
-    <section aria-label="Image edit details" data-image-edit-details>
-      <div className="mb-2 flex items-center gap-2">
-        <Layers className="h-3.5 w-3.5 text-violet-400" />
-        <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">Image edit</h4>
-      </div>
-      <div className="space-y-3 rounded-xl border border-gray-700/50 bg-gray-800/50 p-4">
-        <div className="text-xs font-semibold text-gray-300">Edit source</div>
+    <section aria-label="Image edit details" data-image-edit-details className="min-w-0 space-y-3 border-t border-[var(--pr-line)] pt-4 [overflow-wrap:anywhere]">
+      <h4 className="flex items-center gap-2 text-sm font-medium text-gray-50">
+        <Layers aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />Image edit
+      </h4>
+      <figure className="space-y-2">
+        <figcaption className="flex flex-wrap items-center justify-between gap-2">
+          <span className="pr-label">Edit source</span>
+          {details.source && onOpenSource && (
+            <button type="button" aria-label="View edit source image" onClick={() => onOpenSource(details.source!.id)}
+              className="pr-secondary inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs font-medium">
+              <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />View source image
+            </button>
+          )}
+        </figcaption>
         {details.sourcePreviewUrl ? (
-          <div className="relative overflow-hidden rounded-lg border border-gray-700/50 bg-black/30">
-            <img src={details.sourcePreviewUrl} alt="Original edit source" className="block h-auto w-full" />
-            {details.layers.length > 0 && (
-              <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" role="img" aria-label={`Saved edit selection (${details.layers.length} ${details.layers.length === 1 ? 'layer' : 'layers'})`}>
-                <title>Saved edit selection</title>
-                <g fill="#a3e635" fillOpacity="0.26" stroke="#a3e635" strokeWidth="1.5">
-                  {details.layers.map(layer => layer.points ? (
-                    <polygon key={layer.id} data-edit-layer-id={layer.id} vectorEffect="non-scaling-stroke" points={layer.points.map(point => `${Number((point.x * 1000).toFixed(3))},${Number((point.y * 1000).toFixed(3))}`).join(' ')} />
-                  ) : (
-                    <rect key={layer.id} data-edit-layer-id={layer.id} vectorEffect="non-scaling-stroke" x={layer.x * 1000} y={layer.y * 1000} width={layer.width * 1000} height={layer.height * 1000} />
-                  ))}
-                </g>
-              </svg>
-            )}
+          <div className="flex justify-center overflow-hidden rounded-2xl border border-[var(--pr-line)] bg-gray-950/60">
+            <div className="relative min-w-0 max-w-full">
+              <img src={details.sourcePreviewUrl} alt="Original edit source" loading="lazy" decoding="async" className="block h-auto max-h-[min(40dvh,18rem)] w-auto max-w-full" />
+              {details.layers.length > 0 && (
+                <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" role="img" aria-label={`Saved edit selection (${details.layers.length} ${details.layers.length === 1 ? 'layer' : 'layers'})`}>
+                  <title>Saved edit selection</title>
+                  <g fill="#a3e635" fillOpacity="0.26" stroke="#a3e635" strokeWidth="1.5">
+                    {details.layers.map(layer => layer.points ? (
+                      <polygon key={layer.id} data-edit-layer-id={layer.id} vectorEffect="non-scaling-stroke" points={layer.points.map(point => `${Number((point.x * 1000).toFixed(3))},${Number((point.y * 1000).toFixed(3))}`).join(' ')} />
+                    ) : (
+                      <rect key={layer.id} data-edit-layer-id={layer.id} vectorEffect="non-scaling-stroke" x={layer.x * 1000} y={layer.y * 1000} width={layer.width * 1000} height={layer.height * 1000} />
+                    ))}
+                  </g>
+                </svg>
+              )}
+            </div>
           </div>
-        ) : <div className="rounded-lg border border-gray-700/50 bg-black/20 p-4 text-xs text-gray-500">Source preview unavailable</div>}
-        <dl className="space-y-2 text-xs">
-          <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-gray-500">Source canvas</dt><dd className="text-right text-gray-300">{details.sourceSize ? `${details.sourceSize.width} × ${details.sourceSize.height}` : 'Unavailable'}</dd></div>
-          <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-gray-500">Selection</dt><dd className="text-right text-gray-300">{details.layers.length ? `${details.layers.length} ${details.layers.length === 1 ? 'layer' : 'layers'} · ${tools}` : details.sourceReference?.editScope === 'image' ? 'Whole image' : 'Not recorded'}</dd></div>
-          {media.imageEditMarkup === true && <div className="flex items-start justify-between gap-3"><dt className="text-gray-500">Provider guidance</dt><dd className="text-right text-gray-300">Marked edit boundary</dd></div>}
-          <div className="flex items-start justify-between gap-3"><dt className="shrink-0 text-gray-500">Outside selection</dt><dd className={`flex items-center gap-1.5 text-right ${details.preservedOutsideRegion ? 'text-lime-300' : 'text-gray-400'}`}>{details.preservedOutsideRegion && <ShieldCheck className="h-3.5 w-3.5 shrink-0" />}{details.preservedOutsideRegion ? 'Preserved from source' : details.sourceReference?.editScope === 'image' ? 'Not applicable' : 'Not confirmed'}</dd></div>
-        </dl>
-        {details.layers.length > 0 && <ol aria-label="Saved edit layers" className="flex flex-wrap gap-1.5">{details.layers.map((layer, index) => <li key={layer.id} className="rounded-md border border-gray-700/50 bg-black/20 px-2 py-1 text-[10px] text-gray-400">{index + 1} · {layer.tool === 'mask' ? 'Mask' : 'Rectangle'}</li>)}</ol>}
-        {details.source && onOpenSource ? (
-          <button type="button" aria-label="View edit source image" onClick={() => onOpenSource(details.source!.id)} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/50"><ArrowLeft className="h-3.5 w-3.5" />View source image</button>
-        ) : details.sourceId ? <p className="text-[10px] text-gray-500">Source image is unavailable in this gallery</p> : null}
-      </div>
+        ) : <div className="rounded-2xl border border-[var(--pr-line)] bg-gray-900/60 p-3 text-[13px] text-gray-300">Source preview unavailable</div>}
+        {!details.source && details.sourceId && <p className="text-xs leading-5 text-gray-300">Source image is unavailable in this gallery</p>}
+      </figure>
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-3 text-[13px] leading-5 text-gray-50 [&_dd]:mt-1">
+        <div>
+          <dt className="pr-label">Source canvas</dt>
+          <dd className="tabular-nums">{details.sourceSize ? `${details.sourceSize.width} × ${details.sourceSize.height}` : 'Unavailable'}</dd>
+        </div>
+        <div>
+          <dt className="pr-label">Selection</dt>
+          <dd>{details.layers.length ? `${details.layers.length} ${details.layers.length === 1 ? 'layer' : 'layers'} · ${tools}` : details.sourceReference?.editScope === 'image' ? 'Whole image' : 'Not recorded'}</dd>
+        </div>
+        {media.imageEditMarkup === true && (
+          <div>
+            <dt className="pr-label">Provider guidance</dt>
+            <dd>Marked edit boundary</dd>
+          </div>
+        )}
+        <div>
+          <dt className="pr-label">Outside selection</dt>
+          <dd className={details.preservedOutsideRegion ? 'flex items-start gap-1.5 text-emerald-300' : undefined}>
+            {details.preservedOutsideRegion && <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
+            {details.preservedOutsideRegion ? 'Preserved from source' : details.sourceReference?.editScope === 'image' ? 'Not applicable' : 'Not confirmed'}
+          </dd>
+        </div>
+      </dl>
+      {details.layers.length > 0 && (
+        <ol aria-label="Saved edit layers" className="flex flex-wrap gap-1.5">
+          {details.layers.map((layer, index) => <li key={layer.id} className="pr-chip px-2.5 py-1 text-xs tabular-nums">{index + 1} · {layer.tool === 'mask' ? 'Mask' : 'Rectangle'}</li>)}
+        </ol>
+      )}
       {details.originalRequest && (
-        <div className="mt-4">
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-500">Original edit request</h4>
-          <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-gray-700/50 bg-gray-800/50 p-4 text-sm leading-relaxed text-gray-300">{details.originalRequest}</div>
+        <div className="space-y-2">
+          <h4 className="pr-label">Original edit request</h4>
+          <div tabIndex={0} role="region" aria-label="Original edit request" className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-[var(--pr-line)] bg-gray-900/60 p-3 text-sm leading-relaxed text-gray-100">{details.originalRequest}</div>
         </div>
       )}
     </section>

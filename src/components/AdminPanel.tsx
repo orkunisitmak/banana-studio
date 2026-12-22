@@ -162,9 +162,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
   useEffect(() => {
     const element = dialog.current;
     if (!isOpen || !element) return;
+    const opener = document.activeElement;
     element.showModal();
     element.querySelector<HTMLElement>('#admin-dashboard-title')?.focus({ preventScroll: true });
-    return () => element.close();
+    // React has already removed the dialog, so the browser cannot restore focus itself.
+    return () => {
+      element.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -184,106 +189,126 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
     }
   };
 
-  const iconButton = 'inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-white/5 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400';
+  const iconButton = 'pr-icon inline-flex size-11 shrink-0 items-center justify-center disabled:opacity-50';
   const loading = loadsAdminData && isLoading;
 
   return (
     <dialog ref={dialog} role="dialog" aria-modal="true" aria-labelledby="admin-dashboard-title"
       onCancel={event => { event.preventDefault(); onClose(); }}
-      className="fixed inset-0 m-auto h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 bg-[#12171e] p-0 text-gray-100 backdrop:bg-black/75 backdrop:backdrop-blur-sm md:h-[min(800px,90dvh)] md:w-[min(1040px,94vw)] md:rounded-2xl md:border md:border-white/10 md:shadow-2xl">
-      <div className="flex h-full min-w-0 flex-col md:flex-row">
-        <div className="shrink-0 border-b border-white/10 bg-[#10141a] pt-[env(safe-area-inset-top)] md:flex md:w-48 md:flex-col md:border-b-0 md:border-r md:pt-0">
-          <div className="flex items-center justify-between gap-2 px-4 py-1.5 md:px-5 md:pb-7 md:pt-7">
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-lime-300 text-gray-950"><ShieldCheck aria-hidden="true" className="size-[18px]" /></span>
-              <div>
-                <span className="hidden text-xs font-medium text-gray-400 md:block">Banana</span>
-                <h2 id="admin-dashboard-title" tabIndex={-1} className="whitespace-nowrap rounded text-sm font-semibold focus-visible:outline-lime-300">Admin dashboard</h2>
-              </div>
+      className="pr-shell fixed inset-0 m-auto h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 p-0 [color-scheme:dark] [overflow-wrap:anywhere] backdrop:bg-royal-950/80 md:h-[min(900px,92dvh)] md:w-[min(1120px,94vw)] md:rounded-[var(--pr-radius)] md:border md:border-[var(--pr-line)] md:shadow-2xl">
+      <div className="flex h-full min-w-0 flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div className="sticky top-0 z-10 grid max-h-[55dvh] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 overflow-y-auto overscroll-contain border-b border-[var(--pr-line)] bg-royal-950/25 px-3 pb-3 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:py-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full border border-royal-300/30 bg-royal-500/20 text-royal-200">
+              <ShieldCheck aria-hidden="true" className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <span className="pr-label hidden md:block">Banana</span>
+              <h2 id="admin-dashboard-title" tabIndex={-1} className="pr-title rounded text-lg focus-visible:outline-[var(--pr-focus)]">Admin dashboard</h2>
             </div>
-            <button type="button" aria-label="Close admin dashboard" onClick={onClose} className={iconButton + ' md:hidden'}><X className="size-[18px]" /></button>
           </div>
-          <nav aria-label="Admin sections" className="flex gap-1 px-2 pb-2 md:flex-col md:px-3">
+          <nav aria-label="Admin sections" className="col-span-full row-start-2 flex min-w-0 flex-wrap gap-0.5 rounded-[1.75rem] border border-[var(--pr-line)] border-t-white/35 bg-gradient-to-br from-white/10 via-royal-950/40 to-royal-400/10 p-1 shadow-inner sm:justify-self-center lg:col-span-1 lg:col-start-2 lg:row-start-1">
             {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={activeTab === id}
-              onClick={() => onTabChange(id)} className={`flex min-h-11 flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg px-1 text-sm font-medium sm:px-3 md:justify-start ${activeTab === id ? 'bg-white/[.09] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
-              <Icon className={`hidden size-4 sm:block ${activeTab === id ? 'text-lime-300' : ''}`} aria-hidden="true" />{label}
+              onClick={() => onTabChange(id)} className={`inline-flex min-h-11 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-full px-1.5 text-xs font-medium min-[380px]:px-2 min-[380px]:text-sm sm:px-4 ${activeTab === id ? 'pr-primary' : 'text-[var(--pr-muted)] hover:bg-white/10 hover:text-white'}`}>
+              <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />{label}
             </button>)}
           </nav>
-          <button type="button" onClick={onClose} className="mx-3 mb-3 mt-auto hidden min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-gray-400 hover:bg-white/5 hover:text-white md:flex" aria-label="Close admin dashboard">
-            <X className="size-4" />Close
+          <button type="button" aria-label="Close admin dashboard" title="Close" onClick={onClose} className={iconButton + ' col-start-2 row-start-1 justify-self-end lg:col-start-3'}>
+            <X aria-hidden="true" className="size-5" />
           </button>
         </div>
 
-        <div key={activeTab} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:px-7 md:p-8">
-          <header className="mb-5 flex flex-wrap items-center gap-1.5">
-            <h3 className={`mr-auto text-xl font-semibold tracking-tight sm:text-3xl ${activeTab === 'usage' ? 'max-[379px]:basis-full' : ''}`}>
+        <div key={activeTab} role="region" aria-labelledby="admin-section-title" tabIndex={0}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain scroll-py-4 px-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4 focus-visible:-outline-offset-2 sm:px-6 sm:pt-6 lg:px-8">
+          <header className="mb-[var(--pr-gap)] flex flex-wrap items-center gap-2.5">
+            <h3 id="admin-section-title" className="pr-title min-w-0 flex-1 text-2xl sm:text-3xl">
               {sections.find(section => section.id === activeTab)?.title}
             </h3>
-            {activeTab === 'usage' && <AdminUsageFilter period={usagePeriod} range={usageRange} onChange={setUsagePeriod} />}
             {activeTab !== 'ai' && <button type="button" aria-label={activeTab === 'settings' ? 'Refresh monthly spending' : 'Refresh admin data'} title="Refresh" onClick={loadData} disabled={loading} className={iconButton}>
               <RefreshCw aria-hidden="true" className={`size-4 ${loading ? 'motion-safe:animate-spin' : ''}`} />
             </button>}
+            {activeTab === 'usage' && <AdminUsageFilter period={usagePeriod} range={usageRange} onChange={setUsagePeriod} />}
           </header>
 
-          {loading ? <p role="status" className="flex items-center gap-2 py-10 text-sm text-gray-400"><Loader2 className="size-4 motion-safe:animate-spin" />Loading {activeTab === 'usage' ? 'usage' : 'members'}…</p>
-          : activeTab === 'usage' ? usageError ? <div role="alert" className="py-5 text-sm text-amber-200">{usageError}<button onClick={loadData} className="ml-3 min-h-11 underline">Retry usage</button></div>
-          : <>
+          {loading ? <p role="status" className="pr-empty flex min-h-40 items-center justify-center gap-2 p-5 text-sm text-[var(--pr-muted)]">
+            <Loader2 aria-hidden="true" className="size-5 shrink-0 text-royal-300 motion-safe:animate-spin" />Loading {activeTab === 'usage' ? 'usage' : 'members'}…
+          </p> : activeTab === 'usage' ? usageError ? <div role="alert" className="pr-panel flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-amber-200">
+            <span className="min-w-0">{usageError}</span>
+            <button type="button" onClick={loadData} className="pr-secondary min-h-11 px-4">Retry usage</button>
+          </div> : <div className="grid grid-cols-1 gap-[var(--pr-gap)]">
             <AdminSpendOverview users={userSummaries} />
-            <details className="group/report mb-6 border-b border-white/10">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-sm text-gray-300 hover:text-white [&::-webkit-details-marker]:hidden">
-                Provider billing <ChevronDown className="size-4 text-gray-400 group-open/report:rotate-180" />
+            <details className="pr-panel group/report min-w-0 px-3 sm:px-5">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 text-sm font-medium hover:text-royal-200 [&::-webkit-details-marker]:hidden">
+                <BarChart3 aria-hidden="true" className="size-4 shrink-0 text-royal-300" />Provider billing
+                <ChevronDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-[var(--pr-muted)] group-open/report:rotate-180" />
               </summary>
               <AdminProviderUsage usage={providerUsage} />
             </details>
-            <section aria-labelledby="admin-members-title">
-              <h4 id="admin-members-title" className="mb-3 text-lg font-semibold tracking-tight">Usage by member</h4>
-              {userSummaries.length === 0 ? <p className="py-5 text-sm text-gray-400">No authorized members yet.</p> : <>
-                {userSummaries.every(user => user.total_requests === 0) && <p role="status" className="mb-3 text-sm text-gray-400">No usage logged in this time range.</p>}
-                <div className="divide-y divide-white/[.07]">
-                  <div aria-hidden="true" className={memberGrid + ' min-h-8 border-y border-white/10 text-xs text-gray-400'}>
+            <section aria-labelledby="admin-members-title" className="pr-panel min-w-0 px-3 py-4 sm:px-5">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <h4 id="admin-members-title" className="pr-title text-lg">Usage by member</h4>
+                <span className="pr-chip px-2.5 py-1 text-xs tabular-nums">{userSummaries.length.toLocaleString()}</span>
+              </div>
+              {userSummaries.length === 0 ? <p className="pr-empty p-5 text-center text-sm text-[var(--pr-muted)]">No authorized members yet.</p> : <>
+                {userSummaries.every(user => user.total_requests === 0) && <p role="status" className="mb-3 rounded-2xl bg-royal-400/10 px-3 py-2.5 text-sm text-royal-200">No usage logged in this time range.</p>}
+                <div className="divide-y divide-[var(--pr-line)]">
+                  <div aria-hidden="true" className={memberGrid + ' hidden min-h-9 text-xs text-[var(--pr-muted)] sm:grid'}>
                     <span>Member</span><span className="text-right">Requests</span><span className="text-right">Spend</span>
                   </div>
                   {userSummaries.map(user => <MemberUsage key={user.user_id} user={user} onViewGallery={onViewUserGallery} />)}
                 </div>
               </>}
             </section>
-          </> : activeTab === 'access' ? <>
-            <div className="mb-6">
-              <label htmlFor="admin-email" className="mb-2 block text-sm text-gray-300">Grant access by email</label>
-              <div className="flex gap-2">
+          </div> : activeTab === 'access' ? <div className="grid grid-cols-1 items-start gap-[var(--pr-gap)] lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+            <div className="pr-panel min-w-0 p-4 sm:p-5">
+              <label htmlFor="admin-email" className="pr-title mb-3 block text-lg">Grant access by email</label>
+              <div className="flex flex-col gap-2 min-[380px]:flex-row">
                 <input id="admin-email" type="email" aria-label="Email to authorize" required autoCapitalize="none" autoCorrect="off" value={newEmail}
                   onKeyDown={submitOnEnter(handleAddEmail)}
                   onChange={event => { setNewEmail(event.target.value); setAccessError(null); }} placeholder="name@example.com"
-                  className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-black/15 px-3 text-base text-white placeholder:text-gray-500 focus:outline-violet-400 sm:text-sm" />
-                <button type="button" onClick={handleAddEmail} disabled={isAddingEmail || !newEmail.trim()} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-lime-300 px-3 text-sm font-semibold text-gray-950 hover:bg-lime-200 disabled:opacity-40">
-                  {isAddingEmail ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Plus className="size-4" />}Add
+                  className="pr-field min-h-11 min-w-0 px-3 text-base min-[380px]:flex-1 sm:text-sm" />
+                <button type="button" onClick={handleAddEmail} disabled={isAddingEmail || !newEmail.trim()} className="pr-primary inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 px-4 text-sm font-semibold disabled:opacity-50">
+                  {isAddingEmail ? <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <Plus aria-hidden="true" className="size-4" />}Add
                 </button>
               </div>
+              {accessError && <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm text-amber-200">
+                <span className="min-w-0">{accessError}</span>
+                <button type="button" onClick={loadData} className="pr-secondary min-h-11 px-4">Refresh list</button>
+              </div>}
             </div>
-            {accessError && <p role="alert" className="mb-3 text-sm text-amber-200">{accessError} <button type="button" onClick={loadData} className="underline">Refresh list</button></p>}
-            <h4 className="mb-2 text-base font-semibold">Authorized emails</h4>
-            {authorizedEmails.length === 0 && !accessError ? <p className="py-5 text-sm text-gray-400">No authorized emails yet.</p> :
-              <ul className="divide-y divide-white/[.07] border-y border-white/10">{authorizedEmails.map(entry => <li key={entry.id} className="flex min-h-14 items-center justify-between gap-3">
-                <div className="min-w-0 break-all text-sm">
-                  {entry.email}{!entry.is_active && <span className="ml-2 text-xs text-amber-300">Inactive</span>}
-                  <p className="text-xs text-gray-400">Added {new Date(entry.created_at).toLocaleDateString()}</p>
-                </div>
-                <button type="button" aria-label={`Remove access for ${entry.email}`} title="Remove access" disabled={removingId === entry.id}
-                  onClick={() => handleRemoveEmail(entry)} className={iconButton + ' hover:text-red-300'}>
-                  {removingId === entry.id ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Trash2 className="size-4" />}
-                </button>
-              </li>)}</ul>}
-          </> : activeTab === 'ai' ? <div className="max-w-2xl">
+            <section aria-labelledby="admin-emails-title" className="pr-panel min-w-0 p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <h4 id="admin-emails-title" className="pr-title text-lg">Authorized emails</h4>
+                {!accessError && <span className="pr-chip px-2.5 py-1 text-xs tabular-nums">{authorizedEmails.length.toLocaleString()}</span>}
+              </div>
+              {authorizedEmails.length === 0 && !accessError ? <p className="pr-empty p-5 text-center text-sm text-[var(--pr-muted)]">No authorized emails yet.</p> :
+                <ul className="divide-y divide-[var(--pr-line)]">{authorizedEmails.map(entry => <li key={entry.id} className="flex min-h-16 items-center justify-between gap-3 py-2">
+                  <div className="min-w-0 text-sm">
+                    {entry.email}{!entry.is_active && <span className="ml-2 inline-block rounded-full bg-amber-400/10 px-2 py-0.5 text-xs text-amber-200">Inactive</span>}
+                    <p className="mt-1 text-xs text-[var(--pr-muted)]">Added {new Date(entry.created_at).toLocaleDateString()}</p>
+                  </div>
+                  <button type="button" aria-label={`Remove access for ${entry.email}`} title="Remove access" disabled={removingId === entry.id}
+                    onClick={() => handleRemoveEmail(entry)} className={iconButton + ' hover:border-red-300/40 hover:bg-red-500/10 hover:text-red-200'}>
+                    {removingId === entry.id ? <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <Trash2 aria-hidden="true" className="size-4" />}
+                  </button>
+                </li>)}</ul>}
+            </section>
+          </div> : activeTab === 'ai' ? <div className="grid min-w-0 grid-cols-1 gap-[var(--pr-gap)]">
             <TextModelSettings />
             <ProviderRoutingSettings />
-          </div> : <div className="max-w-2xl">
+          </div> : <div className="grid min-w-0 grid-cols-1 gap-[var(--pr-gap)]">
             <SpendingLimitSettings admin refreshKey={refreshVersion} />
             <AdminPricing />
-            <details className="group/reset border-t border-white/10">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-sm font-medium text-gray-300 [&::-webkit-details-marker]:hidden">Usage history<ChevronDown className="size-4 group-open/reset:rotate-180" /></summary>
-              <p className="mb-3 text-sm text-gray-400">Clear all app usage logs across all dates. Provider billing history is kept.</p>
-              <button disabled={isResetting} onClick={resetLogs} className="min-h-11 rounded-lg border border-red-400/30 px-3 text-sm text-red-300 hover:bg-red-400/10">{isResetting ? 'Resetting…' : 'Reset all usage logs'}</button>
-              {resetMessage && <p role="status" className="mt-2 text-sm text-gray-300">{resetMessage}</p>}
+            <details className="pr-panel group/reset min-w-0 px-4 sm:px-5">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+                <Trash2 aria-hidden="true" className="size-4 shrink-0 text-red-300" />Usage history
+                <ChevronDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-[var(--pr-muted)] group-open/reset:rotate-180" />
+              </summary>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-300/20 bg-red-500/5 p-3 sm:p-4">
+                <p className="min-w-0 flex-[1_1_20rem] text-sm leading-relaxed text-[var(--pr-muted)]">Clear all app usage logs across all dates. Provider billing history is kept.</p>
+                <button type="button" disabled={isResetting} onClick={resetLogs} className="min-h-11 rounded-full border border-red-300/40 bg-red-500/10 px-4 text-sm font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-50">{isResetting ? 'Resetting…' : 'Reset all usage logs'}</button>
+                {resetMessage && <p role="status" className="w-full text-sm">{resetMessage}</p>}
+              </div>
             </details>
           </div>}
         </div>
@@ -292,8 +317,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
   );
 };
 
-// All member rows share the same grid so costs stay aligned at phone widths.
-const memberGrid = 'grid grid-cols-[minmax(0,1fr)_3.75rem_5rem_1rem] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_6.5rem_1rem] sm:gap-4';
+// At phone widths the name gets its own line above the two labeled metrics.
+const memberGrid = 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_7rem_8rem_1rem] sm:gap-x-4';
 
 const MemberUsage: React.FC<{ user: AdminUserSummary; onViewGallery: (user: AdminUserSummary) => void }> = ({ user, onViewGallery }) => {
   const [expanded, setExpanded] = useState(false);
@@ -301,20 +326,20 @@ const MemberUsage: React.FC<{ user: AdminUserSummary; onViewGallery: (user: Admi
   const rows = user.model_usage || [];
   const { total_requests: requests, unknown_cost_requests: unknown } = user;
   return <details className="group/member" onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary className={memberGrid + ' min-h-14 cursor-pointer list-none py-2 text-sm hover:bg-white/[.025] [&::-webkit-details-marker]:hidden'}>
-      <span className="flex min-w-0 items-center gap-2.5">
-        {user.avatar_url ? <img className="hidden size-8 shrink-0 rounded-full object-cover sm:block" src={user.avatar_url} alt="" /> :
-          <span aria-hidden="true" className="hidden size-8 shrink-0 place-items-center rounded-full bg-violet-400/10 text-xs font-semibold text-violet-200 sm:grid">{name.slice(0, 1).toUpperCase()}</span>}
-        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{name}</span>
+    <summary className={memberGrid + ' grid min-h-16 cursor-pointer list-none rounded-xl py-3 text-sm hover:bg-royal-300/5 [&::-webkit-details-marker]:hidden'}>
+      <span className="col-span-2 flex min-w-0 items-center gap-2.5 sm:col-span-1">
+        {user.avatar_url ? <img className="size-8 shrink-0 rounded-full object-cover ring-1 ring-royal-300/30" src={user.avatar_url} alt="" /> :
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-royal-400/15 text-xs font-semibold text-royal-200 ring-1 ring-royal-300/20">{name.slice(0, 1).toUpperCase()}</span>}
+        <span className="min-w-0 font-medium">{name}</span>
       </span>
-      <span className="break-words text-right tabular-nums text-gray-400"><span className="sr-only">Requests </span>{requests.toLocaleString()}</span>
-      <span className="break-words text-right text-xs tabular-nums sm:text-sm"><span className="sr-only">Logged spend </span>{unknown > 0 && unknown < requests && <span className="text-amber-200" title="Some requests have no recorded cost"><span aria-hidden="true">≥</span><span className="sr-only">At least </span></span>}{requests > 0 && unknown === requests ? 'Unpriced' : formatUsageUsd(user.total_cost)}</span>
-      <ChevronDown aria-hidden="true" className="size-4 text-gray-400 group-open/member:rotate-180" />
+      <span className="min-w-0 tabular-nums sm:text-right"><span className="block text-xs text-[var(--pr-muted)] sm:sr-only">Requests </span>{requests.toLocaleString()}</span>
+      <span className="min-w-0 tabular-nums sm:text-right"><span className="block text-xs text-[var(--pr-muted)] sm:sr-only">Logged spend </span>{unknown > 0 && unknown < requests && <span className="text-amber-200" title="Some requests have no recorded cost"><span aria-hidden="true">≥</span><span className="sr-only">At least </span></span>}{requests > 0 && unknown === requests ? 'Unpriced' : formatUsageUsd(user.total_cost)}</span>
+      <ChevronDown aria-hidden="true" className="col-start-3 row-start-1 size-4 text-[var(--pr-muted)] group-open/member:rotate-180 sm:col-start-4" />
     </summary>
-    {expanded && <div className="mb-3 rounded-lg bg-black/20 px-3 py-3 sm:px-4">
+    {expanded && <div className="mb-3 min-w-0 rounded-2xl border border-[var(--pr-line)] bg-royal-950/40 p-2.5 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        {user.display_name && <span className="break-all text-xs text-gray-400">{user.email}</span>}
-        <button type="button" aria-label={`Open ${name}'s gallery`} onClick={() => onViewGallery(user)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-lime-300">Open gallery <ExternalLink className="size-3.5" /></button>
+        {user.display_name && <span className="min-w-0 text-xs text-[var(--pr-muted)]">{user.email}</span>}
+        <button type="button" aria-label={`Open ${name}'s gallery`} onClick={() => onViewGallery(user)} className="pr-secondary ml-auto inline-flex min-h-11 items-center justify-center gap-2 px-4 text-sm font-medium">Open gallery <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" /></button>
       </div>
       <AdminModelUsage rows={rows} label={`${name} model usage`} />
     </div>}
@@ -327,56 +352,51 @@ function AdminPricing() {
     rate: getEvoLinkVideoPricing('seedance-2.5', quality),
   }));
 
-  return <>
-    <div className="mb-6">
-      <div className="flex items-center gap-2 mb-1">
-        <Video className="w-4 h-4 text-amber-400" />
-        <h3 className="text-sm font-semibold text-white">Seedance 2.5 Relaxed Pricing</h3>
-      </div>
-      <p className="text-xs text-gray-500 mb-4">
+  const rateRow = 'grid grid-cols-[minmax(0,0.75fr)_repeat(2,minmax(0,1fr))] gap-2 px-2.5 py-3 text-xs sm:px-4';
+  return <div className="grid grid-cols-1 gap-[var(--pr-gap)] lg:grid-cols-2">
+    <section className="pr-panel min-w-0 p-3 sm:p-5">
+      <h4 className="pr-title flex items-center gap-2 text-lg">
+        <Video aria-hidden="true" className="size-4 shrink-0 text-royal-300" />Seedance 2.5 Relaxed Pricing
+      </h4>
+      <p className="mb-4 mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
         Includes EvoLink’s 10% relaxed-channel surcharge for content_filter:false. Provider safety and input-review policies still apply; real-person editing is not guaranteed. Accepted tasks replace estimates with provider-reserved credits.
       </p>
-
-      <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900/40">
-        <div className="grid grid-cols-[0.65fr_1fr_1fr] sm:grid-cols-3 gap-2 border-b border-gray-800 px-3 sm:px-4 py-2 text-xs font-medium text-gray-400">
+      <div className="divide-y divide-[var(--pr-line)] rounded-2xl border border-[var(--pr-line)] bg-royal-950/40">
+        <div className={rateRow + ' font-medium text-royal-200'}>
           <span>Quality</span>
           <span>Generate</span>
           <span>Video input</span>
         </div>
         {seedance25Rates.map(({ quality, rate }) => (
-          <div key={quality} className="grid grid-cols-[0.65fr_1fr_1fr] sm:grid-cols-3 gap-2 border-b border-gray-800/60 px-3 sm:px-4 py-3 text-xs last:border-b-0">
-            <span className="font-semibold text-white">{quality}</span>
-            <span className="text-gray-300">${rate.noVideoInput.toFixed(3)}/s · {rate.credits.noVideoInput.toFixed(2)} cr</span>
-            <span className="text-gray-300">${rate.withVideoInput.toFixed(3)}/s · {rate.credits.withVideoInput.toFixed(2)} cr</span>
+          <div key={quality} className={rateRow + ' tabular-nums'}>
+            <span className="font-semibold">{quality}</span>
+            <span>${rate.noVideoInput.toFixed(3)}/s · {rate.credits.noVideoInput.toFixed(2)} cr</span>
+            <span>${rate.withVideoInput.toFixed(3)}/s · {rate.credits.withVideoInput.toFixed(2)} cr</span>
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[10px] leading-relaxed text-gray-500">
+      <p className="mt-3 text-xs leading-relaxed text-[var(--pr-muted)]">
         Video-reference, Edit, and Extend billing: (max total input seconds, output seconds) + output seconds.
       </p>
-    </div>
-
-    <div className="mb-6">
-      <div className="flex items-center gap-2 mb-1">
-        <Video className="w-4 h-4 text-cyan-400" />
-        <h3 className="text-sm font-semibold text-white">MiniMax H3 fal.ai Pricing</h3>
-      </div>
-      <p className="text-xs text-gray-500 mb-4">
+    </section>
+    <section className="pr-panel min-w-0 p-3 sm:p-5">
+      <h4 className="pr-title flex items-center gap-2 text-lg">
+        <Video aria-hidden="true" className="size-4 shrink-0 text-royal-300" />MiniMax H3 fal.ai Pricing
+      </h4>
+      <p className="mb-4 mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
         Published regular output rates by action; promotions may reduce actual charges. Reference processing may add cost. Lip Sync over 15s has a 1.2× output multiplier. Actual provider billing takes precedence.
       </p>
-      <p className="mb-2 text-xs font-semibold text-cyan-300">
-        H3 Max regular output rates
-      </p>
-      <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900/40">
+      <p className="mb-2 text-xs font-semibold text-royal-200">H3 Max regular output rates</p>
+      <div className="divide-y divide-[var(--pr-line)] rounded-2xl border border-[var(--pr-line)] bg-royal-950/40">
         {H3_MAX_MODE_OPTIONS.map(({value, label}) => (
-          <div key={value} className="border-b border-gray-800/60 px-4 py-3 text-xs last:border-b-0">
-            <span className="font-semibold text-white">{label}</span>
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-gray-300">
+          <div key={value} className="px-3 py-3 text-xs sm:px-4">
+            <span className="font-semibold">{label}</span>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 tabular-nums text-[var(--pr-muted)]">
               {Object.entries(H3_MAX_OUTPUT_RATES[value]).map(([quality, rate]) => <span key={quality}>{quality} · ${rate.toFixed(3)}/s</span>)}
             </div>
           </div>
         ))}
       </div>
-    </div>
-  </>;
+    </section>
+  </div>;
 }

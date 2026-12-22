@@ -160,85 +160,97 @@ export function ImageCompareDialog({ images, onClose, onToggleFavorite, isReadOn
     else return;
     handled();
   };
-  const imageLabel = (media: GeneratedMedia) => <>
-    <button type="button" className="cmp-image-target" aria-label={`Adjust image ${number(media.id)}`} aria-pressed={targetId === media.id}
-      title="Select this image for zoom, pan and keyboard shortcuts" onClick={() => activate(media.id)}>Image {number(media.id)}</button>
-    {!zoomState.synced && <span className="cmp-image-zoom">{viewportFor(media.id).zoom.toFixed(1)}×</span>}
-  </>;
-  const imageActions = (media: GeneratedMedia) => <div className="cmp-image-actions">
-    {!isReadOnly && onToggleFavorite && <button type="button" className="cmp-btn cmp-icon" aria-label={`Favorite image ${number(media.id)}`} aria-pressed={!!media.isFavorite} onClick={() => onToggleFavorite(media)}><Heart style={{ fill: media.isFavorite ? 'currentColor' : 'none' }} /></button>}
-    <button type="button" className="cmp-btn cmp-icon" aria-label={`Information for image ${number(media.id)}`} onClick={event => openInfo(media.id, event.currentTarget)}><Info /></button>
-  </div>;
   const roleBadge = (id: string) => id === pair[0] ? <span className="cmp-badge">A</span> : id === pair[1] ? <span className="cmp-badge cmp-badge-b">B</span> : null;
+  const imageTools = (media: GeneratedMedia) => {
+    const index = number(media.id);
+    return <div className="cmp-card-head" data-active={!zoomState.synced && targetId === media.id}>
+      <button type="button" className="cmp-image-target" aria-label={`Adjust image ${index}`} aria-pressed={targetId === media.id}
+        title="Select this image for zoom, pan and keyboard shortcuts" onClick={() => activate(media.id)}>
+        {roleBadge(media.id)}
+        <span className="cmp-image-name"><span><span className="cmp-image-word">Image </span>{index}</span>
+          {!zoomState.synced && <span className="cmp-image-zoom">{viewportFor(media.id).zoom.toFixed(1)}×</span>}
+        </span>
+      </button>
+      <div className="cmp-image-actions">
+        {!isReadOnly && onToggleFavorite && <button type="button" className="cmp-btn cmp-icon" aria-label={`Favorite image ${index}`} title={`Favorite image ${index}`} aria-pressed={!!media.isFavorite} onClick={() => onToggleFavorite(media)}><Heart style={{ fill: media.isFavorite ? 'currentColor' : 'none' }} /></button>}
+        <button type="button" className="cmp-btn cmp-icon" aria-label={`Information for image ${index}`} title={`Information for image ${index}`} aria-expanded={infoId === media.id} onClick={event => openInfo(media.id, event.currentTarget)}><Info /></button>
+      </div>
+    </div>;
+  };
   const infoMedia = images.find(item => item.id === infoId);
   const info = details?.id === infoId ? details : infoMedia;
   const infoDimensions = infoId ? dimensions[infoId] : undefined;
   const ratio = a ? getGalleryAspectRatio(a, dimensions[a.id] ? dimensions[a.id].width / dimensions[a.id].height : undefined) : 1;
   if (!a || !b) return null;
-  return createPortal(<div ref={dialog} className="cmp" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+  return createPortal(<div ref={dialog} className="cmp pr-shell" role="dialog" aria-modal="true" aria-labelledby="compare-title">
     <style>{imageCompareStyles}</style>
     <header className="cmp-header">
-      <div className="cmp-title"><span className="cmp-logo"><Columns2 /></span><div><strong id="compare-title">Compare images</strong><div className="cmp-muted">{images.length} images selected</div></div></div>
-      <div className="cmp-controls">
-        <div className="cmp-tabs" role="group" aria-label="Comparison view">
-          <button type="button" className="cmp-btn" aria-pressed={view === 'gallery'} title="Gallery (1)" aria-keyshortcuts="1" onClick={() => setView('gallery')}><Grid2X2 /> Gallery</button>
-          <button type="button" className="cmp-btn" aria-pressed={view === 'slider'} title="Slider (2)" aria-keyshortcuts="2" onClick={() => setView('slider')}><SlidersHorizontal /> Slider</button>
-        </div>
-        <div className="cmp-controls cmp-zoom-controls" role="group" aria-label={zoomState.synced ? 'Synchronized zoom' : `Zoom image ${number(targetId)}`}>
-          <button type="button" className="cmp-btn cmp-sync" aria-label="Sync zoom and pan" aria-pressed={zoomState.synced} aria-keyshortcuts="L" title="Toggle sync (L). Turning sync on aligns all images to the active image." onClick={toggleSync}>{zoomState.synced ? <Link /> : <Unlink />}{zoomState.synced ? 'Sync' : 'Independent'}</button>
-          <button type="button" className="cmp-btn cmp-icon" aria-label="Zoom out" title="Zoom out (−)" aria-keyshortcuts="-" disabled={viewport.zoom <= 1} onClick={() => setViewport(value => zoomViewport(value, value.zoom / 1.25))}><Minus /></button>
-          <output className="cmp-zoom" aria-label="Zoom level">{viewport.zoom.toFixed(1)}×</output>
-          <button type="button" className="cmp-btn cmp-icon" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="+" disabled={viewport.zoom >= 8} onClick={() => setViewport(value => zoomViewport(value, value.zoom * 1.25))}><Plus /></button>
-          <button type="button" className="cmp-btn" title={zoomState.synced ? 'Fit all images (0)' : 'Fit active image (0). Shift+0 fits all images.'} aria-keyshortcuts="0" onClick={() => setViewport(FIT_VIEWPORT)}><Maximize /> Fit</button>
-        </div>
+      <div className="cmp-title"><Columns2 aria-hidden="true" /><strong id="compare-title" className="pr-title">Compare images</strong><sup>{images.length}<span className="cmp-sr"> images selected</span></sup></div>
+      <div className="cmp-tabs" role="group" aria-label="Comparison view">
+        <button type="button" className="cmp-btn" aria-pressed={view === 'gallery'} title="Gallery (1)" aria-keyshortcuts="1" onClick={() => setView('gallery')}><Grid2X2 /> Gallery</button>
+        <button type="button" className="cmp-btn" aria-pressed={view === 'slider'} title="Slider (2)" aria-keyshortcuts="2" onClick={() => setView('slider')}><SlidersHorizontal /> Slider</button>
       </div>
-      <button type="button" className="cmp-btn cmp-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" aria-keyshortcuts="Shift+/" aria-expanded={shortcutsOpen} onClick={toggleShortcuts}><Keyboard /></button>
-      <button ref={closeButton} type="button" className="cmp-btn cmp-icon cmp-close" aria-label="Close comparison" title="Close comparison (Esc)" onClick={() => onClose()}><X /></button>
+      <div className="cmp-controls cmp-header-actions">
+        <button type="button" className="cmp-btn cmp-icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" aria-keyshortcuts="Shift+/" aria-expanded={shortcutsOpen} onClick={toggleShortcuts}><Keyboard /></button>
+        <button ref={closeButton} type="button" className="cmp-btn cmp-icon cmp-close" aria-label="Close comparison" title="Close comparison (Esc)" onClick={() => onClose()}><X /></button>
+      </div>
     </header>
     <div className="cmp-subbar">
       {view === 'gallery' ? <div className="cmp-tabs" role="group" aria-label="Gallery layout">
-        <button type="button" className="cmp-btn" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>Grid</button>
-        <button type="button" className="cmp-btn" aria-pressed={layout === 'strip'} onClick={() => setLayout('strip')}>Strip</button>
-      </div> : <div className="cmp-controls">
-        <span className="cmp-muted">Reference A · Image {number(a.id)}</span>
-        <button type="button" className="cmp-btn cmp-icon" aria-label="Previous candidate" disabled={images.length < 3} onClick={() => navigate(-1)}><ChevronLeft /></button>
-        <span className="cmp-muted" aria-live="polite">B · Image {number(b.id)}</span>
-        <button type="button" className="cmp-btn cmp-icon" aria-label="Next candidate" disabled={images.length < 3} onClick={() => navigate(1)}><ChevronRight /></button>
+        <button type="button" className="cmp-btn" aria-pressed={layout === 'grid'} title="Grid (G)" onClick={() => setLayout('grid')}>Grid</button>
+        <button type="button" className="cmp-btn" aria-pressed={layout === 'strip'} title="Strip (G)" onClick={() => setLayout('strip')}>Strip</button>
+      </div> : <div className="cmp-controls cmp-stepper">
+        <span className="cmp-muted cmp-reference">Reference A · Image {number(a.id)}</span>
+        <button type="button" className="cmp-btn cmp-icon" aria-label="Previous candidate" title="Previous candidate (←)" disabled={images.length < 3} onClick={() => navigate(-1)}><ChevronLeft /></button>
+        <span aria-live="polite">B<span className="cmp-candidate-word"> · Image</span> {number(b.id)}</span>
+        <button type="button" className="cmp-btn cmp-icon" aria-label="Next candidate" title="Next candidate (→)" disabled={images.length < 3} onClick={() => navigate(1)}><ChevronRight /></button>
       </div>}
-      {!zoomState.synced && <span className="cmp-active-label" role="status">Adjusting Image {number(targetId)} · Select an image to adjust it</span>}
-      <span className="cmp-hint">{view === 'slider' ? 'Drag the divider to reveal · ' : ''}Scroll to zoom · Drag to pan · {zoomState.synced ? 'Synced across images' : 'Independent per image'}</span>
+      <div className="cmp-guide">
+        {!zoomState.synced && <span className="cmp-active-label" role="status">Adjusting Image {number(targetId)} · Select an image to adjust it</span>}
+        <span className="cmp-hint">{view === 'slider' ? 'Drag the divider to reveal · ' : ''}Scroll to zoom · Drag to pan · {zoomState.synced ? 'Synced across images' : 'Independent per image'}</span>
+      </div>
+      <div className="cmp-controls cmp-zoom-controls" role="group" aria-label={zoomState.synced ? 'Synchronized zoom' : `Zoom image ${number(targetId)}`}>
+        <button type="button" className="cmp-btn cmp-sync" aria-label="Sync zoom and pan" aria-pressed={zoomState.synced} aria-keyshortcuts="L" title="Toggle sync (L). Turning sync on aligns all images to the active image." onClick={toggleSync}>{zoomState.synced ? <Link /> : <Unlink />}<span>{zoomState.synced ? 'Sync' : 'Independent'}</span></button>
+        <button type="button" className="cmp-btn cmp-icon" aria-label="Zoom out" title="Zoom out (−)" aria-keyshortcuts="-" disabled={viewport.zoom <= 1} onClick={() => setViewport(value => zoomViewport(value, value.zoom / 1.25))}><Minus /></button>
+        <output className="cmp-zoom" aria-label="Zoom level">{viewport.zoom.toFixed(1)}×</output>
+        <button type="button" className="cmp-btn cmp-icon" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="+" disabled={viewport.zoom >= 8} onClick={() => setViewport(value => zoomViewport(value, value.zoom * 1.25))}><Plus /></button>
+        <button type="button" className="cmp-btn cmp-fit" title={zoomState.synced ? 'Fit all images (0)' : 'Fit active image (0). Shift+0 fits all images.'} aria-keyshortcuts="0" onClick={() => setViewport(FIT_VIEWPORT)}><Maximize /><span>Fit</span></button>
+      </div>
     </div>
     <div className="cmp-body"><main className="cmp-workspace">
       {view === 'gallery' ? <div className={layout === 'grid' ? 'cmp-grid' : 'cmp-strip'}>
         {images.map(media => <article key={media.id} className="cmp-card" data-reference={media.id === a.id} data-candidate={media.id === b.id} data-active={!zoomState.synced && targetId === media.id}>
-          <div className="cmp-card-head">{roleBadge(media.id)}{imageLabel(media)}{imageActions(media)}</div>
+          {imageTools(media)}
           <div className="cmp-canvas" style={{ aspectRatio: ratio }}><CompareStage media={[media]} ratio={ratio} viewport={viewportFor(media.id)} setViewport={action => updateViewport(media.id, action)} onActivate={() => setActiveId(media.id)} canvasLabel={`Image ${number(media.id)} canvas`} scrollAxis={layout === 'strip' ? 'x' : 'y'} onDimensions={onDimensions} refreshSource={refreshSource} /></div>
         </article>)}
       </div> : <div className="cmp-pair">
-        <div className="cmp-pair-head">{[b, a].map(media => <div key={media.id} className="cmp-card-head" data-active={!zoomState.synced && targetId === media.id}>{roleBadge(media.id)}{imageLabel(media)}{imageActions(media)}</div>)}</div>
+        <div className="cmp-pair-head">{imageTools(b)}{imageTools(a)}</div>
         <div className="cmp-pair-view"><CompareStage media={[a, b]} ratio={ratio} viewport={viewport} setViewport={setViewport} viewports={zoomState.synced ? undefined : { [a.id]: viewportFor(a.id), [b.id]: viewportFor(b.id) }} canvasLabel={`Adjust image ${number(targetId)}`} view={view} split={split} setSplit={setSplit} onDimensions={onDimensions} refreshSource={refreshSource} /></div>
       </div>}
     </main>
-      {info && <aside className="cmp-info" aria-label="Image information">
-        <div className="cmp-info-head"><strong>Image {number(info.id)} · Details</strong><button ref={infoCloseButton} type="button" className="cmp-btn cmp-icon" aria-label="Close image information" onClick={closeInfo}><X /></button></div>
-        {detailStatus === 'loading' && <p className="cmp-muted" role="status">Loading details…</p>}
+      {info && <aside className="cmp-info pr-panel" aria-label="Image information">
+        <div className="cmp-info-head">{roleBadge(info.id)}<strong className="pr-title">Image {number(info.id)} · Details</strong><button ref={infoCloseButton} type="button" className="cmp-btn cmp-icon" aria-label="Close image information" onClick={closeInfo}><X /></button></div>
+        {detailStatus === 'loading' && <p className="cmp-loading" role="status">Loading details…</p>}
         {detailStatus === 'error' && <p className="cmp-info-error" role="status">Full details unavailable. Showing available information.</p>}
-        <dl><dt>Model</dt><dd>{info.imageModel ? getImageModelLabel(info.imageModel) : 'Unavailable'}</dd>
-          <dt>Actual dimensions</dt><dd>{infoDimensions ? `${infoDimensions.width} × ${infoDimensions.height} px` : info.imageOutputSize || 'Unavailable'}</dd>
-          <dt>{info.imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</dt><dd className="cmp-prompt">{info.imageGenerationPrompt || info.prompt || 'Unavailable'}</dd></dl>
+        <dl>
+          <div><dt>Model</dt><dd>{info.imageModel ? getImageModelLabel(info.imageModel) : 'Unavailable'}</dd></div>
+          <div><dt>Actual dimensions</dt><dd>{infoDimensions ? `${infoDimensions.width} × ${infoDimensions.height} px` : info.imageOutputSize || 'Unavailable'}</dd></div>
+          <div className="cmp-prompt"><dt>{info.imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</dt><dd>{info.imageGenerationPrompt || info.prompt || 'Unavailable'}</dd></div>
+        </dl>
       </aside>}
     </div>
     <footer className="cmp-footer"><div className="cmp-footer-title"><span>Selected images</span><span>Choose B · Pin a reference with Set as A</span></div>
-      <div className="cmp-filmstrip" aria-label="Comparison candidates">{images.map(media => <div key={media.id} className="cmp-thumb" data-reference={media.id === a.id} data-candidate={media.id === b.id}>
-        <button type="button" className="cmp-thumb-select" aria-label={`Compare image ${number(media.id)} as B`} aria-pressed={media.id === b.id} disabled={media.id === a.id} onClick={() => { setBId(media.id); setActiveId(media.id); }}>
-          <ComparisonThumbnail media={media} loadedSource={dimensions[media.id]?.source} number={number(media.id)} />{roleBadge(media.id)}
+      <div className="cmp-filmstrip" role="group" aria-label="Comparison candidates">{images.map((media, index) => <div key={media.id} className="cmp-thumb" data-reference={media.id === a.id} data-candidate={media.id === b.id} data-active={!zoomState.synced && media.id === targetId}>
+        <button type="button" className="cmp-thumb-select" aria-label={`Compare image ${index + 1} as B`} aria-pressed={media.id === b.id} disabled={media.id === a.id} onClick={() => { setBId(media.id); setActiveId(media.id); }}>
+          <ComparisonThumbnail media={media} loadedSource={dimensions[media.id]?.source} number={index + 1} />{roleBadge(media.id)}
         </button>
-        <div className="cmp-thumb-row"><span>#{number(media.id)}</span><button type="button" disabled={media.id === a.id} aria-label={`Set image ${number(media.id)} as A`} onClick={() => setReference(media.id)}>{media.id === a.id ? 'Pinned A' : 'Set as A'}</button></div>
+        <div className="cmp-thumb-row"><span>#{index + 1}</span><button type="button" disabled={media.id === a.id} aria-label={`Set image ${index + 1} as A`} onClick={() => setReference(media.id)}>{media.id === a.id ? 'Pinned A' : 'Set as A'}</button></div>
       </div>)}</div>
     </footer>
     {shortcutsOpen && <div className="cmp-shortcuts-backdrop" onClick={event => { if (event.target === event.currentTarget) closeShortcuts(); }}>
-      <div ref={shortcutsPanel} className="cmp-shortcuts" role="dialog" aria-modal="true" aria-labelledby="compare-shortcuts-title">
-        <div className="cmp-info-head"><strong id="compare-shortcuts-title">Compare shortcuts</strong><button ref={shortcutsClose} type="button" className="cmp-btn cmp-icon" aria-label="Close keyboard shortcuts" onClick={closeShortcuts}><X /></button></div>
+      <div ref={shortcutsPanel} className="cmp-shortcuts pr-popover" role="dialog" aria-modal="true" aria-labelledby="compare-shortcuts-title">
+        <div className="cmp-info-head"><Keyboard aria-hidden="true" /><strong id="compare-shortcuts-title" className="pr-title">Compare shortcuts</strong><button ref={shortcutsClose} type="button" className="cmp-btn cmp-icon" aria-label="Close keyboard shortcuts" onClick={closeShortcuts}><X /></button></div>
+        <p>Scroll or pinch to zoom. Drag the image to pan, or drag the divider in Slider to reveal image B.</p>
         <p>With Sync off, click an image or its name to choose which image to adjust. Turning Sync on aligns all images to that image.</p>
         <dl>{SHORTCUTS.map(([keys, description]) => <div key={keys}><dt><kbd>{keys}</kbd></dt><dd>{description}</dd></div>)}</dl>
         <p className="cmp-muted">Shortcuts pause while typing or adjusting the slider with its arrow keys. In the gallery, select 2+ images and press C to compare.</p>
@@ -250,5 +262,5 @@ export function ImageCompareDialog({ images, onClose, onToggleFavorite, isReadOn
 function ComparisonThumbnail({ media, loadedSource, number }: { media: GeneratedMedia; loadedSource?: string; number: number }) {
   const [failedSources, setFailedSources] = useState<Set<string>>(() => new Set());
   const source = [media.thumbnailUrl, loadedSource].find(url => url && !failedSources.has(url));
-  return source ? <img src={source} alt={`Image ${number}`} loading="lazy" onError={() => setFailedSources(previous => new Set([...previous, source]))} /> : <>Image {number}</>;
+  return source ? <img src={source} alt={`Image ${number}`} loading="lazy" onError={() => setFailedSources(previous => new Set([...previous, source]))} /> : <span className="cmp-thumb-fallback">Image {number}</span>;
 }

@@ -21,16 +21,24 @@ export function WorkspaceSettingsDialog({ open, onClose }: { open: boolean; onCl
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       aria-labelledby="local-ai-settings"
-      className="max-h-[85vh] w-[calc(100%-3rem)] max-w-xl overflow-y-auto rounded-2xl border border-white/10 bg-[#161b22] p-0 text-white backdrop:bg-black/75"
+      className="pr-popover m-auto max-h-none w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden p-0 text-[var(--pr-text)] backdrop:bg-royal-950/75 backdrop:backdrop-blur-sm"
     >
-      <section className="p-6">
-        <div className="mb-6 flex items-center justify-between">
-          <h2 id="local-ai-settings" className="text-lg font-semibold">AI settings</h2>
-          <button autoFocus type="button" aria-label="Close AI settings" onClick={onClose} className="rounded-lg p-1 text-gray-400 transition-colors hover:bg-white/5 hover:text-white">
-            <X size={20} />
+      <section className="flex max-h-[min(90dvh,56rem)] min-w-0 flex-col">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--pr-line)] bg-gradient-to-br from-royal-500/20 to-transparent px-4 py-3 sm:px-7 sm:py-5">
+          <h2 id="local-ai-settings" className="pr-title text-2xl sm:text-3xl">AI settings</h2>
+          <button autoFocus type="button" aria-label="Close AI settings" onClick={onClose} className="pr-icon grid size-11 shrink-0 place-items-center">
+            <X aria-hidden="true" size={20} />
           </button>
         </div>
-        {open && <><TextModelSettings /><SpendingLimitSettings /><ProviderRoutingSettings /></>}
+        {open && (
+          <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7 sm:py-6">
+            <TextModelSettings />
+            <div className="border-t border-[var(--pr-line)] pt-6">
+              <SpendingLimitSettings />
+            </div>
+            <ProviderRoutingSettings />
+          </div>
+        )}
       </section>
     </dialog>
   );

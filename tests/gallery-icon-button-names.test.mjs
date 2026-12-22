@@ -46,8 +46,9 @@ function unnamedIconButtons(html) {
 
 test('Gallery card Favorite button has an accessible name', () => {
   const html = renderToStaticMarkup(React.createElement(Gallery, gp));
-  const bad = unnamedIconButtons(html).filter(a => /top-2 right-2 z-20/.test(a));
-  assert.deepEqual(bad, [], 'icon-only card Favorite buttons with no name: ' + bad.length);
+  const cards = html.split(/<div\b[^>]*data-gallery-media-id="[^"]+"[^>]*>/).slice(1);
+  assert.equal(cards.length, images.length);
+  for (const card of cards) assert.match(card, /<button\b[^>]*aria-label="Favorite"/);
 });
 
 test('Gallery detail panel close (X) button has an accessible name', () => {
@@ -75,10 +76,10 @@ test('control: Gallery Favorites filter exposes aria-pressed', () => {
 
 test('Gallery card Favorite buttons expose their state with aria-pressed', () => {
   const html = renderToStaticMarkup(React.createElement(Gallery, gp));
-  const cards = [...html.matchAll(/<button\b([^>]*top-2 right-2 z-20[^>]*)>/g)].map(m => m[1]);
-  assert.equal(cards.length, 2, 'expected 2 card favorite buttons');
-  const bad = cards.filter(a => !/aria-pressed="(true|false)"/.test(a));
-  assert.deepEqual(bad, [], 'card Favorite buttons without aria-pressed: ' + bad.length);
+  const favorites = [...html.matchAll(/<button\b[^>]*aria-label="Favorite"[^>]*>/g)];
+  assert.equal(favorites.length, images.length, 'one Favorite button per card');
+  assert.match(favorites[0][0], /aria-pressed="false"/);
+  assert.match(favorites[1][0], /aria-pressed="true"/);
 });
 
 test('Gallery detail Favorite button exposes its state with aria-pressed', () => {

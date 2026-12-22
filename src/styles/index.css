@@ -1,3 +1,12 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Keep the app and standalone UI fixtures on the same cascade. */
+@import 'tailwindcss/tailwind.css';
+@import './prizma.css';
+@import './navigation.css';
+@import './mosaic.css';
+@import './detail.css';
+@import './composer.css';
+
+.pr-entry {
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}

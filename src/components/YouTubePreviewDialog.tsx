@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Monitor, Smartphone, Sun, Moon, Menu, Search, Mic, Bell, Home, PlaySquare, Compass, MoreVertical, Shuffle, Crosshair, Youtube, CheckCircle2, History, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Monitor, Smartphone, Sun, Moon, Menu, Search, Mic, Bell, Home, PlaySquare, Compass, MoreVertical, Shuffle, Crosshair, Youtube, CheckCircle2, History, ChevronLeft, ChevronRight, ChevronDown, Pencil, ImageOff, Loader2 } from 'lucide-react';
 import type { GeneratedMedia } from '../types';
 import { DESKTOP_PREVIEW_WIDTHS, MOBILE_PREVIEW_WIDTHS, PREVIEW_EXAMPLES, getPreviewLayout, type PreviewDevice } from './youtubePreview';
 import { youtubePreviewStyles } from './youtubePreviewStyles';
@@ -20,7 +20,7 @@ interface Props {
 function ChannelThumbnail({ index }: { index: number }) {
   const sample = PREVIEW_EXAMPLES[index];
   const [failed, setFailed] = useState(false);
-  return failed ? <div className="ytp-image-status" role="status">{sample.channel} thumbnail unavailable</div>
+  return failed ? <div className="ytp-image-status" role="status"><ImageOff aria-hidden="true" />{sample.channel} thumbnail unavailable</div>
     : <img src={`/youtube-preview/${sample.image}`} alt={`${sample.channel}: ${sample.title}`} className="ytp-channel-thumbnail" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }
 
@@ -48,7 +48,16 @@ const PreviewImage: React.FC<{ media: GeneratedMedia; refreshSource: Props['refr
         if (!refreshed.current) void retry();
         else setStatus('error');
       }} />
-    {status !== 'ready' && <div className="ytp-image-status" role="status">{status === 'loading' ? 'Loading image…' : <>Image unavailable <button type="button" onClick={() => void retry()}>Retry image</button></>}</div>}
+    {status !== 'ready' && (
+      <div className="ytp-image-status" role="status">
+        {status === 'loading' ? <><Loader2 aria-hidden="true" className="ytp-loader" />Loading image…</> : (
+          <>
+            <ImageOff aria-hidden="true" />Image unavailable
+            <button type="button" className="pr-primary" onClick={() => void retry()}>Retry image</button>
+          </>
+        )}
+      </div>
+    )}
   </>;
 };
 
@@ -82,8 +91,10 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
     const container = scroll.current; const card = selectedCard.current;
     if (!container || !card) return;
     const outer = container.getBoundingClientRect(); const inner = card.getBoundingClientRect();
+    // Keep feed context above the thumbnail only if the card still fits below it.
+    const headroom = Math.min(device === 'mobile' ? 145 : 170, Math.max(0, container.clientHeight - inner.height - 12));
     container.scrollTo({ left: container.scrollLeft + inner.left - outer.left - (container.clientWidth - inner.width) / 2,
-      top: Math.max(0, container.scrollTop + inner.top - outer.top - (device === 'mobile' ? 145 : 170)) });
+      top: Math.max(0, container.scrollTop + inner.top - outer.top - headroom) });
   };
   useEffect(() => { reveal(); }, [device, width, position]);
   useEffect(() => {
@@ -128,30 +139,68 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
     };
   }, []);
   let neighborIndex = 0;
-  return createPortal(<div className="ytp-dialog" role="dialog" aria-modal="true" aria-labelledby="ytp-title" aria-describedby="ytp-description" ref={dialog}>
+  return createPortal(<div className="ytp-dialog pr-shell" role="dialog" aria-modal="true" aria-labelledby="ytp-title" aria-describedby="ytp-description" ref={dialog}>
     <style>{youtubePreviewStyles}</style>
-    <header className="ytp-header"><div><h2 id="ytp-title"><Youtube size={22} /> YouTube preview</h2><p id="ytp-description">See how your thumbnail reads in the feed.</p></div>
-      <button type="button" ref={close} onClick={onClose} className="ytp-icon-button" aria-label="Close YouTube preview"><X /></button></header>
-    <div className="ytp-controls">
-      <div className="ytp-navigation" role="group" aria-label="Browse gallery images">
-        <button type="button" className="ytp-icon-button" aria-label="Previous preview image" aria-keyshortcuts="ArrowLeft" title="Previous image (←)" disabled={!hasPrevious} onClick={() => onNavigate(-1)}><ChevronLeft size={20} /></button>
-        <span className="ytp-navigation-status" role="status">{currentIndex >= 0 ? `${currentIndex + 1} / ${totalImages}` : 'Current image'}<small>{favoritesOnly ? 'Favorites' : 'Gallery'} · ← →</small></span>
-        <button type="button" className="ytp-icon-button" aria-label="Next preview image" aria-keyshortcuts="ArrowRight" title="Next image (→)" disabled={!hasNext} onClick={() => onNavigate(1)}><ChevronRight size={20} /></button>
+    <header className="ytp-header">
+      <div className="ytp-caption">
+        <Youtube size={34} fill="#ff0033" stroke="white" aria-hidden="true" />
+        <div>
+          <h2 className="pr-title" id="ytp-title">YouTube preview</h2>
+          <p id="ytp-description">See how your thumbnail reads in the feed.</p>
+        </div>
       </div>
-      <div className="ytp-switch" aria-label="Preview device">{(['desktop', 'mobile'] as const).map(value => <button type="button" key={value} aria-pressed={device === value} onClick={() => { if (device !== value) { setDevice(value); setPosition(value === 'mobile' ? 0 : 1); } }}>{value === 'desktop' ? <Monitor size={17} /> : <Smartphone size={17} />}{value === 'desktop' ? 'Desktop' : 'Mobile web'}</button>)}</div>
-      <label className="ytp-size-label"><span className="ytp-sr-only">Preview viewport width</span><select aria-label="Preview viewport width" value={device === 'desktop' ? desktopWidth : mobileWidth} onChange={event => device === 'desktop' ? setDesktopWidth(Number(event.target.value)) : setMobileWidth(Number(event.target.value))}>
-        {device === 'desktop' && <option value={0}>{windowWidth >= 1024 ? 'Current window' : 'Desktop reference'} · {windowWidth >= 1024 ? windowWidth : 1440}px</option>}
-        {(device === 'desktop' ? DESKTOP_PREVIEW_WIDTHS : MOBILE_PREVIEW_WIDTHS).map(value => <option key={value} value={value}>{`${value}px ${device === 'desktop' ? 'window' : 'phone'}`}</option>)}
-      </select></label>
-      <button type="button" className="ytp-icon-button" aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setDark(value => !value)}>{dark ? <Sun size={19} /> : <Moon size={19} />}</button>
-      <button type="button" className="ytp-action" onClick={() => setPosition(value => (value + 1) % 6)}><Shuffle size={16} />Move thumbnail</button>
-      <button type="button" className="ytp-action" onClick={reveal}><Crosshair size={16} />Find mine</button>
-      <span className="ytp-dimensions" role="status">{Math.round(layout.thumbnailWidth)} × {Math.round(layout.thumbnailHeight)} px <span>· 100% size</span></span>
+      <button type="button" ref={close} onClick={onClose} className="ytp-icon-button ytp-close pr-icon" aria-label="Close YouTube preview"><X size={20} /></button>
+      <div className="ytp-navigation" role="group" aria-label="Browse gallery images">
+        <button type="button" className="ytp-icon-button pr-icon" aria-label="Previous preview image" aria-keyshortcuts="ArrowLeft" title="Previous image (←)" disabled={!hasPrevious} onClick={() => onNavigate(-1)}><ChevronLeft size={20} /></button>
+        <span className="ytp-navigation-status" role="status">{currentIndex >= 0 ? `${currentIndex + 1} / ${totalImages}` : 'Current image'}<small>{favoritesOnly ? 'Favorites' : 'Gallery'} · ← →</small></span>
+        <button type="button" className="ytp-icon-button pr-icon" aria-label="Next preview image" aria-keyshortcuts="ArrowRight" title="Next image (→)" disabled={!hasNext} onClick={() => onNavigate(1)}><ChevronRight size={20} /></button>
+      </div>
+      <span className="ytp-dimensions" role="status">{Math.round(layout.thumbnailWidth)} × {Math.round(layout.thumbnailHeight)} px <span>100% size</span></span>
+    </header>
+    <div className="ytp-toolbar">
+      <div className="ytp-controls pr-panel">
+        <div className="ytp-switch" role="group" aria-label="Preview device">
+          {(['desktop', 'mobile'] as const).map(value => (
+            <button type="button" key={value} className={device === value ? 'pr-primary' : undefined} aria-pressed={device === value}
+              onClick={() => { if (device !== value) { setDevice(value); setPosition(value === 'mobile' ? 0 : 1); } }}>
+              {value === 'desktop' ? <Monitor size={17} /> : <Smartphone size={17} />}
+              {value === 'desktop' ? 'Desktop' : 'Mobile web'}
+            </button>
+          ))}
+        </div>
+        <div className="ytp-viewport">
+          <label className="ytp-size-label">
+            <span className="ytp-sr-only">Preview viewport width</span>
+            <select className="pr-field" aria-label="Preview viewport width" value={device === 'desktop' ? desktopWidth : mobileWidth}
+              onChange={event => device === 'desktop' ? setDesktopWidth(Number(event.target.value)) : setMobileWidth(Number(event.target.value))}>
+              {device === 'desktop' && <option value={0}>{windowWidth >= 1024 ? 'Current window' : 'Desktop reference'} · {windowWidth >= 1024 ? windowWidth : 1440}px</option>}
+              {(device === 'desktop' ? DESKTOP_PREVIEW_WIDTHS : MOBILE_PREVIEW_WIDTHS).map(value => <option key={value} value={value}>{`${value}px ${device === 'desktop' ? 'window' : 'phone'}`}</option>)}
+            </select>
+            <ChevronDown size={16} aria-hidden="true" />
+          </label>
+          <button type="button" className="ytp-icon-button pr-icon" aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={dark ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setDark(value => !value)}>
+            {dark ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+        </div>
+        <div className="ytp-actions">
+          <button type="button" className="ytp-action pr-secondary" onClick={() => setPosition(value => (value + 1) % 6)}><Shuffle size={16} />Move thumbnail</button>
+          <button type="button" className="ytp-action pr-primary" onClick={reveal}><Crosshair size={16} />Find mine</button>
+        </div>
+        <details className="ytp-edit" onToggle={event => {
+          if (event.currentTarget.open) {
+            event.currentTarget.scrollIntoView({ block: 'nearest' });
+            reveal();
+          }
+        }}>
+          <summary><Pencil size={15} aria-hidden="true" />Edit preview title &amp; channel<ChevronDown size={16} aria-hidden="true" /></summary>
+          <div>
+            <label>Video title<input className="pr-field" value={title} maxLength={100} onChange={event => setTitleEdit({ source: initialTitle, value: event.target.value })} /></label>
+            <label>Channel<input className="pr-field" value={channel} maxLength={60} onChange={event => setChannel(event.target.value)} /></label>
+          </div>
+        </details>
+      </div>
     </div>
-    <details className="ytp-edit"><summary>Edit preview title &amp; channel</summary><div>
-      <label>Video title<input value={title} maxLength={100} onChange={event => setTitleEdit({ source: initialTitle, value: event.target.value })} /></label>
-      <label>Channel<input value={channel} maxLength={60} onChange={event => setChannel(event.target.value)} /></label>
-    </div></details>
     <div className="ytp-scroll" ref={scroll} tabIndex={0} aria-label="YouTube homepage mockup; scroll to explore at actual display size">
       <div className="ytp-canvas" data-device={device} data-sidebar={layout.sidebar === 240 ? 'expanded' : 'mini'} data-theme={dark ? 'dark' : 'light'} style={{ width, '--ytp-columns': layout.columns, '--ytp-sidebar': `${layout.sidebar}px`, '--ytp-padding': `${layout.padding}px`, '--ytp-gap': `${layout.gap}px`, '--ytp-feed-width': `${layout.feedWidth}px` } as React.CSSProperties}>
         <div className="ytp-masthead" aria-hidden="true"><Menu size={22} /><span className="ytp-logo"><Youtube fill="#ff0033" stroke="white" size={32} /><b>YouTube</b></span>{device === 'desktop' && <><span className="ytp-search">Search<Search size={21} /></span><Mic size={21} /></>}<span className="ytp-masthead-end"><Search size={21} /><Bell size={21} /><span className="ytp-account">Y</span></span></div>
@@ -165,7 +214,7 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
             const cardChannel = isSelected ? channel || 'Your channel' : sample.channel;
             return <article className="ytp-card" key={isSelected ? 'selected-preview' : `context-${sampleIndex}`} ref={isSelected ? selectedCard : undefined} data-selected-thumbnail={isSelected || undefined} aria-label={isSelected ? 'Your video preview' : 'Sample video'}>
               <div className="ytp-thumbnail">{isSelected ? <PreviewImage key={`${media.id}:${media.url}`} media={media} refreshSource={refreshSource} /> : <ChannelThumbnail index={sampleIndex} />}<span className="ytp-duration">{isSelected ? '12:48' : sample.duration}</span></div>
-              <div className="ytp-card-details"><span className="ytp-avatar" style={{ background: '#6d43c0' }} aria-hidden="true">{isSelected ? cardChannel.charAt(0).toUpperCase() : <img src={`/youtube-preview/${sample.avatar}`} alt="" loading="lazy" />}</span><div className="ytp-card-copy"><h3>{cardTitle}</h3><p className="ytp-metadata"><span>{cardChannel}</span>{!isSelected && <CheckCircle2 size={13} aria-label="Verified channel" />}<span>▷ {isSelected ? '128K' : sample.views}</span><span>{isSelected ? '1d ago' : sample.age}</span></p></div><MoreVertical size={20} aria-hidden="true" /></div>
+              <div className="ytp-card-details"><span className="ytp-avatar" aria-hidden="true">{isSelected ? cardChannel.charAt(0).toUpperCase() : <img src={`/youtube-preview/${sample.avatar}`} alt="" loading="lazy" />}</span><div className="ytp-card-copy"><h3>{cardTitle}</h3><p className="ytp-metadata"><span>{cardChannel}</span>{!isSelected && <CheckCircle2 size={13} aria-label="Verified channel" />}<span>▷ {isSelected ? '128K' : sample.views}</span><span>{isSelected ? '1d ago' : sample.age}</span></p></div><MoreVertical size={20} aria-hidden="true" /></div>
             </article>;
           })}</div>
         </div>

@@ -4,17 +4,27 @@ import { Check } from 'lucide-react';
 import type { ReferenceImage } from '../types';
 import { summarizeImageReferences } from '../lib/images/imageReferences';
 
+const ReferenceRole: React.FC<{ label: string; count: number; person?: boolean }> = ({ label, count, person = false }) => {
+  const quantity = person ? `${count} photo${count === 1 ? '' : 's'}` : `${count} added`;
+  return <li className="flex min-w-0 items-start gap-2.5 py-2 first:pt-0 last:pb-0">
+    <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${count
+      ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
+      : 'border-dashed border-royal-300/40 bg-royal-400/5'}`}>
+      {count > 0 && <Check className="h-3 w-3" />}
+    </span>
+    <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 text-xs leading-5 [overflow-wrap:anywhere]">
+      <bdi className="min-w-0 text-[13px] font-medium text-[color:var(--pr-text)]">{label}</bdi>{' '}
+      <span className="text-[color:var(--pr-muted)]">
+        (<span className="font-medium tabular-nums text-royal-300">{quantity}</span>{person ? ' · same person)' : ') (optional)'}
+      </span>
+    </div>
+  </li>;
+};
+
 export const ImageReferenceSummary: React.FC<{ references: ReferenceImage[] }> = ({ references }) => {
   const { otherReferences } = summarizeImageReferences(references);
-  return <div className="space-y-2" aria-label="Image reference roles">
-    {[
-      ...getPersonGroups(references).map(group => ({ label: group.label, count: group.images.length, face: true })),
-      { label: 'Other references', count: otherReferences, face: false },
-    ].filter(row => !row.face || row.count > 0).map(row => <div key={row.label} className={`flex items-center gap-2 text-xs ${row.count ? 'text-green-400' : 'text-gray-500'}`}>
-      <div className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${row.count ? 'bg-green-500/20' : 'bg-gray-800'}`}>
-        {row.count > 0 && <Check className="w-2.5 h-2.5" />}
-      </div>
-      <span>{row.label} ({row.count}{row.face ? ` photo${row.count === 1 ? '' : 's'} · same person` : ' added'}){!row.face && <span className="text-gray-600"> (optional)</span>}</span>
-    </div>)}
-  </div>;
+  return <ul role="list" aria-label="Image reference roles" className="min-w-0 divide-y divide-[color:var(--pr-line)]">
+    {getPersonGroups(references).map(group => <ReferenceRole key={group.id} label={group.label} count={group.images.length} person />)}
+    <ReferenceRole label="Other references" count={otherReferences} />
+  </ul>;
 };

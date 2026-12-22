@@ -8,6 +8,7 @@ import {
   getHappyWanTier,
   HAPPY_WAN_ASPECT_RATIOS,
   HAPPY_WAN_DURATION,
+  HAPPY_WAN_LABEL,
   HAPPY_WAN_MODEL,
   HAPPY_WAN_OPERATIONS,
   HAPPY_WAN_QUALITIES,
@@ -77,7 +78,7 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
     ...config,
     happyWanOptions: { ...options, ...patch, enableSafetyChecker: false },
   });
-  return <>
+  return <div role="group" aria-label={HAPPY_WAN_LABEL} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 tabular-nums min-[371px]:gap-2">
     <Dropdown
       label="Tier"
       value={options.tier}
@@ -105,8 +106,12 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
       compact
     />
     {isEdit ? (
-      <span className="flex h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.07] bg-[#171e28] px-2.5 text-xs text-gray-400" title="Edit output length follows the source video.">
-        <Clock className="h-3.5 w-3.5 text-gray-500" />
+      <span
+        role="note"
+        title="Edit output length follows the source video."
+        className="pr-chip inline-flex min-h-[42px] min-w-0 max-w-full items-center gap-1.5 px-3 py-1.5 text-xs font-medium [overflow-wrap:anywhere]"
+      >
+        <Clock aria-hidden="true" className="h-4 w-4 shrink-0 text-royal-300" />
         Source length
       </span>
     ) : (
@@ -127,5 +132,5 @@ export function HappyWanSettings({ config, onChange }: { config: GenerationConfi
       icon={Volume2}
       compact
     />
-  </>;
+  </div>;
 }

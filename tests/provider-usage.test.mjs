@@ -11,6 +11,7 @@ const surfaces = await build({
   stdin: { resolveDir: root, contents: `
     export { buildAdminUsageSummary, sumAdminUsage, formatLoggedCost } from './src/lib/admin/adminUsage';
     export { AdminModelUsage, AdminProviderUsage, aggregateAdminModelUsage } from './src/components/AdminModelUsage';
+    export { AdminSpendOverview } from './src/components/AdminSpendOverview';
     export { getImageCostPreview } from './src/lib/images/imageCostPreview';
   ` },
   bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react'],
@@ -44,6 +45,30 @@ test('logged amounts distinguish zero, unknown and partial costs by request, not
   assert.ok(html.includes(`${zero} (partial)`));
   assert.ok(html.includes(charged));
   assert.match(html, />Unknown</);
+});
+
+test('spend overview keeps unpriced requests distinct from free ones and includes uncategorized charges', () => {
+  const users = buildAdminUsageSummary([{ id: 'a' }, { id: 'b' }], [
+    { user_id: 'a', action: 'generate', image_count: 3, estimated_cost: null },
+    { user_id: 'b', action: 'video_generate', image_count: 1, estimated_cost: 0 },
+    { user_id: 'b', action: 'edit_plan', estimated_cost: 0.25 },
+    { user_id: 'a', action: 'other', estimated_cost: 2 },
+    { user_id: 'b', action: 'other', estimated_cost: null },
+  ]);
+  const render = users => renderToStaticMarkup(React.createElement(ui.exports.AdminSpendOverview, { users }))
+    .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const usd = value => `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  const report = render(users);
+  assert.ok(report.includes(`Logged spend ${usd(2.25)} (partial)`));
+  assert.match(report, /2 requests unpriced/);
+  assert.match(report, /Images Unknown 3 logged/);
+  assert.ok(report.includes(`Videos ${usd(0)} 1 logged`));
+  assert.ok(report.includes(`Text tasks ${usd(0.25)} 1 logged`));
+  assert.ok(report.includes(`Other ${usd(2)} (partial)`));
+  const unpriced = buildAdminUsageSummary([{ id: 'a' }], [{ user_id: 'a', action: 'generate', image_count: 0 }]);
+  assert.match(render(unpriced), /Logged spend Unknown/);
+  assert.doesNotMatch(render(unpriced), /Other/);
+  assert.ok(render([]).includes(`Logged spend ${usd(0)}`));
 });
 
 test('provider reports retain tiny charges, fractional quantities, explicit zero and units with missing quantities', () => {

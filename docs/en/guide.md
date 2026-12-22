@@ -146,6 +146,12 @@ Use multi-select to move or download work together, change the grid density and 
 
 Public folder links and multi-user administration belong to the hosted web workspace. Local Mac folders do not get public URLs.
 
+## Review workspace usage
+
+In **Workspace admin → Usage**, choose a date range to see logged spend by category. Expand a member to see requests and costs by model or open their gallery. **Unknown** means no price was logged; **partial** totals include only the known charges. **Provider billing** shows separate account totals for each provider’s own reporting period.
+
+Manage sign-in under **Access**. **Settings → Usage history** clears app logs for all dates, not just the selected period. It does not reset provider billing.
+
 ## Set a monthly spending limit
 
 Open **AI settings** to see this month's estimated spend (calendar month, UTC). On the desktop app you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins set a default for members under **Workspace admin → Settings → Monthly spending**, and can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.

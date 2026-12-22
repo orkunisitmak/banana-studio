@@ -146,6 +146,12 @@ Görselleri doğal oranında aç. Tekerlek/pinch ile yakınlaştır, sürükleye
 
 Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sürümüne aittir. Yerel Mac klasörleri için herkese açık bağlantı oluşturulmaz.
 
+## Çalışma alanının kullanımını incele
+
+**Workspace admin → Usage** bölümünde tarih aralığı seçerek kayıtlı harcamayı kategori bazında görebilirsin. Üye satırını açarak her modelin istek sayısını ve maliyetini inceleyebilir veya üyenin galerisine gidebilirsin. **Unknown** fiyatın kaydedilmediğini, **partial** ise yalnızca bilinen tutarların toplandığını gösterir. **Provider billing** her sağlayıcının kendi rapor dönemine ait hesap toplamlarını ayrı gösterir.
+
+Giriş izinlerini **Access** bölümünden yönetebilirsin. **Settings → Usage history** üzerinden kayıtları silersen yalnızca seçtiğin dönemin değil, tüm tarihlerin kullanım kayıtları silinir. Sağlayıcının fatura geçmişi değişmez.
+
 ## Aylık harcama limiti koy
 
 Bu ayın tahmini harcamasını **AI settings** içinde görürsün (takvim ayı, UTC). Masaüstü uygulamasında aylık bütçeyi buradan belirlersin; boş bırakırsan limit olmaz. Web sürümünde yöneticiler üyeler için varsayılanı **Workspace admin → Settings → Monthly spending** bölümünden ayarlar; bir hesaba ayrı limit verebilir ya da onu limitten muaf tutabilir. Yöneticiler, kendi hesaplarına limit koymadıkça varsayılandan etkilenmez.

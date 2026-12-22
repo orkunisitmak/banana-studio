@@ -26,6 +26,7 @@ const emptyTotals = {
   total_requests: 0, total_generations: 0, image_requests: 0, video_requests: 0,
   total_images: 0, total_videos: 0, total_enhances: 0,
   total_cost: 0, image_cost: 0, video_cost: 0, enhance_cost: 0,
+  other_requests: 0, other_cost: 0, unknown_other_cost_requests: 0,
   unknown_cost_requests: 0, unknown_image_cost_requests: 0,
   unknown_video_cost_requests: 0, unknown_enhance_cost_requests: 0,
 };
@@ -47,11 +48,12 @@ export const formatUsageUsd = (value: number | null | undefined, requests = 0, u
   return `$${amount}${unknown > 0 ? ' (partial)' : ''}`;
 };
 
-export const formatLoggedCost = (usage: typeof emptyTotals, category: 'image' | 'video' | 'enhance' | 'total') => {
+export const formatLoggedCost = (usage: typeof emptyTotals, category: 'image' | 'video' | 'enhance' | 'other' | 'total') => {
   switch (category) {
     case 'image': return formatUsageUsd(usage.image_cost, usage.image_requests, usage.unknown_image_cost_requests);
     case 'video': return formatUsageUsd(usage.video_cost, usage.video_requests, usage.unknown_video_cost_requests);
     case 'enhance': return formatUsageUsd(usage.enhance_cost, usage.total_enhances, usage.unknown_enhance_cost_requests);
+    case 'other': return formatUsageUsd(usage.other_cost, usage.other_requests, usage.unknown_other_cost_requests);
     case 'total': return formatUsageUsd(usage.total_cost, usage.total_requests, usage.unknown_cost_requests);
   }
 };
@@ -109,6 +111,10 @@ export const buildAdminUsageSummary = (profiles: readonly UsageProfile[], logs: 
       else if (log.action !== 'edit_plan') usage.enhance_requests++;
       user.total_enhances++;
       user.enhance_cost += cost ?? 0;
+    } else {
+      user.other_requests++;
+      if (cost === null) user.unknown_other_cost_requests++;
+      user.other_cost += cost ?? 0;
     }
   }
   return [...users.values()].map(({ models, ...user }) => ({

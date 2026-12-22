@@ -821,6 +821,9 @@ export interface AdminUserSummary {
   image_cost: number;
   video_cost: number;
   enhance_cost: number;
+  other_requests: number;
+  other_cost: number;
+  unknown_other_cost_requests: number;
   model_usage?: AdminModelUsageSummary[];
   unknown_cost_requests: number;
   unknown_image_cost_requests: number;

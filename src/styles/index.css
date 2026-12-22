@@ -5,6 +5,7 @@
 @import './mosaic.css';
 @import './detail.css';
 @import './composer.css';
+@import './library.css';
 
 .pr-entry {
   padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))

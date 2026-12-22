@@ -12,6 +12,7 @@ import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/sav
 import { displayReferencePrompt, readReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
 import { getStableImageTag } from '../lib/references/referenceTokens';
 import { personColor } from './PersonAssignment';
+import { SavedLibraryDialog } from './SavedLibraryDialog';
 import { SavedPeople } from './SavedPeople';
 import { addSavedPersonToDraft, findPersonMentions, getPersonDefinitions, getPersonGroups, getPersonId, getPersonTag } from '../lib/references/personReferences';
 import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCostPreview';
@@ -678,7 +679,6 @@ export const Controls: React.FC<ControlsProps> = ({
   const [isDraggingSavedRef, setIsDraggingSavedRef] = useState(false); // New state for visual feedback
   const [draggedGalleryItem, setDraggedGalleryItem] = useState<SavedReferenceImage | null>(null); // Track gallery item being dragged
   const refGalleryRef = useRef<HTMLButtonElement>(null);
-  const galleryDropdownRef = useRef<HTMLDivElement>(null);
 
   // Undo state for reference removal and clearing the composer.
   const [undoStack, setUndoStack] = useState<{ images: ReferenceImage[]; positions?: number[]; prompt?: string; imagePromptCategory?: GenerationConfig['imagePromptCategory']; promptPreparation?: GenerationConfig['promptPreparation']; youtubeSource?: GenerationConfig['youtubeSource']; personGroups?: GenerationConfig['personGroups']; h3MaxOptions?: GenerationConfig['h3MaxOptions']; clearedConfig?: GenerationConfig }[]>([]);
@@ -728,7 +728,6 @@ export const Controls: React.FC<ControlsProps> = ({
   }, [isRefGalleryOpen]);
 
   useComposerPopover(isTemplateMenuOpen, templateButtonRef, templateMenuRef);
-  useComposerPopover(isRefGalleryOpen, refGalleryRef, galleryDropdownRef);
   useComposerPopover(isBrainstormPanelOpen, brainstormButtonRef, brainstormPanelRef);
   useLayoutEffect(() => {
     if (!isMinimized) return;
@@ -1684,20 +1683,16 @@ export const Controls: React.FC<ControlsProps> = ({
     } else if (isBrainstormPanelOpen) {
       setIsBrainstormPanelOpen(false);
       brainstormButtonRef.current?.focus();
-    } else if (isRefGalleryOpen) {
-      setIsRefGalleryOpen(false);
-      refGalleryRef.current?.focus();
     } else closeRefPopover();
   };
 
   useEffect(() => {
     if (isTemplateMenuOpen) templateMenuRef.current?.focus();
     if (isBrainstormPanelOpen) brainstormPanelRef.current?.focus({ preventScroll: true });
-    if (isRefGalleryOpen) galleryDropdownRef.current?.focus({ preventScroll: true });
-  }, [isTemplateMenuOpen, isBrainstormPanelOpen, isRefGalleryOpen]);
+  }, [isTemplateMenuOpen, isBrainstormPanelOpen]);
 
   useEffect(() => {
-    if (!isTemplateMenuOpen && !isBrainstormPanelOpen && !isRefGalleryOpen) return;
+    if (!isTemplateMenuOpen && !isBrainstormPanelOpen) return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       if (document.querySelector?.('[aria-modal="true"], dialog[open]')) return;
@@ -1706,7 +1701,7 @@ export const Controls: React.FC<ControlsProps> = ({
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [isTemplateMenuOpen, isBrainstormPanelOpen, isRefGalleryOpen]);
+  }, [isTemplateMenuOpen, isBrainstormPanelOpen]);
 
   // --- Brainstorm Handlers ---
 
@@ -2847,7 +2842,7 @@ export const Controls: React.FC<ControlsProps> = ({
 
   const nextPrice = isVideoMode ? videoPrice : activeRequests > 0 ? `+${imageCostLabel}` : imageCostLabel;
   const showPrice = !hasStaleEnhancedPrompt && (!activeRequests || canGenerate);
-  const menuOpen = isTemplateMenuOpen || isBrainstormActive || isRefGalleryOpen || !!activeRefPopover;
+  const menuOpen = isTemplateMenuOpen || isBrainstormActive || !!activeRefPopover;
   const references = (
     <>
       {!isVideoMode && editAreaSourceId && config.referenceImages.find(ref => ref.id === editAreaSourceId) && <ImageEditArea
@@ -2997,14 +2992,10 @@ export const Controls: React.FC<ControlsProps> = ({
                         <span>Saved{refGallery.length > 0 ? ` ${refGallery.length}` : ''}</span>
                     </button>
 
-                    {/* Reference Gallery Dropdown - rendered via portal */}
-                    {isRefGalleryOpen && createPortal(
-                        <div 
-                            ref={galleryDropdownRef}
-                            role="dialog"
-                            aria-label="Saved References"
-                            tabIndex={-1}
-                            onKeyDown={keepComposerMenuFocus}
+                    {isRefGalleryOpen && (
+                        <SavedLibraryDialog tab={refGalleryTab} onTabChange={setRefGalleryTab} imageCount={refGallery.length}
+                            fileOver={!!fileDropTab} dragging={!!draggedGalleryItem}
+                            onClose={() => { setIsRefGalleryOpen(false); refGalleryRef.current?.focus(); }}
                             onDragOver={event => {
                               if (!claimSavedFileDrag(event)) return;
                               event.dataTransfer.dropEffect = 'copy';
@@ -3014,30 +3005,20 @@ export const Controls: React.FC<ControlsProps> = ({
                             onDragLeave={event => {
                               if (!event.currentTarget.contains(event.relatedTarget as Node)) setFileDropTab(null);
                             }}
-                            onDrop={handleLibraryFileDrop}
-                            className={`pr-popover pr-composer-popover w-[368px] ${fileDropTab ? 'ring-2 ring-royal-300' : ''}`}
-                        >
-                            <div className="flex items-center justify-between gap-2 px-4 pt-3">
-                                <span className="pr-title text-base">Saved References</span>
-                                <button type="button" aria-label="Close saved references" onClick={closeComposerMenu} className="pr-icon grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
-                            </div>
-                            <div className="flex gap-1 border-b border-white/10 p-3" role="tablist" aria-label="Saved reference types">
-                              <button type="button" role="tab" aria-selected={refGalleryTab === 'images'} onClick={() => setRefGalleryTab('images')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><ImageIcon className="h-4 w-4" />Images <span className="text-xs">{refGallery.length}</span></button>
-                              <button type="button" role="tab" aria-selected={refGalleryTab === 'people'} onClick={() => setRefGalleryTab('people')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><Users className="h-4 w-4" />People</button>
-                            </div>
-                            {refGalleryError && <p role="alert" className="px-3 pt-2 text-xs text-red-300">{refGalleryError}</p>}
-                            {fileDropError?.tab === refGalleryTab && <p role="alert" className="whitespace-pre-line px-3 pt-2 text-xs text-red-300">{fileDropError.message}</p>}
-                            {refGalleryTab === 'images' && savingDroppedImages && <p role="status" className="px-3 pt-2 text-xs text-royal-300">Saving dropped references…</p>}
+                            onDrop={handleLibraryFileDrop}>
+                            {refGalleryError && <p role="alert" className="pr-library-alert">{refGalleryError}</p>}
+                            {fileDropError?.tab === refGalleryTab && <p role="alert" className="pr-library-alert">{fileDropError.message}</p>}
+                            {refGalleryTab === 'images' && savingDroppedImages && <p role="status" className="sr-only">Saving dropped references…</p>}
                             {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config} fileDropRef={peopleFileDrop}
                               addDisabled={isH3VideoConfig && h3State.mode !== 'reference_to_video' ? 'Choose Reference to Video Max to add a saved person, or attach individual photos for this action.' : !isH3VideoConfig && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame) ? 'Remove frame roles before adding people.' : undefined}
                               onAdd={person => onChange(addSavedPersonToDraft(config, person, maxReferenceImages))}
                               onSaved={() => {}} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}
-                              onUpload={handleLibraryFileDrop} references={config.referenceImages} loadError={refGalleryError} importing={savingDroppedImages}
+                              onUpload={handleLibraryFileDrop} references={config.referenceImages} limit={config.referenceImages.length < maxReferenceImages ? undefined
+                                : maxReferenceImages ? `Limit reached: ${maxReferenceImages} ${maxReferenceImages === 1 ? 'image' : 'images'} max.` : 'This action does not accept image inputs.'}
+                              loadError={refGalleryError} importing={savingDroppedImages}
                               onSaved={image => setRefGallery(current => current.map(item => item.id === image.id ? image : item))}
                               onRemove={handleDeleteFromGallery} onDragStart={handleGalleryItemDragStart} onDragEnd={handleGalleryItemDragEnd} />}
-
-                        </div>,
-                        document.body
+                        </SavedLibraryDialog>
                     )}
                 </div>
 
@@ -3568,7 +3549,7 @@ export const Controls: React.FC<ControlsProps> = ({
         onDrop={isMuseVideo2 ? event => readAttachments(() => handleDrop(event)) : handleDrop}
         onPaste={handlePaste}
     >
-      {menuOpen && !draggedGalleryItem && createPortal(
+      {menuOpen && createPortal(
         <div aria-hidden="true" className="fixed inset-0 z-[219]" onMouseDown={event => event.preventDefault()} onClick={closeComposerMenu} />,
         document.body
       )}

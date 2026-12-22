@@ -1,7 +1,8 @@
 import { getSavedPersonDraftGroup } from '../lib/references/personReferences';
 import { readSavedPhoto } from '../lib/references/savedReferenceFiles';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Globe2, ImagePlus, Loader2, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { ArrowLeft, Check, ImagePlus, Loader2, Plus, RefreshCw, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { SavedReferenceTile } from './SavedReferenceTile';
 import { SavedVisibilityControl } from './SavedVisibilityControl';
 import type { GenerationConfig, ReferenceImage, SavedPerson, SavedPersonSummary, SavedReferenceImage } from '../types';
 import { getSavedPeople, getSavedPeopleCovers, getSavedPerson, removeSavedPerson, savePerson } from '../services/storageService';
@@ -43,7 +44,7 @@ export const SavedPeople: React.FC<{
     if (!panel.current || document.activeElement !== document.body) return;
     if (editorId) panel.current.querySelector('h3')?.focus();
     else if (previous) {
-      const editButton = panel.current.querySelector<HTMLButtonElement>(`[data-edit-person="${CSS.escape(previous)}"]`);
+      const editButton = panel.current.querySelector<HTMLButtonElement>(`[data-saved="${CSS.escape(previous)}"] [data-edit]`);
       (editButton || panel.current.querySelector<HTMLButtonElement>('[data-new-person]'))?.focus();
     }
   }, [editorId]);
@@ -181,15 +182,14 @@ export const SavedPeople: React.FC<{
   React.useImperativeHandle(fileDropRef, () => upload);
 
   const control = 'transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pr-focus)] disabled:cursor-not-allowed disabled:opacity-50';
-  const button = `${control} inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-[13px] font-medium`;
+  const button = `${control} inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2 text-[13px] font-medium`;
   const icon = `${control} pr-icon grid h-11 w-11 shrink-0 place-items-center`;
-  const dropZone = 'flex items-center gap-2 rounded-2xl border border-dashed border-royal-300/40 bg-royal-500/10 px-3 text-xs leading-4 text-royal-200';
-  const alert = 'rounded-2xl border border-red-300/25 bg-red-500/10 p-3 text-xs leading-5 text-red-200 [overflow-wrap:anywhere]';
+  const canCreate = people.length > 0 || !error;
+  const failure = error && <div role="alert" className="pr-library-alert flex flex-wrap items-center justify-between gap-2">
+    <span>{error}</span>{!editor && <button type="button" className={`${button} pr-secondary`} onClick={() => setReload(value => value + 1)}>Retry</button>}
+  </div>;
 
-  return <div ref={panel} role="group" aria-label="Saved people" className="min-w-0 space-y-3 p-3 text-left text-[var(--pr-text)]">
-    {!editor && <p className={`${dropZone} justify-center py-3`}>
-      <ImagePlus aria-hidden="true" className="h-4 w-4 shrink-0" />Drop photos here to create a person
-    </p>}
+  return <div ref={panel} role="group" aria-label="Saved people" className="pr-library-view text-left">
     {loading && !editor ? <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-[var(--pr-muted)]">
       <Loader2 aria-hidden="true" className="h-5 w-5 text-royal-300 motion-safe:animate-spin" />Loading people&#8230;
     </div> : editor ? <>
@@ -199,31 +199,31 @@ export const SavedPeople: React.FC<{
         </button>
         <h3 tabIndex={-1} className="pr-title text-lg">{editor.isNew ? 'New saved person' : 'Edit saved person'}</h3>
       </div>
-      <div className="space-y-2">
+      <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
         <label className="block text-xs font-medium text-[var(--pr-muted)]">Person name
           <input aria-label="Saved person name" value={editor.person.name} maxLength={40} disabled={busy} onChange={event => update({ name: event.target.value })}
             className={`${control} pr-field mt-1.5 block min-h-11 w-full min-w-0 px-3 py-2 text-base`} placeholder="e.g. Alex" />
         </label>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px]">
+        <SavedVisibilityControl isShared={editor.person.isShared === true} disabled={busy} onChange={isShared => update({ isShared })} />
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px] sm:col-span-2">
           <input type="checkbox" checked={editor.person.isMe} disabled={busy} onChange={event => update({ isMe: event.target.checked })} className={`${control} h-5 w-5 shrink-0 accent-royal-600`} />
           <span className="shrink-0">This is me</span>
           <span className="ml-auto text-right text-xs leading-4 text-[var(--pr-muted)]">Use Me when available</span>
         </label>
-        <SavedVisibilityControl isShared={editor.person.isShared === true} disabled={busy} onChange={isShared => update({ isShared })} />
       </div>
       <div className="space-y-2 border-t border-[var(--pr-line)] pt-3">
         <div className="flex items-center justify-between gap-2 text-[13px] font-medium">
           <span>Select photos of this person</span>
           <span aria-live="polite" className="pr-chip shrink-0 px-2 py-1 text-xs tabular-nums">{editor.person.photos.length}/16</span>
         </div>
-        <div className={`${dropZone} justify-between py-1`}>
-          <span>Drop photos here to add to this person</span>
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-royal-300/40 bg-royal-500/10 p-2 pl-3.5 text-xs text-royal-200">
+          <span><span className="pr-drop-hint">Drop photos here to add to this person</span><span className="pr-touch-hint">Add more photos of this person</span></span>
           <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className={`${button} pr-secondary shrink-0`}>
             <ImagePlus aria-hidden="true" className="h-4 w-4" />Upload
           </button>
           <input type="file" ref={fileInput} accept="image/*" multiple className="hidden" onChange={(event: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(event.target.files || []) as File[]; event.target.value = ''; if (files.length) void upload(files).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not add photos.')); }} />
         </div>
-        <div role="group" aria-label="Person photo choices" className="custom-scrollbar grid max-h-[clamp(9rem,32dvh,17rem)] grid-cols-[repeat(auto-fill,minmax(min(3.5rem,100%),1fr))] gap-2 overflow-y-auto p-1 empty:hidden">
+        <div role="group" aria-label="Person photo choices" className="grid grid-cols-[repeat(auto-fill,minmax(min(4.5rem,100%),1fr))] gap-2 empty:hidden">
           {selectablePhotos?.map((photo, index) => {
             const selected = editor.person.photos.some(item => item.data === photo.data);
             return <button key={`${photo.id}:${index}`} type="button" disabled={busy} aria-label={`Photo ${index + 1}`} aria-pressed={selected} onClick={() => togglePhoto(photo)}
@@ -237,28 +237,26 @@ export const SavedPeople: React.FC<{
         </div>
         <p className="rounded-xl bg-royal-300/10 px-3 py-2 text-xs leading-5 text-[var(--pr-muted)]">Save your changes, then choose Update photos to apply them to this draft. The scene prompt stays the same.</p>
       </div>
-      <div className="flex flex-wrap gap-2 border-t border-[var(--pr-line)] pt-3">
-        {!editor.isNew && <button type="button" disabled={busy} onClick={remove} className={`${button} grow rounded-full text-red-200 hover:bg-red-500/15`}>
-          <Trash2 aria-hidden="true" className="h-4 w-4 shrink-0" />Remove saved person
-        </button>}
-        <button type="button" disabled={busy || !editor.person.name.trim() || !editor.person.photos.length} onClick={save} className={`${button} pr-primary grow`}>
-          {busy && <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />}Save person
-        </button>
+      <div className="pr-library-foot">
+        {failure}
+        <div className="pr-library-actions">
+          {!editor.isNew && <button type="button" disabled={busy} onClick={remove} aria-label="Remove saved person" className="pr-library-remove">
+            <Trash2 aria-hidden="true" className="h-4 w-4 shrink-0" />Remove
+          </button>}
+          <button type="button" disabled={busy || !editor.person.name.trim() || !editor.person.photos.length} onClick={save} className="pr-primary">
+            {busy && <Loader2 aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />}Save person
+          </button>
+        </div>
       </div>
     </> : <>
-      {(people.length > 0 || !error) && <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="pr-title text-sm">{people.length} saved {people.length === 1 ? 'person' : 'people'}</p>
-        <button type="button" data-new-person disabled={busy || !!error} onClick={() => { setExtraPhotos([]); setEditor({ person: emptyPerson(), isNew: true }); setError(''); setNotice(''); setRemoved(null); }} className={`${button} pr-primary`}>
-          <Plus aria-hidden="true" className="h-4 w-4" />New person
-        </button>
-      </div>}
-      {!people.length && !error && <div className="pr-empty px-4 py-6 text-center">
-        <Users aria-hidden="true" className="mx-auto h-7 w-7 text-royal-300" />
-        <p className="pr-title mt-3 text-base">Save a person once</p>
-        <p className="mt-1 text-xs leading-5 text-[var(--pr-muted)]">Add all their reference photos to any generation with one click.</p>
-      </div>}
-      <div role="group" aria-label="Saved person cards" aria-busy={coverState === 'loading' && !error}
-        className="custom-scrollbar grid max-h-[clamp(13rem,46dvh,25rem)] grid-cols-[repeat(auto-fill,minmax(min(7.25rem,100%),1fr))] gap-2.5 overflow-y-auto p-1 empty:hidden">
+      {addDisabled && <p className="rounded-2xl bg-amber-400/10 px-3 py-2.5 text-[13px] leading-5 text-amber-200">{addDisabled}</p>}
+      <div role="group" aria-label="Saved person cards" aria-busy={coverState === 'loading' && !error} className="pr-saved-grid">
+        {canCreate && <button type="button" data-new-person aria-label="New person" disabled={busy || !!error} className="pr-saved-new"
+          onClick={() => { setExtraPhotos([]); setEditor({ person: emptyPerson(), isNew: true }); setError(''); setNotice(''); setRemoved(null); }}>
+          <span className="pr-saved-new-icon"><UserPlus aria-hidden="true" className="h-5 w-5" /></span>
+          New person
+          <small className="pr-drop-hint">Drop photos or click</small>
+        </button>}
         {people.map((person, index) => {
           let linked = false, linkError = '';
           try { linked = !!(draft && getSavedPersonDraftGroup(draft, person)); }
@@ -267,45 +265,35 @@ export const SavedPeople: React.FC<{
           const action = linked ? `Update ${name} photos` : `Add ${name}`;
           const cover = covers[person.id];
           const isOpening = opening === person.id;
-          return <div key={person.id} className="relative min-w-0">
-            <button type="button" disabled={busy || !!addDisabled} aria-busy={isOpening} title={addDisabled || linkError || action} aria-label={action}
-              onClick={() => { if (linkError) setError(linkError); else void add(person); }}
-              className={`${control} flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[18px] border border-[var(--pr-line)] border-t-white/30 bg-[var(--pr-field)] text-left hover:border-royal-300 ${isOpening ? 'disabled:!opacity-100' : ''}`}>
-              <span className="relative block aspect-square w-full shrink-0 bg-gradient-to-br from-royal-500/25 to-transparent">
-                {cover ? <img src={cover} alt="" className="absolute inset-0 h-full w-full object-cover" />
-                  : coverState === 'loading' ? <span className="absolute inset-0 bg-royal-300/15 motion-safe:animate-pulse" />
-                  : <Users aria-hidden="true" className="absolute inset-0 m-auto h-8 w-8 text-royal-300" />}
-                <span className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--pr-field)] from-25% to-transparent" />
-                {isOpening && <span className="absolute inset-0 grid place-items-center bg-black/40">
-                  <Loader2 aria-hidden="true" className="h-6 w-6 text-white motion-safe:animate-spin" />
-                </span>}
-              </span>
-              <span className="relative -mt-4 w-full px-2.5 text-sm font-medium leading-[18px] [overflow-wrap:anywhere]" title={name}>{name}</span>
-              {person.isShared && <span className="mt-1 flex items-center gap-1 px-2.5 text-[11px] text-[var(--pr-muted)]"><Globe2 aria-hidden="true" className="h-3 w-3" />All users</span>}
-              <span className="mt-auto flex items-center gap-1 px-2.5 pb-2.5 pt-2 text-xs font-medium text-royal-300">
-                {!linked && !isOpening && <Plus aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-                {isOpening ? 'Loading…' : linked ? 'Update photos' : 'Add person'}
-              </span>
-            </button>
-            {person.canEdit !== false && <button type="button" data-edit-person={person.id} disabled={busy} title={`Edit ${name}`} aria-label={`Edit saved ${name}`} onClick={() => void edit(person)}
-              className={`${control} absolute right-1.5 top-1.5 grid h-11 w-11 place-items-center rounded-full border border-white/30 bg-gray-950/75 text-white shadow-md hover:bg-royal-600`}>
-              <Pencil aria-hidden="true" className="h-4 w-4" />
-            </button>}
-          </div>;
+          return <SavedReferenceTile key={person.id} savedId={person.id} name={name} shared={person.isShared} active={linked}
+            note={isOpening ? 'Loading…' : linked ? 'Update photos' : undefined}
+            disabled={busy || !!addDisabled} aria-busy={isOpening} title={addDisabled || linkError || action} aria-label={action}
+            mark={isOpening ? <Loader2 aria-hidden="true" className="h-5 w-5 motion-safe:animate-spin" />
+              : linked ? <RefreshCw aria-hidden="true" className="h-[18px] w-[18px]" /> : <Plus aria-hidden="true" className="h-5 w-5" />}
+            onClick={() => { if (linkError) setError(linkError); else void add(person); }}
+            editLabel={`Edit saved ${name}`} editDisabled={busy} onEdit={person.canEdit === false ? undefined : () => void edit(person)}>
+            {cover ? <img src={cover} alt="" draggable={false} decoding="async" />
+              : coverState === 'loading' ? <span className="absolute inset-0 bg-royal-300/15 motion-safe:animate-pulse" />
+              : <Users aria-hidden="true" className="absolute inset-0 m-auto h-8 w-8 text-royal-300" />}
+          </SavedReferenceTile>;
         })}
       </div>
-      {coverState === 'failed' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-royal-300/10 p-2 text-xs text-[var(--pr-muted)]">
+      {!people.length && !error && <div className="pr-empty px-4 py-8 text-center">
+        <Users aria-hidden="true" className="mx-auto h-7 w-7 text-royal-300" />
+        <p className="pr-title mt-3 text-base text-[var(--pr-text)]">Save a person once</p>
+        <p className="mt-1 text-xs leading-5 text-[var(--pr-muted)]">Add all their reference photos to any generation with one click.</p>
+      </div>}
+      {coverState === 'failed' && <div role="status" className="pr-library-note flex flex-wrap items-center justify-between gap-2">
         Photos didn’t load. <button type="button" className={`${button} pr-secondary`} onClick={() => setReload(value => value + 1)}>Retry</button>
       </div>}
-      {addDisabled && <p className="rounded-2xl bg-amber-400/10 px-3 py-2 text-xs leading-5 text-amber-200">{addDisabled}</p>}
+      {(error || notice) && <div className="pr-library-foot">
+        {failure}
+        {notice && <div role="status" className="pr-library-note flex items-center gap-2 !py-1.5 !pr-1.5">
+          <span className="min-w-0 flex-1">{notice}</span>
+          {removed && <button type="button" disabled={busy} className={`${button} pr-secondary`} onClick={undo}>Undo</button>}
+          <button type="button" aria-label="Dismiss saved people message" className={icon} onClick={() => { setNotice(''); setRemoved(null); }}><X aria-hidden="true" className="h-4 w-4" /></button>
+        </div>}
+      </div>}
     </>}
-    {error && <div role="alert" className={alert}>
-      {error}{!editor && <button type="button" className={`${button} pr-secondary ml-2`} onClick={() => setReload(value => value + 1)}>Retry</button>}
-    </div>}
-    {notice && !editor && <div role="status" className="flex items-center gap-1 rounded-2xl border border-[var(--pr-line)] bg-royal-500/15 p-1.5 pl-3 text-xs leading-5">
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{notice}</span>
-      {removed && <button type="button" disabled={busy} className={`${button} pr-secondary`} onClick={undo}>Undo</button>}
-      <button type="button" aria-label="Dismiss saved people message" className={icon} onClick={() => { setNotice(''); setRemoved(null); }}><X aria-hidden="true" className="h-4 w-4" /></button>
-    </div>}
   </div>;
 };

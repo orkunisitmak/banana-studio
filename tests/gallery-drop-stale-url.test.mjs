@@ -69,7 +69,7 @@ test('dropping a gallery image onto the prompt box renews an expired signed link
   assert.equal(updates[0].referenceImages?.[0]?.data, 'data:image/png;base64,eA==', 'reference data');
 });
 test('dropping a gallery image onto the saved-references button renews an expired signed link first', async () => {
-  const btn = handlers.find(p => typeof p.className === 'string' && p.className.includes('w-12 h-12'));
+  const btn = handlers.find(p => p['aria-label'] === 'Reference Gallery');
   assert.ok(btn, 'saved references button rendered');
   fetched.length = 0; globalThis.__saved.length = 0;
   await btn.onDrop(drop); await settle();
@@ -93,14 +93,14 @@ test('prompt box drop: when the original link also fails, no reference is added'
   assert.equal(updates.length, 0, 'no reference added');
 });
 test('saved-references drop: a failed renewal falls back to the original link and saves the reference', async () => {
-  const btn = handlers.find(p => typeof p.className === 'string' && p.className.includes('w-12 h-12'));
+  const btn = handlers.find(p => p['aria-label'] === 'Reference Gallery');
   fetched.length = 0; globalThis.__saved.length = 0;
   await btn.onDrop(dropOf(norefreshOk)); await settle();
   assert.deepEqual(fetched, [norefreshOk]);
   assert.equal(globalThis.__saved.length, 1);
 });
 test('saved-references drop: when the original link also fails, nothing is saved', async () => {
-  const btn = handlers.find(p => typeof p.className === 'string' && p.className.includes('w-12 h-12'));
+  const btn = handlers.find(p => p['aria-label'] === 'Reference Gallery');
   fetched.length = 0; globalThis.__saved.length = 0;
   await btn.onDrop(dropOf(norefreshBad)); await settle();
   assert.deepEqual(fetched, [norefreshBad]);

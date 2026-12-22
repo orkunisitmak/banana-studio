@@ -508,11 +508,11 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
           if (isOpen) close();
           else { reset(); setSelectedPersonIds(people.map(group => group.id)); setIsOpen(true); }
         }}
-        className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl border border-dashed border-royal-300/40 bg-royal-500/10 text-royal-200 transition-colors hover:border-royal-300 hover:bg-royal-500/20 aria-expanded:border-royal-300 aria-expanded:bg-royal-600 aria-expanded:text-white"
+        className="pr-add"
         title="YouTube Channel or Video"
       >
         <Youtube className="h-[18px] w-[18px]" aria-hidden="true" />
-        <span className="text-[10px] font-semibold leading-none">YT</span>
+        <span>YT</span>
       </button>
 
       {isOpen && createPortal(

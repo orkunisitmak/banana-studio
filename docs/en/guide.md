@@ -87,7 +87,7 @@ Outside a thin seam (8–32 px) where both sides are blended, the original is no
 3. Review the episode promise and selected people. Adjust the brief before Brainstorm to redirect the concept.
 4. Add identity/object references or earlier channel covers as style examples. Explain a reference's role when it could be ambiguous.
 5. Choose idea/image counts, brainstorm and compare the results.
-6. Open a result and choose **YouTube Preview** to evaluate the cover in a simulated YouTube feed layout.
+6. Open a result and choose **YouTube** to evaluate the cover in a simulated YouTube feed layout.
 
 Footage analysis accepts published videos with a known duration up to 2.5 hours; active live streams are unsupported. Google/provider access to the video is also required. Review factual analysis before using it.
 

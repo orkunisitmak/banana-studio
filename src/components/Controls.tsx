@@ -9,7 +9,7 @@ import { resolveProvider, PROVIDER_LABELS } from '../lib/providers';
 import { SavedReferenceImages } from './SavedReferenceImages';
 import { getClipboardImages } from '../lib/references/clipboardImages';
 import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/savedReferenceFiles';
-import { displayReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
+import { displayReferencePrompt, readReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
 import { getStableImageTag } from '../lib/references/referenceTokens';
 import { personColor } from './PersonAssignment';
 import { SavedPeople } from './SavedPeople';
@@ -17,7 +17,7 @@ import { addSavedPersonToDraft, findPersonMentions, getPersonDefinitions, getPer
 import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCostPreview';
 import { Dropdown } from './ControlDropdown';
 import { isComparableImage } from './imageComparison';
-import { ImageCountControl, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_ACTIONS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
+import { ImageCountControl, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
 import { OpenAIImageSettings } from './OpenAIImageSettings';
 import { H3MaxDuration, H3MaxSettings, getH3MaxImageLabel, getH3MaxUIState } from './H3MaxSettings';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
@@ -294,7 +294,7 @@ const GalleryReferences = ({ images, onAdd, disabled }: {
     <section className="pr-samples" aria-label="Add from gallery">
       <h2 className="pr-label">Add from gallery</h2>
       {suggestions.map((media, index) => {
-        const title = (media.originalPrompt || media.prompt)?.trim().slice(0, 90) || `Image ${index + 1}`;
+        const title = readReferencePrompt(media.originalPrompt || media.prompt || '', media.referenceImages).trim().slice(0, 90) || `Image ${index + 1}`;
         const label = `Add as reference: ${title}`;
         return (
           <button
@@ -2876,125 +2876,8 @@ export const Controls: React.FC<ControlsProps> = ({
           setGenerationError(null);
         }}
       />}
-      <section aria-label="References">
-        <h2 className="pr-label mb-2">References</h2>
+      <section aria-label="References" className="min-w-0 flex-1">
         <div className="pr-refs">
-                {/* Reference Gallery Button */}
-                <div className="relative shrink-0">
-                    <button
-                        ref={refGalleryRef}
-                        type="button"
-                        aria-label="Reference Gallery"
-                        aria-haspopup="dialog"
-                        aria-expanded={isRefGalleryOpen}
-                        onClick={() => setIsRefGalleryOpen(!isRefGalleryOpen)}
-                        onDragOver={handleGalleryDragOver}
-                        onDragLeave={handleGalleryDragLeave}
-                        onDrop={event => {
-                          if (event.dataTransfer.types?.includes('application/nanogen-media')) event.stopPropagation();
-                          return handleGalleryDrop(event);
-                        }}
-                        className={`pr-add w-12 h-12 sm:h-16 sm:w-16 ${isDraggingToGallery ? 'ring-2 ring-emerald-400' : ''}`}
-                        title={isDraggingToGallery ? "Drop to save" : "Reference Gallery"}
-                    >
-                        <FolderOpen className={`w-4 h-4 ${isDraggingToGallery ? 'text-green-400' : ''}`} />
-                        <span>Saved{refGallery.length > 0 ? ` ${refGallery.length}` : ''}</span>
-                    </button>
-
-                    {/* Reference Gallery Dropdown - rendered via portal */}
-                    {isRefGalleryOpen && createPortal(
-                        <div 
-                            ref={galleryDropdownRef}
-                            role="dialog"
-                            aria-label="Saved References"
-                            tabIndex={-1}
-                            onKeyDown={keepComposerMenuFocus}
-                            onDragOver={event => {
-                              if (!claimSavedFileDrag(event)) return;
-                              event.dataTransfer.dropEffect = 'copy';
-                              setIsDragging(false);
-                              setFileDropTab(refGalleryTab);
-                            }}
-                            onDragLeave={event => {
-                              if (!event.currentTarget.contains(event.relatedTarget as Node)) setFileDropTab(null);
-                            }}
-                            onDrop={handleLibraryFileDrop}
-                            className={`pr-popover pr-composer-popover w-[368px] ${fileDropTab ? 'ring-2 ring-royal-300' : ''}`}
-                        >
-                            <div className="flex items-center justify-between gap-2 px-4 pt-3">
-                                <span className="pr-title text-base">Saved References</span>
-                                <button type="button" aria-label="Close saved references" onClick={closeComposerMenu} className="pr-icon grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
-                            </div>
-                            <div className="flex gap-1 border-b border-white/10 p-3" role="tablist" aria-label="Saved reference types">
-                              <button type="button" role="tab" aria-selected={refGalleryTab === 'images'} onClick={() => setRefGalleryTab('images')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><ImageIcon className="h-4 w-4" />Images <span className="text-xs">{refGallery.length}</span></button>
-                              <button type="button" role="tab" aria-selected={refGalleryTab === 'people'} onClick={() => setRefGalleryTab('people')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><Users className="h-4 w-4" />People</button>
-                            </div>
-                            {refGalleryError && <p role="alert" className="px-3 pt-2 text-xs text-red-300">{refGalleryError}</p>}
-                            {fileDropError?.tab === refGalleryTab && <p role="alert" className="whitespace-pre-line px-3 pt-2 text-xs text-red-300">{fileDropError.message}</p>}
-                            {refGalleryTab === 'images' && savingDroppedImages && <p role="status" className="px-3 pt-2 text-xs text-royal-300">Saving dropped references…</p>}
-                            {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config} fileDropRef={peopleFileDrop}
-                              addDisabled={isH3VideoConfig && h3State.mode !== 'reference_to_video' ? 'Choose Reference to Video Max to add a saved person, or attach individual photos for this action.' : !isH3VideoConfig && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame) ? 'Remove frame roles before adding people.' : undefined}
-                              onAdd={person => onChange(addSavedPersonToDraft(config, person, maxReferenceImages))}
-                              onSaved={() => {}} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}
-                              onUpload={handleLibraryFileDrop} references={config.referenceImages} loadError={refGalleryError} importing={savingDroppedImages}
-                              onSaved={image => setRefGallery(current => current.map(item => item.id === image.id ? image : item))}
-                              onRemove={handleDeleteFromGallery} onDragStart={handleGalleryItemDragStart} onDragEnd={handleGalleryItemDragEnd} />}
-
-                        </div>,
-                        document.body
-                    )}
-                </div>
-
-                {isMuseVideo2 && museImageReferences && (
-                  <label className="pr-add relative h-12 w-12 cursor-pointer focus-within:ring-2 focus-within:ring-royal-300 sm:h-16 sm:w-16" title="Add multiple media types together">
-                    <input type="file" className="sr-only" aria-label="Add mixed media" multiple
-                      accept={`image/*,${nativeAudioAccept}${maxReferenceVideos ? `,${nativeVideoAccept}` : ''}`} onChange={handleMuseFileUpload} />
-                    <Plus className="h-4 w-4" />
-                    <span>Media</span>
-                  </label>
-                )}
-                <input ref={refInputRef} type="file" className="hidden" accept={isFalSeedance ? '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif' : isEvoH3 ? 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif' : 'image/*'} multiple={isMuseVideo2 ? maxReferenceImages > 1 : !isLayerize} onChange={isMuseVideo2 ? handleMuseFileUpload : handleRefImageUpload} />
-                <button onClick={() => refInputRef.current?.click()} aria-label="Add reference images" disabled={maxReferenceImages === 0 || isMuseVideo2 && displayedImages.length >= maxReferenceImages} title={maxReferenceImages === 0 ? 'This action does not accept image inputs' : `Add images (max ${maxReferenceImages})`} className="pr-add h-12 w-12 sm:h-16 sm:w-16">
-                    <ImagePlus className="h-4 w-4" />
-                    <span>{isMuseVideo2 ? `Ref ${displayedImages.length}/${maxReferenceImages}` : 'Ref'}</span>
-                </button>
-
-                {isVideoMode && maxReferenceVideos > 0 && (<>
-                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig || isMuseVideo2 ? nativeVideoAccept : 'video/*,.mp4,.mov'} multiple={!isMuseVideo2 || maxReferenceVideos > 1} onChange={isMuseVideo2 ? handleMuseFileUpload : handleVideoFileUpload} />
-                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" disabled={isMuseVideo2 && currentReferenceVideos.length + uploadingReferenceVideos >= maxReferenceVideos} className="pr-add h-12 w-12 sm:h-16 sm:w-16" title={`Add video (max ${maxReferenceVideos}, ${isHappyWan ? HAPPY_WAN_LIMITS.videoMaxMB : isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
-                    <Film className="h-4 w-4" />
-                    <span>{isMuseVideo2 ? `Vid ${currentReferenceVideos.length + uploadingReferenceVideos}/${maxReferenceVideos}` : 'Vid'}</span>
-                  </button>
-                </>)}
-                {isVideoMode && maxReferenceAudios > 0 && (<>
-                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'audio/mpeg,audio/wav,.mp3,.wav' : nativeAudioAccept} multiple onChange={isMuseVideo2 ? handleMuseFileUpload : handleAudioFileUpload} />
-                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" disabled={isMuseVideo2 && currentReferenceAudios.length >= maxReferenceAudios} className="pr-add h-12 w-12 sm:h-16 sm:w-16" title={`Add audio (max ${maxReferenceAudios}${isHappyWan ? `, ${HAPPY_WAN_LIMITS.audioMaxMB} MB each` : ''})`}>
-                    <Music className="h-4 w-4" />
-                    <span>{isMuseVideo2 ? `Aud ${currentReferenceAudios.length}/${maxReferenceAudios}` : 'Aud'}</span>
-                  </button>
-                </>)}
-
-                {/* YouTube Channel Ref - hidden in video mode */}
-                {!isVideoMode && (
-                <YouTubeChannelRef
-                  analysisDisabledReason={isDraftLoading ? 'Wait for the saved draft to finish loading.' : !enabled('gemini-4-hydrogen') ? 'Enable Gemini 4 Hydrogen in workspace settings to analyze videos.' : null}
-                  brainstormNoText={config.brainstormNoText} onBrainstormNoTextChange={value => onChange(current => ({ ...current, brainstormNoText: value }))}
-                  onAddReferences={(images) => {
-                    // Downloads may finish after the user changes resolution or model.
-                    onChange(current => {
-                      const limit = getReferenceImageLimit(current);
-                      const refs = current.referenceImages || [];
-                      return { ...current, referenceImages: [...refs, ...images.slice(0, Math.max(0, limit - refs.length))] };
-                    });
-                  }}
-                  onPrepareBrainstorm={handleYouTubeBrainstorm}
-                  referenceImages={config.referenceImages}
-                  personGroups={config.personGroups}
-                  draftKey={getYouTubeDraftKey(config)}
-                  remainingSlots={maxReferenceImages - (config.referenceImages?.length || 0)}
-                />
-                )}
-
                 {displayedImages.map((img, index) => (
                     <div
                         key={img.id}
@@ -3091,6 +2974,123 @@ export const Controls: React.FC<ControlsProps> = ({
                         </div>
                     </div>
                 ))}
+
+                {/* Reference Gallery Button */}
+                <div className="relative shrink-0">
+                    <button
+                        ref={refGalleryRef}
+                        type="button"
+                        aria-label="Reference Gallery"
+                        aria-haspopup="dialog"
+                        aria-expanded={isRefGalleryOpen}
+                        onClick={() => setIsRefGalleryOpen(!isRefGalleryOpen)}
+                        onDragOver={handleGalleryDragOver}
+                        onDragLeave={handleGalleryDragLeave}
+                        onDrop={event => {
+                          if (event.dataTransfer.types?.includes('application/nanogen-media')) event.stopPropagation();
+                          return handleGalleryDrop(event);
+                        }}
+                        className={`pr-add ${isDraggingToGallery ? 'ring-2 ring-emerald-400' : ''}`}
+                        title={isDraggingToGallery ? "Drop to save" : "Reference Gallery"}
+                    >
+                        <FolderOpen className={`w-4 h-4 ${isDraggingToGallery ? 'text-green-400' : ''}`} />
+                        <span>Saved{refGallery.length > 0 ? ` ${refGallery.length}` : ''}</span>
+                    </button>
+
+                    {/* Reference Gallery Dropdown - rendered via portal */}
+                    {isRefGalleryOpen && createPortal(
+                        <div 
+                            ref={galleryDropdownRef}
+                            role="dialog"
+                            aria-label="Saved References"
+                            tabIndex={-1}
+                            onKeyDown={keepComposerMenuFocus}
+                            onDragOver={event => {
+                              if (!claimSavedFileDrag(event)) return;
+                              event.dataTransfer.dropEffect = 'copy';
+                              setIsDragging(false);
+                              setFileDropTab(refGalleryTab);
+                            }}
+                            onDragLeave={event => {
+                              if (!event.currentTarget.contains(event.relatedTarget as Node)) setFileDropTab(null);
+                            }}
+                            onDrop={handleLibraryFileDrop}
+                            className={`pr-popover pr-composer-popover w-[368px] ${fileDropTab ? 'ring-2 ring-royal-300' : ''}`}
+                        >
+                            <div className="flex items-center justify-between gap-2 px-4 pt-3">
+                                <span className="pr-title text-base">Saved References</span>
+                                <button type="button" aria-label="Close saved references" onClick={closeComposerMenu} className="pr-icon grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
+                            </div>
+                            <div className="flex gap-1 border-b border-white/10 p-3" role="tablist" aria-label="Saved reference types">
+                              <button type="button" role="tab" aria-selected={refGalleryTab === 'images'} onClick={() => setRefGalleryTab('images')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><ImageIcon className="h-4 w-4" />Images <span className="text-xs">{refGallery.length}</span></button>
+                              <button type="button" role="tab" aria-selected={refGalleryTab === 'people'} onClick={() => setRefGalleryTab('people')} className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full text-xs"><Users className="h-4 w-4" />People</button>
+                            </div>
+                            {refGalleryError && <p role="alert" className="px-3 pt-2 text-xs text-red-300">{refGalleryError}</p>}
+                            {fileDropError?.tab === refGalleryTab && <p role="alert" className="whitespace-pre-line px-3 pt-2 text-xs text-red-300">{fileDropError.message}</p>}
+                            {refGalleryTab === 'images' && savingDroppedImages && <p role="status" className="px-3 pt-2 text-xs text-royal-300">Saving dropped references…</p>}
+                            {refGalleryTab === 'people' ? <SavedPeople references={config.referenceImages} gallery={refGallery} draft={config} fileDropRef={peopleFileDrop}
+                              addDisabled={isH3VideoConfig && h3State.mode !== 'reference_to_video' ? 'Choose Reference to Video Max to add a saved person, or attach individual photos for this action.' : !isH3VideoConfig && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame) ? 'Remove frame roles before adding people.' : undefined}
+                              onAdd={person => onChange(addSavedPersonToDraft(config, person, maxReferenceImages))}
+                              onSaved={() => {}} /> : <SavedReferenceImages images={refGallery} onAdd={handleAddFromGallery}
+                              onUpload={handleLibraryFileDrop} references={config.referenceImages} loadError={refGalleryError} importing={savingDroppedImages}
+                              onSaved={image => setRefGallery(current => current.map(item => item.id === image.id ? image : item))}
+                              onRemove={handleDeleteFromGallery} onDragStart={handleGalleryItemDragStart} onDragEnd={handleGalleryItemDragEnd} />}
+
+                        </div>,
+                        document.body
+                    )}
+                </div>
+
+                {isMuseVideo2 && museImageReferences && (
+                  <label className="pr-add relative cursor-pointer focus-within:ring-2 focus-within:ring-royal-300" title="Add multiple media types together">
+                    <input type="file" className="sr-only" aria-label="Add mixed media" multiple
+                      accept={`image/*,${nativeAudioAccept}${maxReferenceVideos ? `,${nativeVideoAccept}` : ''}`} onChange={handleMuseFileUpload} />
+                    <Plus className="h-4 w-4" />
+                    <span>Media</span>
+                  </label>
+                )}
+                <input ref={refInputRef} type="file" className="hidden" accept={isFalSeedance ? '.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.gif,.heic,.heif' : isEvoH3 ? 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif' : 'image/*'} multiple={isMuseVideo2 ? maxReferenceImages > 1 : !isLayerize} onChange={isMuseVideo2 ? handleMuseFileUpload : handleRefImageUpload} />
+                <button onClick={() => refInputRef.current?.click()} aria-label="Add reference images" disabled={maxReferenceImages === 0 || isMuseVideo2 && displayedImages.length >= maxReferenceImages} title={maxReferenceImages === 0 ? 'This action does not accept image inputs' : `Add images (max ${maxReferenceImages})`} className="pr-add">
+                    <ImagePlus className="h-4 w-4" />
+                    <span>Image{isMuseVideo2 ? ` ${displayedImages.length}/${maxReferenceImages}` : ''}</span>
+                </button>
+
+                {isVideoMode && maxReferenceVideos > 0 && (<>
+                  <input ref={videoInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'video/mp4,video/quicktime,.mp4,.mov' : isH3VideoConfig || isMuseVideo2 ? nativeVideoAccept : 'video/*,.mp4,.mov'} multiple={!isMuseVideo2 || maxReferenceVideos > 1} onChange={isMuseVideo2 ? handleMuseFileUpload : handleVideoFileUpload} />
+                  <button onClick={() => videoInputRef.current?.click()} aria-label="Add video input" disabled={isMuseVideo2 && currentReferenceVideos.length + uploadingReferenceVideos >= maxReferenceVideos} className="pr-add" title={`Add video (max ${maxReferenceVideos}, ${isHappyWan ? HAPPY_WAN_LIMITS.videoMaxMB : isH3VideoConfig && h3State.mode === 'extend_video' ? 50 : MAX_VIDEO_UPLOAD_MB} MB each)`}>
+                    <Film className="h-4 w-4" />
+                    <span>Video{isMuseVideo2 ? ` ${currentReferenceVideos.length + uploadingReferenceVideos}/${maxReferenceVideos}` : ''}</span>
+                  </button>
+                </>)}
+                {isVideoMode && maxReferenceAudios > 0 && (<>
+                  <input ref={audioInputRef} type="file" className="hidden" accept={isMagi2 || isEvoH3 || isFalSeedance || isHappyWan ? 'audio/mpeg,audio/wav,.mp3,.wav' : nativeAudioAccept} multiple onChange={isMuseVideo2 ? handleMuseFileUpload : handleAudioFileUpload} />
+                  <button onClick={() => audioInputRef.current?.click()} aria-label="Add audio input" disabled={isMuseVideo2 && currentReferenceAudios.length >= maxReferenceAudios} className="pr-add" title={`Add audio (max ${maxReferenceAudios}${isHappyWan ? `, ${HAPPY_WAN_LIMITS.audioMaxMB} MB each` : ''})`}>
+                    <Music className="h-4 w-4" />
+                    <span>Audio{isMuseVideo2 ? ` ${currentReferenceAudios.length}/${maxReferenceAudios}` : ''}</span>
+                  </button>
+                </>)}
+
+                {/* YouTube Channel Ref - hidden in video mode */}
+                {!isVideoMode && (
+                <YouTubeChannelRef
+                  analysisDisabledReason={isDraftLoading ? 'Wait for the saved draft to finish loading.' : !enabled('gemini-4-hydrogen') ? 'Enable Gemini 4 Hydrogen in workspace settings to analyze videos.' : null}
+                  brainstormNoText={config.brainstormNoText} onBrainstormNoTextChange={value => onChange(current => ({ ...current, brainstormNoText: value }))}
+                  onAddReferences={(images) => {
+                    // Downloads may finish after the user changes resolution or model.
+                    onChange(current => {
+                      const limit = getReferenceImageLimit(current);
+                      const refs = current.referenceImages || [];
+                      return { ...current, referenceImages: [...refs, ...images.slice(0, Math.max(0, limit - refs.length))] };
+                    });
+                  }}
+                  onPrepareBrainstorm={handleYouTubeBrainstorm}
+                  referenceImages={config.referenceImages}
+                  personGroups={config.personGroups}
+                  draftKey={getYouTubeDraftKey(config)}
+                  remainingSlots={maxReferenceImages - (config.referenceImages?.length || 0)}
+                />
+                )}
+
             </div>
 
             {/* Reference Tile Action Popover */}
@@ -3241,6 +3241,320 @@ export const Controls: React.FC<ControlsProps> = ({
     </>
   );
 
+  const promptTools = (<>
+                {/* Template Button - Icon only */}
+                <button
+                    ref={templateButtonRef}
+                    onClick={handleToggleTemplateMenu}
+                    title="Templates"
+                    aria-haspopup="dialog"
+                    aria-expanded={isTemplateMenuOpen}
+                    aria-label="Templates"
+                    className="pr-icon grid h-10 w-10 shrink-0 place-items-center aria-expanded:bg-royal-500/30"
+                >
+                    <LayoutTemplate className="h-[18px] w-[18px]" />
+                </button>
+
+                {/* Template Menu Dropdown */}
+                {isTemplateMenuOpen && createPortal(
+                    <div 
+                        ref={templateMenuRef}
+                        role="dialog"
+                        aria-label="Templates"
+                        tabIndex={-1}
+                        onKeyDown={keepComposerMenuFocus}
+                        className="pr-popover pr-composer-popover w-[300px]"
+                    >
+                         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                           <h3 className="pr-title flex items-center gap-2 text-base">
+                             <LayoutTemplate className="h-4 w-4 text-royal-300" />
+                             Templates
+                           </h3>
+                           <button type="button" aria-label="Close Templates" onClick={closeComposerMenu} className="pr-icon grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
+                         </div>
+                         
+                         <div className="p-2">
+                             {/* Save New */}
+                             <div className="mb-2">
+                                 {isNamingTemplate ? (
+                                     <div className="flex gap-2 p-1">
+                                         <input 
+                                            type="text" 
+                                            autoFocus
+                                            value={newTemplateName} 
+                                            onChange={(e) => setNewTemplateName(e.target.value)}
+                                            placeholder="Template Name..."
+                                            aria-label="Template name"
+                                            className="pr-field min-w-0 flex-1 px-3 py-2 text-base"
+                                            onKeyDown={submitOnEnter(handleConfirmSave)}
+                                         />
+                                         <button onClick={handleConfirmSave} className="pr-primary px-4 py-2 text-sm">Save</button>
+                                     </div>
+                                 ) : (
+                                     <button 
+                                        onClick={handleSaveClick}
+                                        className="pr-secondary flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm"
+                                     >
+                                         <Plus className="w-4 h-4" />
+                                         Save Current Settings
+                                     </button>
+                                 )}
+                             </div>
+
+                             {/* Templates List */}
+                             <div className="space-y-1">
+                                 {templates.length === 0 ? (
+                                     <div className="pr-empty py-6 text-center text-sm">
+                                       <LayoutTemplate className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                                       No templates yet
+                                     </div>
+                                 ) : (
+                                     templates.map(t => (
+                                         <div
+                                           key={t.id}
+                                           className="group flex items-center rounded-2xl border border-transparent transition-colors hover:border-royal-300/20 hover:bg-royal-400/10"
+                                         >
+                                             <button
+                                                type="button"
+                                                onClick={() => {
+                                                    onSelectTemplate(t);
+                                                    setIsTemplateMenuOpen(false);
+                                                }}
+                                                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-300"
+                                             >
+                                             {/* Template Icon */}
+                                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-royal-300/20 bg-royal-400/10">
+                                               <LayoutTemplate className="h-4 w-4 text-royal-300" />
+                                             </span>
+                                             
+                                             {/* Template Info */}
+                                             <span className="flex-1 min-w-0">
+                                                 <span className="text-sm font-medium text-gray-200 group-hover:text-white block truncate">{t.name}</span>
+                                                 <span className="mt-1 flex flex-wrap items-center gap-1">
+                                                   <span className="text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400">{t.config.mode === 'video' ? t.config.videoQuality || '720p' : isOpenAIImageModel(t.config.imageModel) ? getOpenAIImageSize(t.config) : t.config.resolution}</span>
+                                                   {(t.config.mode === 'video' || !isOpenAIImageModel(t.config.imageModel)) && <span className="text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400">{t.config.mode === 'video' ? t.config.videoAspectRatio || t.config.aspectRatio || '—' : t.config.aspectRatio}</span>}
+                                                 </span>
+                                             </span>
+                                             </button>
+                                             
+                                             {/* Actions */}
+                                             <div className="flex items-center pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                                                <button 
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onUpdateTemplate(t);
+                                                        setIsTemplateMenuOpen(false);
+                                                    }}
+                                                    className="rounded-full p-2.5 text-gray-300 transition-colors hover:bg-royal-500/20 hover:text-royal-200"
+                                                    title="Update with current settings"
+                                                >
+                                                    <RefreshCw className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button 
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onDeleteTemplate(t.id);
+                                                    }}
+                                                    className="rounded-full p-2.5 text-gray-300 transition-colors hover:bg-red-500/20 hover:text-red-300"
+                                                    title="Delete"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                             </div>
+                                         </div>
+                                     ))
+                                 )}
+                             </div>
+                         </div>
+                    </div>,
+                    document.body
+                )}
+
+                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config}
+                  disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || hasStaleEnhancedPrompt || readingReferences || museTextBusy}
+                  onSelect={idea => {
+                    if (config !== latestConfigRef.current || videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading) return;
+                    setEnhanceError(null);
+                    setMentionState(prev => prev.active ? { ...prev, active: false } : prev);
+                    updateConfig('prompt', idea);
+                    textareaRef.current?.focus();
+                  }} />}
+                {/* Brainstorm Button - Icon only with badge, hidden in video mode */}
+                {!isVideoMode && (<>
+                <button
+                    ref={brainstormButtonRef}
+                    onClick={() => setIsBrainstormPanelOpen(open => !open)}
+                    title="Brainstorm Ideas"
+                    aria-label="Brainstorm Ideas"
+                    aria-haspopup="dialog"
+                    aria-expanded={isBrainstormPanelOpen}
+                    className="pr-icon grid h-10 w-10 shrink-0 place-items-center aria-expanded:bg-royal-500/30"
+                >
+                    {isBrainstormPreparing ? (
+                      <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                    ) : (
+                      <Lightbulb className="h-[18px] w-[18px]" />
+                    )}
+                </button>
+
+                {/* Brainstorm Panel */}
+                {isBrainstormPanelOpen && createPortal(
+                    <div 
+                        ref={brainstormPanelRef}
+                        role="dialog"
+                        data-brainstorm-panel
+                        aria-label="Brainstorm Ideas"
+                        tabIndex={-1}
+                        onKeyDown={keepComposerMenuFocus}
+                        className="pr-popover pr-composer-popover w-[416px]"
+                    >
+                        <div className="border-b border-white/10 bg-gradient-to-br from-royal-500/15 to-transparent p-4">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <Lightbulb className="h-5 w-5 text-royal-300" />
+                              <span className="pr-title text-base">Brainstorm Ideas</span>
+                            </div>
+                            <button 
+                              onClick={closeComposerMenu}
+                              aria-label="Close Brainstorm"
+                              className="pr-icon grid h-9 w-9 place-items-center"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                          
+                          {/* Category Selector */}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {[
+                              { id: 'simple' as BrainstormCategory, label: 'Simple', icon: Sparkles },
+                              { id: 'youtube_thumbnail' as BrainstormCategory, label: 'YouTube', icon: Zap },
+                            ].map(cat => (
+                              <button
+                                key={cat.id}
+                                onClick={() => setBrainstormCategory(cat.id)}
+                                aria-pressed={brainstormCategory === cat.id}
+                                className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3 text-xs font-medium uppercase tracking-wide"
+                              >
+                                <cat.icon className="w-3 h-3" />
+                                {cat.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Idea Count Selector */}
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <span className="pr-label">Idea Count</span>
+                            <div className="pr-field flex items-center overflow-hidden">
+                              <button
+                                onClick={() => setBrainstormIdeaCount(prev => Math.max(MIN_BRAINSTORM_IDEAS, prev - 1))}
+                                className="grid h-10 w-10 place-items-center text-gray-200 transition-colors hover:bg-royal-400/20 hover:text-white disabled:opacity-40"
+                                disabled={brainstormIdeaCount <= MIN_BRAINSTORM_IDEAS}
+                                title={`Minimum ${MIN_BRAINSTORM_IDEAS}`}
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <div className="w-10 text-center text-xs font-bold text-white select-none">{brainstormIdeaCount}</div>
+                              <button
+                                onClick={() => setBrainstormIdeaCount(prev => Math.min(MAX_BRAINSTORM_IDEAS, prev + 1))}
+                                className="grid h-10 w-10 place-items-center text-gray-200 transition-colors hover:bg-royal-400/20 hover:text-white disabled:opacity-40"
+                                disabled={brainstormIdeaCount >= MAX_BRAINSTORM_IDEAS}
+                                title={`Maximum ${MAX_BRAINSTORM_IDEAS}`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 space-y-3">
+                          {(config.youtubeSource || config.referenceImages.find(ref => ref.youtubeSource)?.youtubeSource) && (() => {
+                            const source = config.youtubeSource || config.referenceImages.find(ref => ref.youtubeSource)!.youtubeSource!;
+                            return <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs">
+                              <p className="line-clamp-2 text-gray-200">{source.title}</p>
+                              <p className="mt-1 text-[10px] text-gray-500">{config.youtubeSource ? 'Short brief from video analysis · original cover not added automatically' : source.analysisSource === 'video' ? 'Brief from video content + original cover' : 'Limited brief from title, description + cover'}</p>
+                              {source.warning && <p className="mt-1 text-[10px] text-amber-300">{source.warning}</p>}
+                              <p className="mt-1 text-[10px] text-gray-500">Your brief is ready in the prompt field and can be edited.</p>
+                              <details className="mt-2 text-[10px] text-gray-400">
+                                <summary className="cursor-pointer hover:text-gray-200">Source details</summary>
+                                <a href={`https://www.youtube.com/watch?v=${source.videoId}`} target="_blank" rel="noreferrer" className="mt-2 inline-block text-red-300 hover:text-red-200">Watch on YouTube</a>
+                                {source.brief && <p className="mt-2 whitespace-pre-wrap leading-relaxed">{source.brief}</p>}
+                                {!!source.evidence?.length && <ul className="mt-2 space-y-2">
+                                  {source.evidence.map((item, index) => <li key={index} className="flex gap-2 leading-relaxed">
+                                    <span className="shrink-0 font-mono text-gray-500">{item.timestamp}</span><span>{item.fact}</span>
+                                  </li>)}
+                                </ul>}
+                              </details>
+                            </div>;
+                          })()}
+                          <BrainstormTextToggle noText={config.brainstormNoText} onChange={value => onChange(current => ({ ...current, brainstormNoText: value }))} />
+
+                          <ImageReferenceSummary references={brainstormInputImages} />
+                          <p className="text-xs text-gray-400">{brainstormSummary(brainstormIdeaCount, imagesPerIdea, brainstormImageCount)}</p>
+                          <fieldset className="min-w-0 rounded-2xl border border-royal-300/20 bg-royal-950/25 p-3">
+                            <legend className="px-1 text-xs font-medium text-gray-300">Üretim şekli</legend>
+                            <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-200">
+                              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'sample_first'}
+                                onChange={() => setBrainstormGenerationMode('sample_first')} className="h-4 w-4 accent-royal-500" />Önce 1 görsel</label>
+                              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'all'}
+                                onChange={() => setBrainstormGenerationMode('all')} className="h-4 w-4 accent-royal-500" />Hepsini üret</label>
+                            </div>
+                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">İlk görsel ücretsiz önizleme değildir; seçili sağlayıcının ücretine veya plan kotasına tabidir. Toplam adede dahildir.{brainstormImageCount > 1 ? ' Kalanlar için galeride ayrıca onay verirsin.' : ''}</p>}
+                          </fieldset>
+                          <button onClick={handleBrainstorm} aria-label="Generate brainstorm images"
+                            disabled={!canBrainstormGenerate || !!brainstormSampleError || brainstormGenerationMode === 'sample_first' && (hasBrainstormSample || isBrainstormPreparing || !providerRoute.provider || !!providerRoute.error)}
+                            title={routeInputError || brainstormSampleError || (!textAvailable ? 'Enable a text model in workspace settings to brainstorm.' : brainstormCommitCostPreview.description)}
+                            className="pr-primary w-full px-3 py-3 text-sm disabled:cursor-not-allowed">
+                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? 'İlk görseli üret' : '1 görsel üret' : `Brainstorm & generate ${brainstormImageCount}`}</span>
+                            <span className="mt-1 block text-xs font-medium">{brainstormCommitCostPreview.label}</span>
+                          </button>
+                          {brainstormSampleError && <p role="status" className="text-xs text-amber-200">{brainstormSampleError}</p>}
+                          <p className="text-xs text-gray-400">Close Brainstorm to generate your prompt directly.</p>
+                          {brainstormCostPreview.note && <p className="text-center text-[10px] text-gray-400">{brainstormCostPreview.note}</p>}
+                          <p className="text-xs leading-relaxed text-gray-300">{brainstormCostPreview.basis === 'output' ? 'Output estimate. Prompt, references and Brainstorm text are billed separately.' : 'Image estimate. Brainstorm text usage is billed separately.'}</p>
+                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">İlk görsel akışı galeride. Yeni bir deneme için mevcut denemeyi tamamla veya durdur.</p>}
+                          {isBrainstormPreparing && <p role="status" className="text-xs text-amber-300">Preparing in the gallery. Generate again to start another batch.</p>}
+                          {!hasBrainstormInput && <p className="text-xs text-gray-500">{brainstormCategory === 'simple' ? 'Describe your concept or add reference images.' : 'Add reference images first.'}</p>}
+                          {brainstormError && <p role="alert" className="text-xs text-amber-300">{brainstormError}</p>}
+                        </div>
+                    </div>,
+                    document.body
+                )}
+
+                </>)}
+
+  </>);
+
+  const promptAssist = (<div className="pr-prompt-assist">
+                {preEnhancePrompt !== null && (
+                  <button
+                    onClick={handleRevertEnhancedPrompt}
+                    aria-label="Revert to original prompt"
+                    disabled={!h3PromptSupported}
+                    className={`${PROMPT_REVERT_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}
+                    title="Restore the brief before Enhance or Brainstorm"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>Revert</span>
+                  </button>
+                )}
+                <button
+                    onClick={handleEnhance}
+                    disabled={!canEnhance}
+                    aria-label="Enhance prompt"
+                    className={`${promptEnhanceClass(isEnhancing, hasStaleEnhancedPrompt)} pr-enhance`}
+                    title={isEnhancing
+                      ? 'Enhancing...'
+                      : hasStaleEnhancedPrompt
+                        ? 'Revert the old enhanced prompt before enhancing for the new model, action, or references'
+                      : isH3VideoConfig
+                        ? h3PromptSupported ? 'Improve the prompt for this action' : 'This action uses its attached media without a text prompt'
+                        : 'Enhance prompt'}
+                >
+                    {isEnhancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                    <span aria-hidden="true">Enhance</span>
+                </button>
+  </div>);
+
   return (
     <div
         ref={generationBarRef}
@@ -3268,7 +3582,7 @@ export const Controls: React.FC<ControlsProps> = ({
         )}
 
         <div className="pr-compose-top">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="pr-compose-heading">
             <button
               type="button"
               onClick={() => setIsMinimized(true)}
@@ -3279,6 +3593,30 @@ export const Controls: React.FC<ControlsProps> = ({
               <ArrowLeft className="h-5 w-5" />
             </button>
             <h1 className="pr-title">New creation</h1>
+          </div>
+          <div role="group" aria-label="Generation mode" className="pr-compose-mode">
+            <button
+              type="button"
+              onClick={() => updateConfig('mode', 'image')}
+              className="pr-choice"
+              title="Image Generation"
+              aria-label="Image generation"
+              aria-pressed={!isVideoMode}
+            >
+              <ImageIcon className="h-4 w-4" />
+              Image
+            </button>
+            <button
+              type="button"
+              onClick={() => updateConfig('mode', 'video')}
+              className="pr-choice"
+              title={`Video Generation (${formatVideoModel(selectedVideoModel)})`}
+              aria-label="Video generation"
+              aria-pressed={isVideoMode}
+            >
+              <Video className="h-4 w-4" />
+              Video
+            </button>
           </div>
           {modelOptions.length > 0 && (
             <div className="pr-compose-model">
@@ -3293,7 +3631,7 @@ export const Controls: React.FC<ControlsProps> = ({
           <div className="pr-prompt-line">
             <label htmlFor="pr-prompt" className="pr-label mr-auto">Prompt</label>
             {undoStack.length > 0 && (
-              <button type="button" onClick={handleUndo} title="Undo" className="inline-flex items-center gap-1.5">
+              <button type="button" onClick={handleUndo} title="Undo" className="pr-prompt-text-button">
                 <RotateCcw className="h-3.5 w-3.5" /> Undo
               </button>
             )}
@@ -3301,12 +3639,13 @@ export const Controls: React.FC<ControlsProps> = ({
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="inline-flex items-center gap-1.5 hover:text-red-300"
+                className="pr-prompt-text-button hover:text-red-300"
                 title={isMuseVideo2 ? 'Clear prompt and media' : 'Clear Prompt & Images'}
               >
                 <Eraser className="h-3.5 w-3.5" /> Clear
               </button>
             )}
+            {promptTools}
           </div>
             <div className={PROMPT_INPUT_CLASS}>
                 <button
@@ -3443,10 +3782,12 @@ export const Controls: React.FC<ControlsProps> = ({
                     document.body
                     );
                 })()}
+                <div className="pr-prompt-foot">
+                  {references}
+                  {promptAssist}
+                </div>
             </div>
         </div>
-
-        {references}
 
         <div role="region" aria-label="Generation messages" data-testid="generation-messages" className="pr-create-messages">
           {modelAvailable && providerRoute.provider && <span className="pr-chip px-2.5 py-1 text-xs">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
@@ -3506,309 +3847,6 @@ export const Controls: React.FC<ControlsProps> = ({
                 aria-label="Generation settings"
             >
                 
-                {/* Template Button - Icon only */}
-                <button
-                    ref={templateButtonRef}
-                    onClick={handleToggleTemplateMenu}
-                    title="Templates"
-                    aria-haspopup="dialog"
-                    aria-expanded={isTemplateMenuOpen}
-                    aria-label="Templates"
-                    className="pr-icon grid h-[42px] w-[42px] shrink-0 place-items-center aria-expanded:bg-royal-500/30"
-                >
-                    <LayoutTemplate className="w-5 h-5" />
-                </button>
-
-                {/* Template Menu Dropdown */}
-                {isTemplateMenuOpen && createPortal(
-                    <div 
-                        ref={templateMenuRef}
-                        role="dialog"
-                        aria-label="Templates"
-                        tabIndex={-1}
-                        onKeyDown={keepComposerMenuFocus}
-                        className="pr-popover pr-composer-popover w-[300px]"
-                    >
-                         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-                           <h3 className="pr-title flex items-center gap-2 text-base">
-                             <LayoutTemplate className="h-4 w-4 text-royal-300" />
-                             Templates
-                           </h3>
-                           <button type="button" aria-label="Close Templates" onClick={closeComposerMenu} className="pr-icon grid h-9 w-9 place-items-center"><X className="h-4 w-4" /></button>
-                         </div>
-                         
-                         <div className="p-2">
-                             {/* Save New */}
-                             <div className="mb-2">
-                                 {isNamingTemplate ? (
-                                     <div className="flex gap-2 p-1">
-                                         <input 
-                                            type="text" 
-                                            autoFocus
-                                            value={newTemplateName} 
-                                            onChange={(e) => setNewTemplateName(e.target.value)}
-                                            placeholder="Template Name..."
-                                            aria-label="Template name"
-                                            className="pr-field min-w-0 flex-1 px-3 py-2 text-base"
-                                            onKeyDown={submitOnEnter(handleConfirmSave)}
-                                         />
-                                         <button onClick={handleConfirmSave} className="pr-primary px-4 py-2 text-sm">Save</button>
-                                     </div>
-                                 ) : (
-                                     <button 
-                                        onClick={handleSaveClick}
-                                        className="pr-secondary flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm"
-                                     >
-                                         <Plus className="w-4 h-4" />
-                                         Save Current Settings
-                                     </button>
-                                 )}
-                             </div>
-
-                             {/* Templates List */}
-                             <div className="space-y-1">
-                                 {templates.length === 0 ? (
-                                     <div className="pr-empty py-6 text-center text-sm">
-                                       <LayoutTemplate className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                                       No templates yet
-                                     </div>
-                                 ) : (
-                                     templates.map(t => (
-                                         <div
-                                           key={t.id}
-                                           className="group flex items-center rounded-2xl border border-transparent transition-colors hover:border-royal-300/20 hover:bg-royal-400/10"
-                                         >
-                                             <button
-                                                type="button"
-                                                onClick={() => {
-                                                    onSelectTemplate(t);
-                                                    setIsTemplateMenuOpen(false);
-                                                }}
-                                                className="flex min-w-0 flex-1 items-center gap-2 rounded-xl p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-royal-300"
-                                             >
-                                             {/* Template Icon */}
-                                             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-royal-300/20 bg-royal-400/10">
-                                               <LayoutTemplate className="h-4 w-4 text-royal-300" />
-                                             </span>
-                                             
-                                             {/* Template Info */}
-                                             <span className="flex-1 min-w-0">
-                                                 <span className="text-sm font-medium text-gray-200 group-hover:text-white block truncate">{t.name}</span>
-                                                 <span className="mt-1 flex flex-wrap items-center gap-1">
-                                                   <span className="text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400">{t.config.mode === 'video' ? t.config.videoQuality || '720p' : isOpenAIImageModel(t.config.imageModel) ? getOpenAIImageSize(t.config) : t.config.resolution}</span>
-                                                   {(t.config.mode === 'video' || !isOpenAIImageModel(t.config.imageModel)) && <span className="text-[10px] px-1.5 py-0.5 bg-gray-800 rounded text-gray-400">{t.config.mode === 'video' ? t.config.videoAspectRatio || t.config.aspectRatio || '—' : t.config.aspectRatio}</span>}
-                                                 </span>
-                                             </span>
-                                             </button>
-                                             
-                                             {/* Actions */}
-                                             <div className="flex items-center pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                                                <button 
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onUpdateTemplate(t);
-                                                        setIsTemplateMenuOpen(false);
-                                                    }}
-                                                    className="rounded-full p-2.5 text-gray-300 transition-colors hover:bg-royal-500/20 hover:text-royal-200"
-                                                    title="Update with current settings"
-                                                >
-                                                    <RefreshCw className="w-3.5 h-3.5" />
-                                                </button>
-                                                <button 
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        onDeleteTemplate(t.id);
-                                                    }}
-                                                    className="rounded-full p-2.5 text-gray-300 transition-colors hover:bg-red-500/20 hover:text-red-300"
-                                                    title="Delete"
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                             </div>
-                                         </div>
-                                     ))
-                                 )}
-                             </div>
-                         </div>
-                    </div>,
-                    document.body
-                )}
-
-                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config}
-                  disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || hasStaleEnhancedPrompt || readingReferences || museTextBusy}
-                  onSelect={idea => {
-                    if (config !== latestConfigRef.current || videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading) return;
-                    setEnhanceError(null);
-                    setMentionState(prev => prev.active ? { ...prev, active: false } : prev);
-                    updateConfig('prompt', idea);
-                    textareaRef.current?.focus();
-                  }} />}
-                {/* Brainstorm Button - Icon only with badge, hidden in video mode */}
-                {!isVideoMode && (<>
-                <button
-                    ref={brainstormButtonRef}
-                    onClick={() => setIsBrainstormPanelOpen(open => !open)}
-                    title="Brainstorm Ideas"
-                    aria-label="Brainstorm Ideas"
-                    aria-haspopup="dialog"
-                    aria-expanded={isBrainstormPanelOpen}
-                    className="pr-icon grid h-[42px] w-[42px] shrink-0 place-items-center aria-expanded:bg-royal-500/30"
-                >
-                    {isBrainstormPreparing ? (
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <Lightbulb className="w-5 h-5" />
-                    )}
-                </button>
-
-                {/* Brainstorm Panel */}
-                {isBrainstormPanelOpen && createPortal(
-                    <div 
-                        ref={brainstormPanelRef}
-                        role="dialog"
-                        data-brainstorm-panel
-                        aria-label="Brainstorm Ideas"
-                        tabIndex={-1}
-                        onKeyDown={keepComposerMenuFocus}
-                        className="pr-popover pr-composer-popover w-[416px]"
-                    >
-                        <div className="border-b border-white/10 bg-gradient-to-br from-royal-500/15 to-transparent p-4">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <Lightbulb className="h-5 w-5 text-royal-300" />
-                              <span className="pr-title text-base">Brainstorm Ideas</span>
-                            </div>
-                            <button 
-                              onClick={closeComposerMenu}
-                              aria-label="Close Brainstorm"
-                              className="pr-icon grid h-9 w-9 place-items-center"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                          
-                          {/* Category Selector */}
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {[
-                              { id: 'simple' as BrainstormCategory, label: 'Simple', icon: Sparkles },
-                              { id: 'youtube_thumbnail' as BrainstormCategory, label: 'YouTube', icon: Zap },
-                            ].map(cat => (
-                              <button
-                                key={cat.id}
-                                onClick={() => setBrainstormCategory(cat.id)}
-                                aria-pressed={brainstormCategory === cat.id}
-                                className="pr-choice flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3 text-xs font-medium uppercase tracking-wide"
-                              >
-                                <cat.icon className="w-3 h-3" />
-                                {cat.label}
-                              </button>
-                            ))}
-                          </div>
-
-                          {/* Idea Count Selector */}
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                            <span className="pr-label">Idea Count</span>
-                            <div className="pr-field flex items-center overflow-hidden">
-                              <button
-                                onClick={() => setBrainstormIdeaCount(prev => Math.max(MIN_BRAINSTORM_IDEAS, prev - 1))}
-                                className="grid h-10 w-10 place-items-center text-gray-200 transition-colors hover:bg-royal-400/20 hover:text-white disabled:opacity-40"
-                                disabled={brainstormIdeaCount <= MIN_BRAINSTORM_IDEAS}
-                                title={`Minimum ${MIN_BRAINSTORM_IDEAS}`}
-                              >
-                                <Minus className="w-3.5 h-3.5" />
-                              </button>
-                              <div className="w-10 text-center text-xs font-bold text-white select-none">{brainstormIdeaCount}</div>
-                              <button
-                                onClick={() => setBrainstormIdeaCount(prev => Math.min(MAX_BRAINSTORM_IDEAS, prev + 1))}
-                                className="grid h-10 w-10 place-items-center text-gray-200 transition-colors hover:bg-royal-400/20 hover:text-white disabled:opacity-40"
-                                disabled={brainstormIdeaCount >= MAX_BRAINSTORM_IDEAS}
-                                title={`Maximum ${MAX_BRAINSTORM_IDEAS}`}
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="p-4 space-y-3">
-                          {(config.youtubeSource || config.referenceImages.find(ref => ref.youtubeSource)?.youtubeSource) && (() => {
-                            const source = config.youtubeSource || config.referenceImages.find(ref => ref.youtubeSource)!.youtubeSource!;
-                            return <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs">
-                              <p className="line-clamp-2 text-gray-200">{source.title}</p>
-                              <p className="mt-1 text-[10px] text-gray-500">{config.youtubeSource ? 'Short brief from video analysis · original cover not added automatically' : source.analysisSource === 'video' ? 'Brief from video content + original cover' : 'Limited brief from title, description + cover'}</p>
-                              {source.warning && <p className="mt-1 text-[10px] text-amber-300">{source.warning}</p>}
-                              <p className="mt-1 text-[10px] text-gray-500">Your brief is ready in the prompt field and can be edited.</p>
-                              <details className="mt-2 text-[10px] text-gray-400">
-                                <summary className="cursor-pointer hover:text-gray-200">Source details</summary>
-                                <a href={`https://www.youtube.com/watch?v=${source.videoId}`} target="_blank" rel="noreferrer" className="mt-2 inline-block text-red-300 hover:text-red-200">Watch on YouTube</a>
-                                {source.brief && <p className="mt-2 whitespace-pre-wrap leading-relaxed">{source.brief}</p>}
-                                {!!source.evidence?.length && <ul className="mt-2 space-y-2">
-                                  {source.evidence.map((item, index) => <li key={index} className="flex gap-2 leading-relaxed">
-                                    <span className="shrink-0 font-mono text-gray-500">{item.timestamp}</span><span>{item.fact}</span>
-                                  </li>)}
-                                </ul>}
-                              </details>
-                            </div>;
-                          })()}
-                          <BrainstormTextToggle noText={config.brainstormNoText} onChange={value => onChange(current => ({ ...current, brainstormNoText: value }))} />
-
-                          <ImageReferenceSummary references={brainstormInputImages} />
-                          <p className="text-xs text-gray-400">{brainstormSummary(brainstormIdeaCount, imagesPerIdea, brainstormImageCount)}</p>
-                          <fieldset className="min-w-0 rounded-2xl border border-royal-300/20 bg-royal-950/25 p-3">
-                            <legend className="px-1 text-xs font-medium text-gray-300">Üretim şekli</legend>
-                            <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-200">
-                              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'sample_first'}
-                                onChange={() => setBrainstormGenerationMode('sample_first')} className="h-4 w-4 accent-royal-500" />Önce 1 görsel</label>
-                              <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'all'}
-                                onChange={() => setBrainstormGenerationMode('all')} className="h-4 w-4 accent-royal-500" />Hepsini üret</label>
-                            </div>
-                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">İlk görsel ücretsiz önizleme değildir; seçili sağlayıcının ücretine veya plan kotasına tabidir. Toplam adede dahildir.{brainstormImageCount > 1 ? ' Kalanlar için galeride ayrıca onay verirsin.' : ''}</p>}
-                          </fieldset>
-                          <button onClick={handleBrainstorm} aria-label="Generate brainstorm images"
-                            disabled={!canBrainstormGenerate || !!brainstormSampleError || brainstormGenerationMode === 'sample_first' && (hasBrainstormSample || isBrainstormPreparing || !providerRoute.provider || !!providerRoute.error)}
-                            title={routeInputError || brainstormSampleError || (!textAvailable ? 'Enable a text model in workspace settings to brainstorm.' : brainstormCommitCostPreview.description)}
-                            className="pr-primary w-full px-3 py-3 text-sm disabled:cursor-not-allowed">
-                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? 'İlk görseli üret' : '1 görsel üret' : `Brainstorm & generate ${brainstormImageCount}`}</span>
-                            <span className="mt-1 block text-xs font-medium">{brainstormCommitCostPreview.label}</span>
-                          </button>
-                          {brainstormSampleError && <p role="status" className="text-xs text-amber-200">{brainstormSampleError}</p>}
-                          <p className="text-xs text-gray-400">Close Brainstorm to generate your prompt directly.</p>
-                          {brainstormCostPreview.note && <p className="text-center text-[10px] text-gray-400">{brainstormCostPreview.note}</p>}
-                          <p className="text-xs leading-relaxed text-gray-300">{brainstormCostPreview.basis === 'output' ? 'Output estimate. Prompt, references and Brainstorm text are billed separately.' : 'Image estimate. Brainstorm text usage is billed separately.'}</p>
-                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">İlk görsel akışı galeride. Yeni bir deneme için mevcut denemeyi tamamla veya durdur.</p>}
-                          {isBrainstormPreparing && <p role="status" className="text-xs text-amber-300">Preparing in the gallery. Generate again to start another batch.</p>}
-                          {!hasBrainstormInput && <p className="text-xs text-gray-500">{brainstormCategory === 'simple' ? 'Describe your concept or add reference images.' : 'Add reference images first.'}</p>}
-                          {brainstormError && <p role="alert" className="text-xs text-amber-300">{brainstormError}</p>}
-                        </div>
-                    </div>,
-                    document.body
-                )}
-
-                </>)}
-
-                <div role="group" aria-label="Generation mode" className="flex min-h-[42px] shrink-0 items-center rounded-full border border-royal-300/25 bg-royal-950/30 p-1">
-                  <button
-                    onClick={() => updateConfig('mode', 'image')}
-                    className="pr-choice flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs"
-                    title="Image Generation"
-                    aria-label="Image generation"
-                    aria-pressed={!isVideoMode}
-                  >
-                    <ImageIcon className="h-4 w-4" />
-                    Image
-                  </button>
-                  <button
-                    onClick={() => updateConfig('mode', 'video')}
-                    className="pr-choice flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs"
-                    title={`Video Generation (${formatVideoModel(selectedVideoModel)})`}
-                    aria-label="Video generation"
-                    aria-pressed={isVideoMode}
-                  >
-                    <Video className="h-4 w-4" />
-                    Video
-                  </button>
-                </div>
-
                 {!modelOptions.length ? null : isVideoMode ? (
                   <>
                     {isH3VideoConfig && <Dropdown label="H3 Max action" value={h3State.available ? h3State.mode : 'Choose action'} options={H3_MAX_MODE_OPTIONS} onSelect={updateH3Mode} icon={Film} compact />}
@@ -3854,35 +3892,8 @@ export const Controls: React.FC<ControlsProps> = ({
                   </>
                 )}
             </div>
-
-            <div className={`${PROMPT_ACTIONS_CLASS} pr-compose-actions`}>
-                {preEnhancePrompt !== null && (
-                  <button
-                    onClick={handleRevertEnhancedPrompt}
-                    aria-label="Revert to original prompt"
-                    disabled={!h3PromptSupported}
-                    className={`${PROMPT_REVERT_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}
-                    title="Restore the brief before Enhance or Brainstorm"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    <span>Revert</span>
-                  </button>
-                )}
-                <button
-                    onClick={handleEnhance}
-                    disabled={!canEnhance}
-                    aria-label="Enhance prompt"
-                    className={promptEnhanceClass(isEnhancing, hasStaleEnhancedPrompt)}
-                    title={isEnhancing
-                      ? 'Enhancing...'
-                      : hasStaleEnhancedPrompt
-                        ? 'Revert the old enhanced prompt before enhancing for the new model, action, or references'
-                      : isH3VideoConfig
-                        ? h3PromptSupported ? 'Improve the prompt for this action' : 'This action uses its attached media without a text prompt'
-                        : 'Enhance prompt'}
-                >
-                    {isEnhancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                </button>
+        </div>
+        <div className="pr-compose-dock">
 
                 {showPrice && (
                   <div className="pr-cost" title={!isVideoMode ? imageCostPreview.description : undefined}>
@@ -3942,7 +3953,6 @@ export const Controls: React.FC<ControlsProps> = ({
                       {showPrice && <span className="sr-only">{nextPrice}</span>}
                     </div>
                 </button>
-            </div>
         </div>
       </article>
 

@@ -108,6 +108,12 @@ export const displayReferencePrompt = (prompt: string, references: ReferenceImag
   return mapUnquotedPrompt(prompt, text => text.replace(pattern, tag => lookup.get(tag) || tag));
 };
 
+/** Read-only text for saved media: references by name, never their internal IDs. */
+export const readReferencePrompt = (prompt: string, references: ReferenceImage[] = []): string =>
+  prompt.includes('@') ? displayReferencePrompt(prompt, references)
+    .replace(/@REFERENCE\[[^\]\n]*\]/gi, 'Reference')
+    .replace(/@\[([^\]\n]+)\]/g, '$1') : prompt;
+
 export const storeReferencePrompt = (prompt: string, references: ReferenceImage[], definitions: PersonGroupDefinition[] = []): string => {
   const pairs = aliases(references, definitions);
   const lookup = new Map(pairs.map(([tag, display]) => [display, tag]));

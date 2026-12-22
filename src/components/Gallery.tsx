@@ -31,6 +31,8 @@ import { ImageEditDetails, PromptPreparationDetails } from './GenerationDetails'
 import { getRecordedEditSourceReference, getRecordedGenerationTime } from './recordedGenerationDetails';
 import { useGalleryMediaDetails } from './useGalleryMediaDetails';
 import { DetailImage } from './GalleryDetailImage';
+import { DetailPrompt, MediaTones } from './GalleryDetailParts';
+import { readReferencePrompt } from '../lib/references/dynamicReferences';
 import { buildGalleryFolderStats } from './galleryFolderStats';
 import type { GallerySearchEntry } from './gallerySearch';
 import { getComparisonSelection, isComparableImage } from './imageComparison';
@@ -721,7 +723,7 @@ const VariationButton = ({ media, onGenerate }: { media: GeneratedMedia; onGener
     ? 'Enable a text model in workspace settings to generate a variation.' : undefined);
   return <>
     <button type="button" disabled={!!reason} onClick={() => onGenerate(media)} title={reason || 'Generate a variation of this image with a slightly different prompt'}
-      className="pr-secondary flex min-h-11 items-center justify-center gap-2 px-3 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50">
+      className="pr-secondary">
       <Shuffle className="h-4 w-4" /> Variation
     </button>
     {reason && <p role="status" className="col-span-full text-xs text-gray-300">{reason}</p>}
@@ -1154,7 +1156,7 @@ export const Gallery: React.FC<GalleryProps> = ({
     : `${savedEditSource.source || (isDetailsVisible && selectedMedia?.mediaType === 'image') ? 'flex-none md:flex-1' : 'flex-1'} justify-center overflow-hidden ${selectedMedia?.mediaType === 'video' ? 'min-h-[40vh]' : 'min-h-0'}`;
   const normalDetailImage = selectedMedia?.mediaType === 'image' && !isEditingSelectedMedia ? (
     <DetailImage key={selectedMedia.id} src={selectedMedia.url} fallbackSrc={selectedMedia.thumbnailUrl} alt={selectedMedia.prompt}
-      className={`pr-detail-original h-auto w-auto shrink-0 max-w-full object-contain md:max-h-full ${isDetailsVisible ? 'max-h-[56dvh]' : 'max-h-full'}`}
+      className={`pr-detail-original h-auto w-auto shrink-0 max-w-full object-contain md:max-h-full ${isDetailsVisible ? 'max-h-[52dvh]' : 'max-h-full'}`}
       onClick={event => event.stopPropagation()} />
   ) : null;
   useEffect(() => {
@@ -3068,7 +3070,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
                 {!failed && !broken && (
                   <div className="pr-tile-caption">
-                    <strong dir="auto">{media.prompt}</strong>
+                    <strong dir="auto">{readReferencePrompt(media.prompt || '', media.referenceImages)}</strong>
                     {hero && (model || ratio) && <span className="pr-tile-meta">
                       {model && <span className="truncate">{model}</span>}
                       {model && ratio && <i />}
@@ -3220,7 +3222,13 @@ export const Gallery: React.FC<GalleryProps> = ({
               {downloadError.message}
               <button type="button" className="ml-auto p-2" aria-label="Dismiss download error" onClick={() => setDownloadError(null)}><X className="h-4 w-4" /></button>
             </p>}
-            <div className="pr-detail-work" key={selectedMedia.id}>
+            <div className="pr-detail-work" key={selectedMedia.id}
+              ref={work => {
+                // On phones the whole page scrolls; each item starts at its top.
+                if (!work || work.dataset.entered) return;
+                work.dataset.entered = 'true';
+                work.closest('.pr-detail')?.scrollTo?.(0, 0);
+              }}>
               <div
                 ref={viewerRef}
                 className={`pr-detail-view flex flex-col items-center ${detailViewerLayout}`}
@@ -3281,7 +3289,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                     {savedEditSource.canRetrySource && <button type="button" onClick={savedEditSource.retrySource} className="pr-secondary min-h-10 px-3">Retry</button>}
                   </div>}
                 </> : null}
-                {canEditSelectedMedia && (isEditingSelectedMedia || isDetailsVisible) && <div className={`flex w-full shrink-0 flex-col items-center ${isEditingSelectedMedia ? 'md:my-auto' : 'py-2'}`} onClick={event => event.stopPropagation()}>
+                {canEditSelectedMedia && (isEditingSelectedMedia || isDetailsVisible) && <div className={`flex w-full shrink-0 flex-col items-center ${isEditingSelectedMedia ? 'md:my-auto' : 'pr-detail-edit-start py-2'}`} onClick={event => event.stopPropagation()}>
                   <LazyDialogErrorBoundary inline>
                     <React.Suspense fallback={<div role="status" className="flex items-center gap-2 py-4 text-sm text-gray-300"><Loader2 className="h-4 w-4 motion-safe:animate-spin" />Loading edit controls…</div>}>
                       <GalleryImageEditor key={selectedMedia.id} image={selectedMedia} images={images} isEditing={isEditingSelectedMedia} onStart={() => setEditingMediaId(selectedMedia.id)} onGenerate={onEditGenerate!} onClose={() => { if (!isDetailsVisible) detailsToggleRef.current?.focus({ preventScroll: true }); setEditingMediaId(null); }} onEditResult={result => { setSelectedMediaId(result.id); setEditingMediaId(result.id); }} initialTextModel={imageEditTextModel} refreshSource={refreshComparisonSource} />
@@ -3296,15 +3304,24 @@ export const Gallery: React.FC<GalleryProps> = ({
                   <div className="pr-detail-heading">
                     <div className="min-w-0 flex-1">
                       <p className="pr-label">{isEditingSelectedMedia ? 'Source details' : selectedMedia.mediaType === 'video' ? 'Video' : 'Image'} · {new Date(selectedMedia.createdAt).toLocaleString()}</p>
-                      <h2 className="pr-title" dir="auto">{selectedMedia.originalPrompt || selectedMedia.prompt || 'Details'}</h2>
+                      <h2 className="pr-title" dir="auto">{readReferencePrompt(selectedMedia.originalPrompt || selectedMedia.prompt || 'Details', selectedMedia.referenceImages)}</h2>
                     </div>
                     {!isReadOnly && <button type="button" title="Favorite" aria-pressed={Boolean(selectedMedia.isFavorite)} className="pr-icon" onClick={() => onToggleFavorite?.(selectedMedia)}>
                       <Heart className={`h-5 w-5 ${selectedMedia.isFavorite ? 'fill-current' : ''}`} />
                     </button>}
                   </div>
-                  <div className="pr-detail-tones" aria-hidden="true" />
-                  {!isReadOnly && <button type="button" onClick={() => { onRecreate(selectedMedia); setSelectedMediaId(null); }}
-                    className="pr-primary flex min-h-12 w-full items-center justify-center gap-2 px-4 text-[15px] font-semibold"><Sparkles className="h-5 w-5" /> Re-create</button>}
+                  <MediaTones src={selectedMedia.thumbnailUrl || (selectedMedia.mediaType === 'video' ? undefined : selectedMedia.url)} />
+                  <div className="pr-detail-quick">
+                    {!isReadOnly && <>
+                      <button type="button" onClick={() => { onRecreate(selectedMedia); setSelectedMediaId(null); }}
+                        className="pr-primary"><Sparkles className="h-5 w-5" /> Re-create</button>
+                      <button type="button" onClick={() => { onUseAsReference(selectedMedia); setSelectedMediaId(null); }}
+                        className="pr-secondary"><ImagePlus className="h-4 w-4" /> Reference</button>
+                      {onGenerateVariation && canGenerateVariation(selectedMedia) && <VariationButton media={selectedMedia} onGenerate={onGenerateVariation} />}
+                    </>}
+                    {isComparableImage(selectedMedia) && <button type="button" aria-label="Preview thumbnail on YouTube" title="YouTube Preview" onClick={() => setIsYouTubePreviewOpen(true)}
+                      className="pr-secondary"><Play className="h-4 w-4 text-red-400" /> YouTube</button>}
+                  </div>
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
@@ -3314,7 +3331,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                       {promptCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{promptCopied ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                  <p className="pr-detail-prompt" dir="auto">{imageGenerationPrompt || selectedMedia.prompt}</p>
+                  <DetailPrompt text={imageGenerationPrompt || readReferencePrompt(selectedMedia.prompt || '', selectedMedia.referenceImages)} />
                 </div>
                 <PromptPreparationDetails media={selectedMedia} />
                 {!museMode && selectedMedia.providerExpandedPrompt && (
@@ -3660,21 +3677,10 @@ export const Gallery: React.FC<GalleryProps> = ({
               )}
 
                 <div className="pr-detail-actions">
-                  {isComparableImage(selectedMedia) && <button type="button" aria-label="Preview thumbnail on YouTube" onClick={() => setIsYouTubePreviewOpen(true)}
-                    className="pr-secondary col-span-full flex min-h-11 items-center justify-center gap-2 px-3 text-sm font-medium">
-                    <Play className="h-4 w-4 text-red-400" /> YouTube Preview
-                  </button>}
-                  {!isReadOnly && <>
-                    <button type="button" onClick={() => { onUseAsReference(selectedMedia); setSelectedMediaId(null); }}
-                      className="pr-secondary flex min-h-11 items-center justify-center gap-2 px-3 text-sm font-medium"><ImagePlus className="h-4 w-4" /> Reference</button>
-                    {onGenerateVariation && canGenerateVariation(selectedMedia) && <VariationButton media={selectedMedia} onGenerate={onGenerateVariation} />}
-                  </>}
-                  <div className="col-span-full flex items-center justify-between">
-                    <button type="button" onClick={() => setSelectedMediaId(null)} aria-label="Close details" title="Close details"
-                      className="flex min-h-11 items-center gap-2 text-sm text-gray-300 hover:text-white"><X className="h-4 w-4" /> Close details</button>
-                    {!isReadOnly && <button type="button" onClick={() => { onDelete(selectedMedia); setSelectedMediaId(null); }}
-                      className="flex min-h-11 items-center gap-2 text-sm text-red-200 hover:text-red-100" title="Delete"><Trash2 className="h-4 w-4" /> Delete</button>}
-                  </div>
+                  <button type="button" onClick={() => setSelectedMediaId(null)} aria-label="Close details" title="Close details"
+                    className="flex min-h-11 items-center gap-2 text-sm text-gray-300 hover:text-white"><X className="h-4 w-4" /> Close details</button>
+                  {!isReadOnly && <button type="button" onClick={() => { onDelete(selectedMedia); setSelectedMediaId(null); }}
+                    className="flex min-h-11 items-center gap-2 text-sm text-red-200 hover:text-red-100" title="Delete"><Trash2 className="h-4 w-4" /> Delete</button>}
                 </div>
               </aside>
             </div>
@@ -3699,8 +3705,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                   const active = position === selectedIndex;
                   const video = item.mediaType === 'video';
                   return <button type="button" key={item.id} aria-current={active || undefined} tabIndex={active ? 0 : -1}
-                    aria-label={`${video ? 'Video' : 'Image'} ${position + 1}: ${item.prompt?.slice(0, 80) || new Date(item.createdAt).toLocaleString()}`}
-                    title={item.prompt?.slice(0, 120)} onClick={() => { if (!active) handleNavigate(position - selectedIndex); }}>
+                    aria-label={`${video ? 'Video' : 'Image'} ${position + 1}: ${readReferencePrompt(item.prompt || '', item.referenceImages).slice(0, 80) || new Date(item.createdAt).toLocaleString()}`}
+                    title={readReferencePrompt(item.prompt || '', item.referenceImages).slice(0, 120)} onClick={() => { if (!active) handleNavigate(position - selectedIndex); }}>
                     <span className="pr-detail-film-tile" aria-hidden="true">
                       <span className="flex items-center gap-1 text-xs">{video ? <Film className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}{position + 1}</span>
                       {item.thumbnailUrl && item.thumbnailUrl !== item.url && <img key={item.thumbnailUrl} src={item.thumbnailUrl} alt="" loading="lazy" decoding="async"

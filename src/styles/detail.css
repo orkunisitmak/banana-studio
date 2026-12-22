@@ -161,8 +161,9 @@
 .pr-detail-heading { display: flex; align-items: center; gap: 12px; }
 .pr-detail-heading h2 {
   margin-top: 6px;
-  font-size: clamp(25px, 2.2vw, 36px);
-  line-height: 1.08;
+  font-size: clamp(20px, 1.6vw, 25px);
+  line-height: 1.2;
+  letter-spacing: -.025em;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -170,11 +171,39 @@
 }
 .pr-detail-heading button[aria-pressed='true'] { color: #dbe9ff; background: var(--pr-accent); }
 .pr-detail-tones {
+  display: flex;
   height: 6px;
   margin: var(--pr-gap) 0;
+  overflow: hidden;
   border-radius: 999px;
-  background: linear-gradient(90deg, #060e20 20%, #193679 20% 40%, var(--pr-accent) 40% 60%, #749fff 60% 80%, #d6e9ff 80%);
+  background: var(--pr-line);
 }
+.pr-detail-tones span { flex: 1; }
+.pr-detail-quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 92px), 1fr));
+  gap: 8px;
+}
+.pr-detail-quick button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 4px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pr-detail-quick .pr-primary {
+  grid-column: 1 / -1;
+  min-height: 48px;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pr-detail-quick p { grid-column: 1 / -1; order: 1; }
 .pr-detail-copy {
   display: inline-flex;
   align-items: center;
@@ -194,14 +223,25 @@
   line-height: 1.58;
   color: var(--pr-text);
 }
+.pr-detail-prompt[data-folded] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
+  overflow: hidden;
+}
+.pr-detail-fold { margin-left: -8px; }
 .pr-detail-specs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  border-top: 1px solid var(--pr-line);
-  padding-top: var(--pr-gap);
+  gap: 8px;
 }
 .pr-detail-specs > div { min-width: 0; }
+.pr-detail-specs > div:not(.pr-field) {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #0a163080;
+  box-shadow: inset 0 0 0 1px #adcaff1f;
+}
 .pr-detail-spec-label {
   display: flex;
   align-items: center;
@@ -212,10 +252,11 @@
 }
 .pr-detail-spec-label svg { flex: none; color: var(--pr-light); }
 .pr-detail-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding-top: var(--pr-gap);
+  padding-top: 6px;
   border-top: 1px solid var(--pr-line);
 }
 
@@ -309,7 +350,6 @@
   .pr-detail-prompt { font-size: 14px; }
 }
 @media (max-width: 767px) {
-  .pr-detail:not(.pr-detail-edit, .pr-detail-full) { --detail-overlap: 18px; }
   .pr-detail-inner { gap: 6px; }
   .pr-detail-work {
     flex-direction: column;
@@ -340,6 +380,44 @@
   .pr-detail-film { gap: 4px; }
   .pr-detail-film button { height: 50px; }
   .pr-detail-tools button { padding-inline: 6px; }
+}
+/* Phones read as one page: media, filmstrip, then details. Only the toolbar stays put. */
+@media (max-width: 767px) {
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) {
+    --detail-overlap: 0px;
+    --detail-pad: 16px;
+    scroll-padding-top: 62px;
+  }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-inner { height: auto; min-height: 100%; gap: 10px; }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-route {
+    position: sticky;
+    top: 0;
+    margin-inline: calc(-1 * var(--pr-gutter));
+    padding: 4px var(--pr-gutter);
+    background: #0d1d45eb;
+    backdrop-filter: blur(16px);
+    border-bottom: 1px solid #adcaff1f;
+  }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-toolbar { position: relative; }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-work { display: contents; }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-view { order: 1; flex: none; padding: 0; border-radius: 22px; }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-film { order: 2; padding: 0; }
+  .pr-detail:not(.pr-detail-edit, .pr-detail-full) .pr-detail-info { order: 3; width: 100%; margin: 0; }
+  .pr-detail-heading h2 { font-size: 20px; }
+  .pr-detail-tones { margin-block: 14px; }
+  /* The start button shares the image's lower edge with the zoom controls. */
+  .pr-detail-view:not(:has([data-image-edit-comparison])) > .pr-detail-edit-start {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
+    width: auto;
+    padding: 0;
+  }
+  .pr-detail-edit-start .pr-secondary { background-color: #0a1430e6; }
+}
+@media (max-width: 359px) {
+  .pr-detail-view:not(:has([data-image-edit-comparison])) > .pr-detail-edit-start { position: static; padding-block: 8px; }
 }
 @media (max-width: 440px) {
   .pr-detail-back { min-width: 36px; justify-content: center; }

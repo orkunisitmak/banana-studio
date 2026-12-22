@@ -87,7 +87,7 @@ Yeni sonuçtan devam etmek için **Edit this result**, ilk kaynaktan tekrar dene
 3. Bölümün ana vaadini ve seçili kişileri kontrol et. Farklı yön için Brainstorm'dan önce brief'i değiştir.
 4. Kimlik/nesne referansları veya kanalın önceki kapaklarını stil örneği olarak ekle. Amaç belirsizse referansın rolünü açıkla.
 5. Fikir ve görsel sayılarını belirle, Brainstorm yap ve sonuçları karşılaştır.
-6. Bir sonucu açıp **YouTube Preview** ile örnek YouTube akış yerleşiminde değerlendir.
+6. Bir sonucu açıp **YouTube** ile örnek YouTube akış yerleşiminde değerlendir.
 
 Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul eder; aktif canlı yayınlar desteklenmez. Google'ın/sağlayıcının videoya erişebilmesi de gerekir. Analizi kullanmadan önce gözden geçir.
 

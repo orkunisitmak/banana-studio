@@ -2,7 +2,7 @@ import { submitOnEnter } from './submitOnEnter';
 import { H3_MAX_MODE_OPTIONS } from '../lib/video/h3Max';
 import { H3_MAX_OUTPUT_RATES } from '../lib/video/h3MaxPricing';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { X, Loader2, BarChart3, RefreshCw, ShieldCheck, Plus, Trash2, Settings, Video, ExternalLink, ChevronDown } from 'lucide-react';
+import { X, Loader2, BarChart3, RefreshCw, ShieldCheck, Plus, Trash2, Settings, Cpu, Video, ExternalLink, ChevronDown } from 'lucide-react';
 import { AdminUserSummary, VideoQuality, getEvoLinkVideoPricing } from '../types';
 import {
   getAdminUsageSummary,
@@ -15,6 +15,7 @@ import {
   ProviderUsageSummary,
 } from '../services/authService';
 import { TextModelSettings } from './TextModelSettings';
+import { ProviderRoutingSettings } from './ProviderRoutingSettings';
 import { SpendingLimitSettings } from './SpendingLimitSettings';
 import { AdminModelUsage, AdminProviderUsage } from './AdminModelUsage';
 import { AdminUsageFilter } from './AdminUsageFilter';
@@ -22,19 +23,27 @@ import { AdminUsagePeriod, resolveAdminUsageRange } from '../lib/admin/adminUsag
 import { formatUsageUsd } from '../lib/admin/adminUsage';
 import { AdminSpendOverview } from './AdminSpendOverview';
 
-type AdminTab = 'usage' | 'access' | 'settings';
+const sections = [
+  { id: 'usage', label: 'Usage', title: 'Usage overview', icon: BarChart3 },
+  { id: 'access', label: 'Access', title: 'Member access', icon: ShieldCheck },
+  { id: 'ai', label: 'AI settings', title: 'AI settings', icon: Cpu },
+  { id: 'settings', label: 'Settings', title: 'Settings', icon: Settings },
+] as const;
+export type AdminTab = typeof sections[number]['id'];
 
 interface AdminPanelProps {
-  isOpen: boolean;
+  activeTab: AdminTab | null;
+  onTabChange: (tab: AdminTab) => void;
   onClose: () => void;
   onViewUserGallery: (user: AdminUserSummary) => void;
   onBillingReconciled?: () => void | Promise<void>;
 }
 
-export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewUserGallery, onBillingReconciled }) => {
+export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, onClose, onViewUserGallery, onBillingReconciled }) => {
+  const isOpen = activeTab !== null;
+  const loadsAdminData = activeTab === 'usage' || activeTab === 'access';
   const billingReconciledRef = useRef(onBillingReconciled);
   billingReconciledRef.current = onBillingReconciled;
-  const [activeTab, setActiveTab] = useState<AdminTab>('usage');
   const [isLoading, setIsLoading] = useState(true);
   const [userSummaries, setUserSummaries] = useState<AdminUserSummary[]>([]);
   const [usagePeriod, setUsagePeriod] = useState<AdminUsagePeriod>({ preset: 'all' });
@@ -74,8 +83,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
   const loadData = () => setRefreshVersion(previous => previous + 1);
 
   useEffect(() => {
-    if (!isOpen) return;
-    if (activeTab === 'settings') { setIsLoading(false); return; }
+    if (!loadsAdminData) return;
     let current = true;
     setIsLoading(true);
     if (activeTab === 'usage') setUsageError(null);
@@ -114,7 +122,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
     void load();
     // A slow response from an old period/tab must never replace the current report.
     return () => { current = false; };
-  }, [isOpen, activeTab, usageRange, refreshVersion]);
+  }, [loadsAdminData, activeTab, usageRange, refreshVersion]);
 
   const handleAddEmail = async () => {
     if (isAddingEmail) return;
@@ -177,11 +185,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
   };
 
   const iconButton = 'inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-white/5 hover:text-white focus-visible:ring-2 focus-visible:ring-violet-400';
-  const sections = [
-    { id: 'usage', label: 'Usage', icon: BarChart3 },
-    { id: 'access', label: 'Access', icon: ShieldCheck },
-    { id: 'settings', label: 'Settings', icon: Settings },
-  ] as const;
+  const loading = loadsAdminData && isLoading;
 
   return (
     <dialog ref={dialog} role="dialog" aria-modal="true" aria-labelledby="admin-dashboard-title"
@@ -201,8 +205,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
           </div>
           <nav aria-label="Admin sections" className="flex gap-1 px-2 pb-2 md:flex-col md:px-3">
             {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-pressed={activeTab === id}
-              onClick={() => setActiveTab(id)} className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm font-medium sm:gap-2 sm:px-3 md:justify-start ${activeTab === id ? 'bg-white/[.09] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
-              <Icon className={`size-4 ${activeTab === id ? 'text-lime-300' : ''}`} aria-hidden="true" />{label}
+              onClick={() => onTabChange(id)} className={`flex min-h-11 flex-auto items-center justify-center gap-2 whitespace-nowrap rounded-lg px-1 text-sm font-medium sm:px-3 md:justify-start ${activeTab === id ? 'bg-white/[.09] text-white' : 'text-gray-400 hover:bg-white/5 hover:text-gray-200'}`}>
+              <Icon className={`hidden size-4 sm:block ${activeTab === id ? 'text-lime-300' : ''}`} aria-hidden="true" />{label}
             </button>)}
           </nav>
           <button type="button" onClick={onClose} className="mx-3 mb-3 mt-auto hidden min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-gray-400 hover:bg-white/5 hover:text-white md:flex" aria-label="Close admin dashboard">
@@ -213,15 +217,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
         <div key={activeTab} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:px-7 md:p-8">
           <header className="mb-5 flex flex-wrap items-center gap-1.5">
             <h3 className={`mr-auto text-xl font-semibold tracking-tight sm:text-3xl ${activeTab === 'usage' ? 'max-[379px]:basis-full' : ''}`}>
-              {activeTab === 'usage' ? 'Usage overview' : activeTab === 'access' ? 'Member access' : 'Settings'}
+              {sections.find(section => section.id === activeTab)?.title}
             </h3>
             {activeTab === 'usage' && <AdminUsageFilter period={usagePeriod} range={usageRange} onChange={setUsagePeriod} />}
-            <button type="button" aria-label={activeTab === 'settings' ? 'Refresh monthly spending' : 'Refresh admin data'} title="Refresh" onClick={loadData} disabled={isLoading} className={iconButton}>
-              <RefreshCw aria-hidden="true" className={`size-4 ${isLoading ? 'motion-safe:animate-spin' : ''}`} />
-            </button>
+            {activeTab !== 'ai' && <button type="button" aria-label={activeTab === 'settings' ? 'Refresh monthly spending' : 'Refresh admin data'} title="Refresh" onClick={loadData} disabled={loading} className={iconButton}>
+              <RefreshCw aria-hidden="true" className={`size-4 ${loading ? 'motion-safe:animate-spin' : ''}`} />
+            </button>}
           </header>
 
-          {isLoading && activeTab !== 'settings' ? <p role="status" className="flex items-center gap-2 py-10 text-sm text-gray-400"><Loader2 className="size-4 motion-safe:animate-spin" />Loading {activeTab === 'usage' ? 'usage' : 'members'}…</p>
+          {loading ? <p role="status" className="flex items-center gap-2 py-10 text-sm text-gray-400"><Loader2 className="size-4 motion-safe:animate-spin" />Loading {activeTab === 'usage' ? 'usage' : 'members'}…</p>
           : activeTab === 'usage' ? usageError ? <div role="alert" className="py-5 text-sm text-amber-200">{usageError}<button onClick={loadData} className="ml-3 min-h-11 underline">Retry usage</button></div>
           : <>
             <AdminSpendOverview users={userSummaries} />
@@ -269,8 +273,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, onViewU
                   {removingId === entry.id ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Trash2 className="size-4" />}
                 </button>
               </li>)}</ul>}
-          </> : <div className="max-w-2xl">
+          </> : activeTab === 'ai' ? <div className="max-w-2xl">
             <TextModelSettings />
+            <ProviderRoutingSettings />
+          </div> : <div className="max-w-2xl">
             <SpendingLimitSettings admin refreshKey={refreshVersion} />
             <AdminPricing />
             <details className="group/reset border-t border-white/10">

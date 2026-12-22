@@ -8,7 +8,7 @@ import { Gallery } from './components/Gallery';
 import { HistoryPanel } from './components/HistoryPanel';
 import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPanel, type AdminTab } from './components/AdminPanel';
 import { useToast } from './components/Toast';
 import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
@@ -176,7 +176,8 @@ const AuthorizedWorkspace: React.FC<{
   const failStaleVideoSubmission = withWorkspaceSession((id: string, message: string, now: number) =>
     failStalePendingVideo(supabase, userId, id, message, now));
   const updateImageStatus = withWorkspaceSession(workspaceStorage.updateImageStatus);
-  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const canOpenAdmin = !isLocalWorkspace() && userProfile?.role === 'admin';
+  const [adminTab, setAdminTab] = useState<AdminTab | null>(null);
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
   const spendingStatus = useSpendingStatus(isLocalWorkspace() || !!userProfile);
   const [adminGalleryUser, setAdminGalleryUser] = useState<AdminUserSummary | null>(null);
@@ -490,7 +491,7 @@ const AuthorizedWorkspace: React.FC<{
 
   const handleViewUserGallery = useCallback(async (user: AdminUserSummary) => {
     if (userProfile?.role !== 'admin') return;
-    setIsAdminPanelOpen(false);
+    setAdminTab(null);
     resetGalleryNavigation();
 
     // Clicking the signed-in admin opens their normal gallery, including any
@@ -536,11 +537,11 @@ const AuthorizedWorkspace: React.FC<{
   }, [userId, adminGalleryUser?.user_id]);
 
   useEffect(() => {
-    if (userProfile?.role !== 'admin' && (isAdminPanelOpen || adminGalleryUser)) {
-      setIsAdminPanelOpen(false);
+    if (!canOpenAdmin && (adminTab || adminGalleryUser)) {
+      setAdminTab(null);
       handleExitAdminGallery();
     }
-  }, [userProfile?.role, isAdminPanelOpen, adminGalleryUser, handleExitAdminGallery]);
+  }, [canOpenAdmin, adminTab, adminGalleryUser, handleExitAdminGallery]);
 
   // Renew private media URLs while this verified workspace remains mounted.
   useEffect(() => {
@@ -1992,14 +1993,13 @@ const AuthorizedWorkspace: React.FC<{
   return (
     <div className="relative h-screen w-full bg-[#0d1117] text-white font-sans selection:bg-violet-500/30 flex flex-col overflow-hidden">
 
-      <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
-      {/* Admin Panel */}
-      {!isLocalWorkspace() && userProfile?.role === 'admin' && <AdminPanel
-        isOpen={isAdminPanelOpen}
-        onClose={() => setIsAdminPanelOpen(false)}
+      {canOpenAdmin ? <AdminPanel
+        activeTab={adminTab}
+        onTabChange={setAdminTab}
+        onClose={() => setAdminTab(null)}
         onViewUserGallery={handleViewUserGallery}
         onBillingReconciled={refreshReconciledGalleryBilling}
-      />}
+      /> : <WorkspaceSettingsDialog open={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />}
 
       <Gallery
         key={adminGalleryUser?.user_id || 'own-gallery'}
@@ -2037,8 +2037,8 @@ const AuthorizedWorkspace: React.FC<{
         onDismissAllToasts={toast.dismissAll}
         userProfile={userProfile}
         onSignOut={handleSignOut}
-        onOpenAdmin={() => setIsAdminPanelOpen(true)}
-        onOpenAiSettings={() => setIsAiSettingsOpen(true)}
+        onOpenAdmin={canOpenAdmin ? setAdminTab : undefined}
+        onOpenAiSettings={canOpenAdmin ? undefined : () => setIsAiSettingsOpen(true)}
         spendingStatus={spendingStatus}
         galleryOwner={adminGalleryUser}
         isReadOnly={!!adminGalleryUser}

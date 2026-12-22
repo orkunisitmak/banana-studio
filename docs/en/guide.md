@@ -41,6 +41,8 @@ For images, open **Brainstorm** and choose **Simple** for general visual concept
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
+For text models and provider routing, open the account menu. Hosted admins choose **Workspace admin → AI settings**. Members and desktop users choose **AI settings** directly.
+
 The same **Enhance** button works for images and video. In **AI settings → AI Text Model**, **Enhance image prompt** (including gallery edits), **Enhance video prompt** and **Brainstorm** each default to **GPT-6.3 Astra**. All three use **High** reasoning with Astra, even when you select it explicitly.
 
 Choose another model in the dropdown for the feature you want to change. Your saved choices take precedence, and changing the global model alone does not affect these three features. **Prompt variations** follow the global setting (initially **Claude Opus 5.5 / Medium**) unless you choose a model for them. See the [provider table](models.md) for available routes.
@@ -154,7 +156,7 @@ Manage sign-in under **Access**. **Settings → Usage history** clears app logs 
 
 ## Set a monthly spending limit
 
-Open **AI settings** to see this month's estimated spend (calendar month, UTC). On the desktop app you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins set a default for members under **Workspace admin → Settings → Monthly spending**, and can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.
+Members and desktop users can see this month's estimated spend (calendar month, UTC) in **AI settings**. On desktop you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins see their spend and set a default for members under **Workspace admin → Settings → Monthly spending**. They can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.
 
 When the limit is reached, new generations, edits, videos, Enhance and Brainstorm requests stop with a *Spending Limit Reached* message. Jobs that were already accepted still finish, so the last request can take spend slightly past the limit.
 

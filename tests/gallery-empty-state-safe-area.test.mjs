@@ -48,6 +48,13 @@ test('empty gallery shows the Create Folder button', () => {
   assert.match(html, /Create Folder/);
 });
 
+test('settings and provider keys are available before the first desktop generation', () => {
+  const html = render({ images: [], onOpenAiSettings() {} });
+  assert.match(html, /aria-label="Open user menu"/);
+  assert.match(html, /aria-label="AI settings"/);
+  assert.match(html, /Provider keys/);
+});
+
 test('empty gallery keeps its content above the generation bar', () => {
   assert.ok(rootTag(render({ images: [] })).includes(SAFE_AREA), 'empty gallery root does not reserve the generation bar safe area');
 });

@@ -126,7 +126,7 @@ interface GalleryProps {
   // User props
   userProfile?: UserProfile | null;
   onSignOut?: () => void;
-  onOpenAdmin?: () => void;
+  onOpenAdmin?: (tab: 'usage' | 'settings') => void;
   onOpenAiSettings?: () => void;
   spendingStatus?: SpendingStatus | null;
   galleryOwner?: AdminUserSummary | null;
@@ -883,6 +883,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   galleryLoadError = null,
   onExitAdminGallery,
 }) => {
+  const onOpenSpending = onOpenAdmin ? () => onOpenAdmin('settings') : onOpenAiSettings;
   // --- State ---
   const [folders, setFolders] = useState<Folder[]>([]);
   const [sharingFolder, setSharingFolder] = useState<Folder | null>(null);
@@ -2082,67 +2083,9 @@ export const Gallery: React.FC<GalleryProps> = ({
     </div>
   ) : null;
 
-  // Keep the same dialog (including the query) when the first page replaces the empty view.
   const searchDialog = isSearchOpen && <GallerySearchDialog key="gallery-search" images={images} folders={folders} ownerId={galleryOwner?.user_id} isLoading={isGalleryIndexLoading || isFoldersLoading} loadError={galleryLoadError || folderLoadError} onClose={closeSearch} onSelect={selectSearchResult} />;
-  if (isEmpty && !currentFolderId && !showFavoritesOnly && mediaFilter === 'all') {
-    return (
-      <div
-        className="relative flex-1 flex min-h-screen flex-col overflow-y-auto custom-scrollbar bg-[#0d1117] text-gray-600"
-        style={isReadOnly ? undefined : { paddingBottom: 'var(--generation-bar-safe-area, 16rem)' }}
-      >
-        {searchDialog}
-        {adminGalleryBanner}
-        <button ref={searchButtonRef} onClick={openSearch} aria-label="Search gallery" aria-haspopup="dialog" aria-expanded={isSearchOpen} title="Search gallery (⌘K / Ctrl+K or /)" className="mr-4 mt-4 flex h-10 shrink-0 items-center gap-2 self-end rounded-xl border border-white/10 bg-[#161b22] px-3 text-sm text-gray-300 hover:text-white"><Search className="h-4 w-4" />Search</button>
-        {comparisonNotice && <p role="status" className="px-4 py-2 text-xs text-amber-200">{comparisonNotice}</p>}
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          {(isGalleryLoading || isFoldersLoading) ? (
-            <>
-              <Loader2 className="mb-4 h-9 w-9 animate-spin text-violet-400" />
-              <h3 className="text-lg font-semibold text-gray-300">Loading gallery...</h3>
-              <p className="mt-2 max-w-md text-sm text-gray-500">Fetching this user's generations and folders.</p>
-            </>
-          ) : (galleryLoadError || folderLoadError) ? (
-            <>
-              <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-red-500/10">
-                <AlertCircle className="h-9 w-9 text-red-400" />
-              </div>
-              <h3 className="text-xl font-semibold text-gray-200">Gallery could not be loaded</h3>
-              <p className="mt-2 max-w-lg text-sm text-red-300">{galleryLoadError || folderLoadError}</p>
-              {folderLoadError && <button onClick={refreshFolders} className="mt-3 text-sm text-violet-300">Retry loading folders</button>}
-            </>
-          ) : (
-            <>
-              <div className="w-24 h-24 bg-gray-900 rounded-full flex items-center justify-center mb-6">
-                <ZoomIn className="w-10 h-10 opacity-20" />
-              </div>
-              <h3 className="text-xl font-semibold mb-2">No Generations Yet</h3>
-              <p className="max-w-md text-gray-500 mb-6">
-                {galleryOwner ? 'This user has no saved image or video generations.' : 'Create your first masterpiece.'}
-              </p>
-              {!isReadOnly && (
-                <button onClick={() => setIsCreatingFolder(true)} className="flex items-center gap-2 text-violet-400 hover:text-violet-300">
-                  <FolderPlus className="w-4 h-4" /> Create Folder
-                </button>
-              )}
-              {!isReadOnly && isCreatingFolder && (
-                <div className="mt-4 flex gap-2">
-                  <input
-                    autoFocus
-                    className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white"
-                    placeholder="Folder Name"
-                    value={newFolderName}
-                    onChange={e => setNewFolderName(e.target.value)}
-                    onKeyDown={submitOnEnter(handleCreateFolder)}
-                  />
-                  <button onClick={handleCreateFolder} className="bg-violet-600 text-white px-3 py-1 rounded">Save</button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
+  // Keep workspace settings reachable before the first generation.
+  const emptyRoot = isEmpty && !currentFolderId && !showFavoritesOnly && mediaFilter === 'all';
 
   const getMediaDisplayAspectRatio = (media: GeneratedMedia): number => getGalleryAspectRatio(
     media, media.mediaType === 'video' ? detectedVideoAspectRatios[media.id] : detectedImageAspectRatios[media.id],
@@ -2178,7 +2121,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className={`flex-1 overflow-y-auto overflow-x-clip bg-[#0d1117] relative min-h-screen custom-scrollbar ${isReadOnly ? 'pb-8' : ''} ${dragOverTarget === 'current-folder' ? 'ring-2 ring-inset ring-violet-400/60' : ''}`}
+      className={`flex-1 overflow-y-auto overflow-x-clip bg-[#0d1117] relative min-h-screen custom-scrollbar ${emptyRoot ? 'flex flex-col' : ''} ${isReadOnly ? 'pb-8' : ''} ${dragOverTarget === 'current-folder' ? 'ring-2 ring-inset ring-violet-400/60' : ''}`}
       style={isReadOnly ? undefined : { paddingBottom: 'var(--generation-bar-safe-area, 16rem)' }}
       onDragOver={isReadOnly ? undefined : (e) => handleFolderDragOver(e, currentFolderId, 'current-folder')}
       onDragLeave={handleFolderDragLeave}
@@ -2286,7 +2229,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       )}
 
       {/* Sticky Header Container */}
-      <div className="sticky top-0 z-50 flex flex-col">
+      <div className="sticky top-0 z-50 flex shrink-0 flex-col">
         {/* Header Bar */}
         <header className="flex min-h-[52px] flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/[0.07] bg-[#0d1117]/95 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.18)] backdrop-blur-xl sm:px-4 md:min-h-[60px] md:flex-nowrap md:gap-x-3 lg:px-6">
           {/* Left Slot: Brand / Gallery / Folder Title */}
@@ -2342,7 +2285,7 @@ export const Gallery: React.FC<GalleryProps> = ({
           </div>
 
           {/* Row 2 on Mobile / Center Group on Desktop: Media Filters + Gallery Actions */}
-          <div className="order-3 flex w-full min-w-0 items-center justify-between gap-2 border-t border-white/[0.06] pt-2 no-scrollbar overflow-x-auto md:order-2 md:w-auto md:justify-start md:overflow-visible md:border-0 md:pt-0">
+          {!emptyRoot && <div className="order-3 flex w-full min-w-0 items-center justify-between gap-2 border-t border-white/[0.06] pt-2 no-scrollbar overflow-x-auto md:order-2 md:w-auto md:justify-start md:overflow-visible md:border-0 md:pt-0">
             <div className="flex shrink-0 items-center gap-1.5" aria-label="Gallery view controls">
               {/* Media Type Filter */}
               <div className="flex h-9 items-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#161b22] p-0.5">
@@ -2467,7 +2410,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 <span className="hidden xl:inline">New Folder</span>
               </button>}
             </div>
-          </div>
+          </div>}
 
           {/* Right Utilities & Unified Workspace/User Menu */}
           <div className="order-2 ml-auto flex shrink-0 items-center gap-1.5 md:order-3 md:ml-0 sm:gap-2">
@@ -2477,10 +2420,10 @@ export const Gallery: React.FC<GalleryProps> = ({
               <Search className="h-4 w-4" /><span className="hidden text-xs font-medium xl:inline">Search</span><kbd className="hidden text-[10px] text-gray-500 2xl:inline">⌘K</kbd>
             </button>
 
-            {spendingStatus?.limitUsd != null && onOpenAiSettings && (
+            {spendingStatus?.limitUsd != null && onOpenSpending && (
               <button
                 type="button"
-                onClick={onOpenAiSettings}
+                onClick={onOpenSpending}
                 title="Monthly spending"
                 className="hidden h-9 items-center rounded-xl border border-white/[0.08] bg-[#161b22] px-2.5 text-left transition-colors hover:border-white/15 2xl:flex"
               >
@@ -2728,12 +2671,12 @@ export const Gallery: React.FC<GalleryProps> = ({
                     </div>
 
                     {/* Spending Status */}
-                    {spendingStatus?.limitUsd != null && onOpenAiSettings && (
+                    {spendingStatus?.limitUsd != null && onOpenSpending && (
                       <button
                         type="button"
                         onClick={() => {
                           setIsUserMenuOpen(false);
-                          onOpenAiSettings();
+                          onOpenSpending();
                         }}
                         className="w-full border-b border-white/[0.07] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.04]"
                       >
@@ -2769,12 +2712,12 @@ export const Gallery: React.FC<GalleryProps> = ({
                           <span>Provider keys</span>
                         </button>
                       )}
-                      {!isLocalWorkspace() && userProfile?.role === 'admin' && onOpenAdmin && (
+                      {onOpenAdmin && (
                         <button
                           type="button"
                           onClick={() => {
                             setIsUserMenuOpen(false);
-                            onOpenAdmin();
+                            onOpenAdmin('usage');
                           }}
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-violet-300 transition-colors hover:bg-violet-500/10 hover:text-violet-200"
                         >
@@ -3015,7 +2958,41 @@ export const Gallery: React.FC<GalleryProps> = ({
         )}
       </div>
 
-      <div className="p-6 md:p-8">
+      {emptyRoot ? (
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-gray-600">
+          {(isGalleryLoading || isFoldersLoading) ? (
+            <>
+              <Loader2 className="mb-4 h-9 w-9 animate-spin text-violet-400" />
+              <h3 className="text-lg font-semibold text-gray-300">Loading gallery...</h3>
+              <p className="mt-2 max-w-md text-sm text-gray-500">Fetching this user's generations and folders.</p>
+            </>
+          ) : (galleryLoadError || folderLoadError) ? (
+            <>
+              <div className="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-red-500/10">
+                <AlertCircle className="h-9 w-9 text-red-400" />
+              </div>
+              <h3 className="text-xl font-semibold text-gray-200">Gallery could not be loaded</h3>
+              <p className="mt-2 max-w-lg text-sm text-red-300">{galleryLoadError || folderLoadError}</p>
+              {folderLoadError && <button onClick={refreshFolders} className="mt-3 text-sm text-violet-300">Retry loading folders</button>}
+            </>
+          ) : (
+            <>
+              <div className="w-24 h-24 bg-gray-900 rounded-full flex items-center justify-center mb-6">
+                <ZoomIn className="w-10 h-10 opacity-20" />
+              </div>
+              <h3 className="text-xl font-semibold mb-2">No Generations Yet</h3>
+              <p className="max-w-md text-gray-500 mb-6">
+                {galleryOwner ? 'This user has no saved image or video generations.' : 'Create your first masterpiece.'}
+              </p>
+              {!isReadOnly && (
+                <button onClick={openCreateFolderModal} className="flex items-center gap-2 text-violet-400 hover:text-violet-300">
+                  <FolderPlus className="w-4 h-4" /> Create Folder
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ) : <div className="p-6 md:p-8">
 
         {brainstormReview}
 
@@ -3448,7 +3425,7 @@ export const Gallery: React.FC<GalleryProps> = ({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Reference Image Preview Popup */}
       {previewRefImage && (

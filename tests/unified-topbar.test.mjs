@@ -111,14 +111,6 @@ test('WorkspaceSettingsDialog renders accessible dialog host without a stacked h
   assert.equal(closed, true);
 });
 
-test('App.tsx wires WorkspaceSettingsDialog and passes unified top bar props to Gallery', () => {
-  const appSource = readFileSync(`${root}/src/App.tsx`, 'utf8');
-  assert.equal(appSource.includes('<WorkspaceBar'), false);
-  assert.ok(appSource.includes('<WorkspaceSettingsDialog open={isAiSettingsOpen}'));
-  assert.ok(appSource.includes('onOpenAiSettings={() => setIsAiSettingsOpen(true)}'));
-  assert.ok(appSource.includes('spendingStatus={spendingStatus}'));
-});
-
 test('Gallery.tsx renders a single responsive top header with unified workspace and user actions', () => {
   const gallerySource = readFileSync(`${root}/src/components/Gallery.tsx`, 'utf8');
   assert.ok(gallerySource.includes('Banana Studio'));

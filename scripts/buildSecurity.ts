@@ -3,7 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 // Only "sk-" needs a left boundary: names such as "task-…", "disk-…" or "dark-sk-…" contain it.
-const secretPattern = /(?:(?<![a-zA-Z0-9_-])sk-(?:proj-|svcacct-)?[a-zA-Z0-9_-]{30,}|AIza[a-zA-Z0-9_-]{30,}|sb_secret_[a-zA-Z0-9_-]{20,})/;
+// A fal.ai key is "<uuid>:<32 hex digits>".
+const secretPattern = /(?:(?<![a-zA-Z0-9_-])sk-(?:proj-|svcacct-)?[a-zA-Z0-9_-]{30,}|AIza[a-zA-Z0-9_-]{30,}|sb_secret_[a-zA-Z0-9_-]{20,}|(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{32}(?![0-9a-f]))/;
 
 export function assertPublicEnvironment(env: Record<string, string | undefined>) {
   for (const [name, value] of Object.entries(env)) {

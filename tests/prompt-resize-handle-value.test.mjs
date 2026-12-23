@@ -71,7 +71,7 @@ test('the composer prompt resize handle is a vertical slider whose value is the 
   }
 });
 
-test('until it is resized, the prompt field follows its text and the slider value stays within its range', () => {
+test('until it is resized, the prompt field has no inline height and the slider value stays within its range', () => {
   const { handle, field } = render(null);
   assert.equal(field.style?.height, undefined);
   const now = handle['aria-valuenow'];

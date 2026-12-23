@@ -10,7 +10,7 @@ const start = source.indexOf('  const processVideoFiles = async');
 const handlers = source.slice(start, source.indexOf('  const processAudioFiles =', start));
 const counterStart = source.indexOf('  const [uploadingReferenceVideos, setUploadingReferenceVideos]');
 const initStart = counterStart >= 0 ? counterStart : source.indexOf('  const insertSourceUploadRef');
-const initialize = source.slice(initStart, source.indexOf('\n  useLayoutEffect(() => {\n    const element = generationBarRef.current;', initStart));
+const initialize = source.slice(initStart, source.indexOf('\n  // Mention Dropdown State', initStart));
 const clearStart = source.indexOf('  const handleClearAll =');
 const clearHandler = source.slice(clearStart, source.indexOf('  const handleRemoveImage', clearStart));
 const dropStart = source.indexOf('  const handleDrop = async');

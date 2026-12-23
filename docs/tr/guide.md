@@ -10,24 +10,24 @@ Mac veya Windows'ta kişisel kullanım için [bağımsız uygulamayı indir](des
 
 Tarayıcıdan ortak bir alan kullanmak için [web sürümünü kur](deploy.md). Alan sahibi Google girişini, erişimi ve sunucu anahtarlarını yönetir. Masaüstü ve web galerileri ayrıdır; aralarında otomatik aktarım yoktur.
 
-## Gallery ve Create arasında geçiş yap
+## Galeriden prompt yaz
 
-Üst menüde iki görünüm var. **Gallery** sonuçlarını, klasörlerini ve aramayı; **Create** ise promptu, referansları, modeli, ayarları ve ücret tahminini içerir. Görünüm değiştirdiğinde taslağın ve galeride kaldığın yer korunur, üretim başlamaz. Bir çalışma açıkken de üst menü görünür; iki görünümden birini seçersen açık çalışma kapanır. Salt okunur galeride Create kullanılamaz.
+Galeri ve prompt kutusu aynı ekrandadır. Sonuçların, klasörlerin ve arama sayfayı kaplar; alttaki kutu promptu, referansları, modeli, ayarları ve ücret tahminini içerir, sen gezinirken yerinde kalır. Telefonda ve çok kısa pencerelerde kutu yalnız promptu ve üretim düğmesini gösterecek kadar küçülür: bütün ayarları açmak için prompta veya oka, yeniden küçültmek için galeriye dokun. Bir çalışma açıkken kutu gizlenir, taslağın korunur. Salt okunur galeride prompt kutusu yoktur.
 
 ## İlk görselini üret
 
 1. Masaüstünde **Provider keys** bölümünü aç; webde alan sahibinden servisi ayarlamasını iste.
 2. Kullanacağın rotanın anahtarını ekle. Örneğin varsayılan görsel rotaları için fal.ai anahtarı ekle.
-3. **Create** görünümünü aç, görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
+3. Galerinin altındaki prompt kutusunda görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
 4. İstediğini yaz: “Gün doğumunda bir dağ evinin sıcak tonlarda editoryal illüstrasyonu; sade şekiller, geniş kompozisyon.”
 5. Modelin desteklediği en-boy oranı, boyut, kalite ve görsel sayısını seç. Ücret tahmini yol gösterir; sabit fiyat değildir.
-6. **Generate image** düğmesine bas. İşi **Gallery** görünümünden takip et; sonucu aç veya indir.
+6. **Generate image** düğmesine bas. İşi hemen üstteki galeriden takip et; sonucu aç veya indir.
 
 Promptu kendin yazabilirsin. Enhance ve Brainstorm isteğe bağlıdır; farklı bir servis anahtarı gerektirebilir.
 
 ## Referansı kullan, istemeden edit yapma
 
-**Create** içinde **REF / Add reference images** düğmesinden veya kütüphaneden görsel ekle. Hızlı başlamak için üretim alanının çevresindeki (telefonda şerit halindeki) galeri görsellerinden birini seç; burada en fazla dört uygun görsel gösterilir. Başka bir sonucu kullanmak için galeri kartında **Use as Reference**, detaylarında **Reference** seç. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
+Prompt kutusunda **Image / Add reference images** düğmesinden veya kütüphaneden görsel ekle. Dosyaları galerinin herhangi bir yerine de bırakabilirsin. Var olan bir sonucu kullanmak için kartını prompt kutusuna sürükle ya da galeri kartında **Use as Reference**, detaylarında **Reference** seç. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
 
 Örneğin: “Yeni bir split-screen sahne oluştur. Solda `@[Reference 1]`, sağda `@[Reference 2]` içindeki kişi olsun.” Editörün sunduğu gerçek etiketleri kullan.
 
@@ -41,7 +41,7 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 ![Gerçek kapakların üzerinde Brainstorm paneli](../assets/brainstorm-real.jpg)
 
-Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, **Create** ayarlarındaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
+Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, prompt kutusundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
@@ -93,7 +93,7 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 ## Video üret
 
-**Create** içinde videoya geç ve önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
+Prompt kutusunda videoya geç ve önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
 
 | Aile | Akış |
 | --- | --- |
@@ -150,9 +150,9 @@ Galeri **Mosaic** düzeninde açılır; bu düzen önizlemelerin kenarlarını k
 
 Kırpılmamış halini görmek için görseli aç. Tekerlek/pinch ile yakınlaştır, sürükleyerek gez, çift tıklayıp sığdır. Film şeridi yakındaki çalışmaları gösterir; birine geçmek için üzerine tıkla veya metin alanı dışında sol/sağ okları kullan. Details düğmesi veya **Shift+B** ile detay panelini gizle. Mobilde sola/sağa kaydırarak gezin, görseli aşağı kaydırarak detaydan çık. Edit hareketleri alan seçimine ayrılır.
 
-Açık bir sonucu yeniden kullanmak için **Re-create** ile promptunu ve ayarlarını **Create** içine geri getir veya **Reference** ile mevcut taslağına ekle. İkisi de üretim başlatmaz. Varyasyonlar ise alternatifleri keşfetmen için yeni bir istek gönderir.
+Açık bir sonucu yeniden kullanmak için **Re-create** ile promptunu ve ayarlarını prompt kutusuna geri getir veya **Reference** ile mevcut taslağına ekle. İkisi de üretim başlatmaz. Varyasyonlar ise alternatifleri keşfetmen için yeni bir istek gönderir.
 
-Çoklu seçimle çalışmaları birlikte taşı veya indir; görsel, video veya favorilere göre filtrele. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Üst menüdeki aramayı **⌘K / Ctrl+K** ile de açabilirsin; Create içindeyken bir sonuç seçersen Gallery görünümüne dönersin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
+Çoklu seçimle çalışmaları birlikte taşı veya indir; görsel, video veya favorilere göre filtrele. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Üst menüdeki aramayı **⌘K / Ctrl+K** ile de açabilirsin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
 
 Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sürümüne aittir. Yerel Mac klasörleri için herkese açık bağlantı oluşturulmaz.
 

@@ -52,7 +52,6 @@ import { describeMediaCount } from './lib/gallery/deleteConfirmation';
 import { createPromptPreparation } from './lib/prompts/promptPreparation';
 import { resolveTextModelPreferences } from './lib/prompts/textModels';
 
-type StudioView = 'gallery' | 'create';
 
 class DeletedVideoError extends Error { constructor() { super('The video was deleted.'); } }
 
@@ -238,20 +237,24 @@ const AuthorizedWorkspace: React.FC<{
   // later must not save the video again.
   const deletedMediaIdsRef = useRef(new Set<string>());
 
-  // Each visit is distinct: a slow submission must not close a newer Create draft.
-  const [studio, setStudio] = useState<{ view: StudioView }>({ view: 'gallery' });
+  // The prompt box is always on the gallery; `expanded` only matters on small screens, where it folds.
+  // Each change is distinct: a slow submission must not fold a box opened again since.
+  const [composer, setComposer] = useState({ expanded: false, focusRequest: 0 });
+  const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
-  const studioView = adminGalleryUser || selectedImageId ? 'gallery' : studio.view;
-  const changeStudioView = useCallback((view: StudioView) => {
-    if (view === 'create' && adminGalleryUser) return;
-    setStudio({ view });
+  const openComposer = useCallback(() => {
+    if (adminGalleryUser) return;
+    setComposer(current => ({ expanded: true, focusRequest: current.focusRequest + 1 }));
     setSelectedImageId(null);
     setIsHistoryOpen(false);
   }, [adminGalleryUser]);
+  const setComposerExpanded = useCallback((expanded: boolean) => {
+    setComposer(current => current.expanded === expanded ? current : { ...current, expanded });
+  }, []);
   const showAcceptedGeneration = () => {
-    setStudio(current => current === studio ? { view: 'gallery' } : current);
+    setComposer(current => current === composer ? { ...current, expanded: false } : current);
   };
 
   // A shared link may be unstamped. Never restore a previous account's gallery entry.
@@ -265,7 +268,7 @@ const AuthorizedWorkspace: React.FC<{
         const url = foreign ? window.location.pathname + window.location.search : window.location.href;
         window.history.replaceState({ ...window.history.state, bananaAccount: userId }, '', url);
       }
-      setStudio({ view: 'gallery' });
+      setComposerExpanded(false);
       setIsHistoryOpen(false);
       setCurrentFolderId(foreign ? null : params.get('folder') || null);
       setSelectedImageId(foreign ? null : params.get('image') || null);
@@ -498,11 +501,11 @@ const AuthorizedWorkspace: React.FC<{
   }, [isAuthenticated]);
 
   const resetGalleryNavigation = useCallback(() => {
-    setStudio({ view: 'gallery' });
+    setComposerExpanded(false);
     setCurrentFolderId(null);
     setSelectedImageId(null);
     setIsHistoryOpen(false);
-  }, []);
+  }, [setComposerExpanded]);
 
   const handleExitAdminGallery = useCallback(() => {
     adminGalleryLoadIdRef.current += 1;
@@ -2026,15 +2029,14 @@ const AuthorizedWorkspace: React.FC<{
   const sampleId = brainstormReview?.sampleId;
   const sample = React.useMemo(() => sampleId ? generatedMedia.find(media => media.id === sampleId) : undefined, [generatedMedia, sampleId]);
 
-  const openInCreate = (load: (media: GeneratedMedia) => void) => (media: GeneratedMedia) => {
+  const openInComposer = (load: (media: GeneratedMedia) => void) => (media: GeneratedMedia) => {
     if (adminGalleryUser) return;
-    changeStudioView('create');
+    openComposer();
     return load(media);
   };
-  const addGalleryReference = openInCreate(media => handleUseAsReference(media, galleryAttachment.current?.signal));
 
   return (
-    <div className="pr-shell relative flex h-dvh w-full flex-col overflow-hidden font-sans selection:bg-royal-500/30" data-studio-view={studioView}>
+    <div className="pr-shell relative flex h-dvh w-full flex-col overflow-hidden font-sans selection:bg-royal-500/30">
 
       {canOpenAdmin ? <AdminPanel
         activeTab={adminTab}
@@ -2046,8 +2048,8 @@ const AuthorizedWorkspace: React.FC<{
 
       <Gallery
         key={adminGalleryUser?.user_id || 'own-gallery'}
-        studioView={studioView}
-        onStudioViewChange={changeStudioView}
+        onOpenComposer={openComposer}
+        onViewerOpenChange={setIsViewerOpen}
         images={displayedMedia}
         currentFolderId={currentFolderId}
         onFolderSelect={setCurrentFolderId}
@@ -2055,8 +2057,8 @@ const AuthorizedWorkspace: React.FC<{
         onImageSelect={setSelectedImageId}
         onClear={handleClearHistory}
         onToggleHistory={() => { if (!adminGalleryUser) setIsHistoryOpen(open => !open); }}
-        onUseAsReference={addGalleryReference}
-        onRecreate={openInCreate(handleRecreate)}
+        onUseAsReference={openInComposer(media => handleUseAsReference(media, galleryAttachment.current?.signal))}
+        onRecreate={openInComposer(handleRecreate)}
         onRecoverVideo={handleRecoverVideo}
         onRecoverImage={handleRecoverImage}
         onGenerateVariation={handleGenerateVariation}
@@ -2095,10 +2097,10 @@ const AuthorizedWorkspace: React.FC<{
 
       {!adminGalleryUser && (
         <Controls
-          studioView={studioView}
-          onStudioViewChange={changeStudioView}
-          galleryImages={generatedMedia}
-          onUseGalleryReference={addGalleryReference}
+          hidden={isViewerOpen}
+          expanded={composer.expanded}
+          focusRequest={composer.focusRequest}
+          onExpandedChange={setComposerExpanded}
           config={config}
           isDraftLoading={isRecreateLoading}
           onClearDraft={cancelDraftReads}
@@ -2116,7 +2118,7 @@ const AuthorizedWorkspace: React.FC<{
           onSaveTemplate={handleSaveTemplate}
           onUpdateTemplate={handleUpdateTemplate}
           onDeleteTemplate={handleDeleteTemplate}
-          onSelectTemplate={template => { changeStudioView('create'); handleSelectTemplate(template); }}
+          onSelectTemplate={template => { openComposer(); handleSelectTemplate(template); }}
         />
       )}
 
@@ -2124,7 +2126,7 @@ const AuthorizedWorkspace: React.FC<{
         images={historyImages}
         isOpen={!!historySource}
         onClose={() => setIsHistoryOpen(false)}
-        onSelect={openInCreate(handleHistorySelect)}
+        onSelect={openInComposer(handleHistorySelect)}
       />
     </div>
   );

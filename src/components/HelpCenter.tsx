@@ -367,7 +367,7 @@ const GuideContent = React.memo(function GuideContent() {
   return (
             <div className="mx-auto max-w-5xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 xl:px-10">
               <section id="help-start" className="border-b border-[var(--pr-line)] pb-9 sm:pb-12">
-                <SectionHeading eyebrow="01 · Hızlı başlangıç" title="Kısa yaz, doğru aracı kullan, sonra üret" description="Yeni bir görsel veya video için Create sekmesini aç. Fikrini birkaç kelimeyle anlat. Brainstorm ile fikir üret, Enhance ile promptunu geliştir. Sonuçlarını Gallery sekmesinde bulabilirsin." />
+                <SectionHeading eyebrow="01 · Hızlı başlangıç" title="Kısa yaz, doğru aracı kullan, sonra üret" description="Yeni bir görsel veya video için galerinin altındaki prompt kutusunu kullan. Fikrini birkaç kelimeyle anlat. Brainstorm ile fikir üret, Enhance ile promptunu geliştir. Sonuçların aynı ekranda, galeride görünür." />
                 <ol className="grid gap-3 sm:grid-cols-2">
                   {[
                     ['1', 'Modu ve modeli seç', 'Görsel mi video mu? Düzenleme yapacaksan doğru Edit aksiyonunu seç.'],
@@ -433,7 +433,7 @@ const GuideContent = React.memo(function GuideContent() {
                   {[
                     ['@MAIN_PERSON', 'Me / 1st Person', 'Ana kişinin yüzü, saç stili, kıyafeti ve kimliği. Aynı kişi için birden fazla fotoğrafa Me rolü verilebilir.', 'amber'],
                     ['@SECOND_PERSON', 'Person 2', 'Sahnede ayrı kimliği korunacak ikinci kişi. Eski 2ND etiketleri korunur.', 'cyan'],
-                    ['@PERSON_3', 'Person 3, 4…', 'Kişileri Saved References → People içinden oluştur ve düzenle; kişi kartına tıklayarak tüm fotoğraflarını taslağa ekle. Create sekmesinde referans alanındaki Remove, kişinin taslaktaki tüm fotoğraflarını kaldırır; kişi olmayan referansta yalnız seçilen görseli kaldırır. Kayıtlı kişi kitaplığı değişmez. Kaldırmayı metin alanı dışında Ctrl/Cmd + Z ile geri alabilirsin.', 'royal'],
+                    ['@PERSON_3', 'Person 3, 4…', 'Kişileri Saved References → People içinden oluştur ve düzenle; kişi kartına tıklayarak tüm fotoğraflarını taslağa ekle. Prompt kutusunun referans alanındaki Remove, kişinin taslaktaki tüm fotoğraflarını kaldırır; kişi olmayan referansta yalnız seçilen görseli kaldırır. Kayıtlı kişi kitaplığı değişmez. Kaldırmayı metin alanı dışında Ctrl/Cmd + Z ile geri alabilirsin.', 'royal'],
                     ['@REF_IMAGE_1', 'Genel görsel referansı', 'Ürün, obje, mekân, kompozisyon, renk veya görsel stil. Numara, eklenme sırasına göre oluşur.', 'royal'],
                     ['@VIDEO_1', 'Video referansı', 'Kaynak video, hareket, kamera, zamanlama veya sahne devamlılığı. Birden fazla videoda numara önemlidir.', 'royal'],
                     ['@AUDIO_1', 'Ses referansı', 'Destekleyen referans akışlarında ses, ritim, ambiyans, efekt veya müzik referansı. H3 Max’te Text/Image to Video hedef ses, Reference to Video ve Extend ses referansı, Lip Sync ise konuşma sesi kabul eder.', 'green'],
@@ -670,7 +670,7 @@ const GuideContent = React.memo(function GuideContent() {
                     ))}
                   </div>
                 </div>
-                <div className="mt-6"><Note title="H3 seçimi her zaman Max’tir">Create sekmesinde H3 Max aksiyonunu menüden seç. Dosya eklemek seçili aksiyonu değiştirmez. Desteklenmeyen girdiler için aynı ekranda bir açıklama görürsün.</Note></div>
+                <div className="mt-6"><Note title="H3 seçimi her zaman Max’tir">Prompt kutusunda H3 Max aksiyonunu menüden seç. Dosya eklemek seçili aksiyonu değiştirmez. Desteklenmeyen girdiler için aynı ekranda bir açıklama görürsün.</Note></div>
               </section>
 
               <section id="help-prompts" className="border-b border-[var(--pr-line)] py-9 sm:py-12">
@@ -710,10 +710,10 @@ const GuideContent = React.memo(function GuideContent() {
                     ['Promptu nasıl yazmalıyım?', 'İstediğin sonucu basit dille yaz. Dosyaları @ menüsünden seç. H3 Image to Video’da başlangıç/bitiş karesini doğal dille, Reference to Video’da Image N / Video N / Audio N etiketleriyle an. Uzun teknik prompt hazırlama; Generate’dan önce Enhance kullan.'],
                     ['Video kapağı veya yeni görsel fikrim hazır değil', 'Videonun konusunu ya da basit fikrini prompt alanına yaz. Brainstorm’a bas, kategori ve fikir sayısını seç. Maliyet önizlemesini kontrol edip Generate’e bas; fikirler ve görseller arka arkaya hazırlanır.'],
                     ['Kaynak yerine bambaşka video oluştu', 'Seedance 2.5’te Generate değil Edit seç. Video dosyasının ekli ve promptta @VIDEO_1 olarak anıldığından emin ol.'],
-                    ['Etiket yazdım ama referans kullanılmadı', '@ etiketi dosya yüklemez. İlgili dosya Create sekmesindeki referans alanında görünmeli. H3 Max aksiyonunun o medya türünü desteklediğini ve kare rollerini kontrol et.'],
+                    ['Etiket yazdım ama referans kullanılmadı', '@ etiketi dosya yüklemez. İlgili dosya prompt kutusunun referans alanında görünmeli. H3 Max aksiyonunun o medya türünü desteklediğini ve kare rollerini kontrol et.'],
                     ['Kişinin yüzü veya kıyafeti değişti', 'Net ve benzer dönemden birkaç fotoğraf ekleyip hepsine Me rolü ver. “Preserve identity, facial features, hair and wardrobe” kilidini prompta ekle.'],
                     ['First Frame seçemiyorum', 'H3 Max’te Image to Video veya Reference to Video seç, ardından görsel menüsünden First/Last Frame rolünü ata. Seedance’te 1st/2nd Person rolüyle frame rolünü aynı istekte karıştırma.'],
-                    ['H3 Generate düğmesi pasif', 'Create sekmesindeki açıklamayı kontrol et. Seçili aksiyon için gerekli dosyalar veya prompt eksik olabilir. Süre ve kalite seçenekleri aksiyona göre değişir.'],
+                    ['H3 Generate düğmesi pasif', 'Prompt kutusundaki açıklamayı kontrol et. Seçili aksiyon için gerekli dosyalar veya prompt eksik olabilir. Süre ve kalite seçenekleri aksiyona göre değişir.'],
                     ['H3 ile video referansı kullanamıyorum', 'Hareket referansı için Reference to Video Max; klibi uzatmak için Extend Video Max; kişileri değiştirmek için Recast seç.'],
                     ['Invalid parameters hatası alıyorum', 'Modelin kalite ve süre seçeneklerini kontrol et. Seedance: 480p/720p/1080p; H3 Max seçenekleri aksiyona göre değişir. Text/Image/Reference: 480p/768p/1080p; Extend/Lip Sync ayrıca 2K; Recast: 768p/1080p. Edit aksiyonlarında kaynak video zorunludur.'],
                     ['Gerçek kişi girdisi reddedildi', 'Relaxed veya safety-checker ayarı tüm sağlayıcı politikalarını kaldırmaz. Sağlayıcı gerçek kişi, haklar veya güvenlik kontrolleri nedeniyle isteği reddedebilir.'],

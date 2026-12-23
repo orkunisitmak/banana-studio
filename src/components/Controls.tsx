@@ -9,7 +9,7 @@ import { resolveProvider, PROVIDER_LABELS } from '../lib/providers';
 import { SavedReferenceImages } from './SavedReferenceImages';
 import { getClipboardImages } from '../lib/references/clipboardImages';
 import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/savedReferenceFiles';
-import { displayReferencePrompt, readReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
+import { displayReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
 import { getStableImageTag } from '../lib/references/referenceTokens';
 import { personColor } from './PersonAssignment';
 import { SavedLibraryDialog } from './SavedLibraryDialog';
@@ -17,7 +17,7 @@ import { SavedPeople } from './SavedPeople';
 import { addSavedPersonToDraft, findPersonMentions, getPersonDefinitions, getPersonGroups, getPersonId, getPersonTag } from '../lib/references/personReferences';
 import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCostPreview';
 import { Dropdown } from './ControlDropdown';
-import { isComparableImage } from './imageComparison';
+import { useComposerDock, useGalleryAttachments } from './useComposerDock';
 import { ImageCountControl, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
 import { OpenAIImageSettings } from './OpenAIImageSettings';
 import { H3MaxDuration, H3MaxSettings, getH3MaxImageLabel, getH3MaxUIState } from './H3MaxSettings';
@@ -30,8 +30,8 @@ import { ImageEditArea } from './ImageEditArea';
 import { getOpenAIImageOptions, getOpenAIImageSize, getSunburstReferences, getImagePromptContextKey, isOpenAIImageModel, getOpenAIImageOutputError, validateOpenAIImageOptions, validateOpenAIImageSize } from '../lib/images/openaiImage';
 import React, { useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Sparkles, Pencil, X, Wand2, Plus, Minus, Loader2, ImagePlus, ArrowLeft, ChevronUp, Check, Ratio, Scan, LayoutTemplate, Trash2, RefreshCw, Eraser, Lightbulb, Users, Zap, Image as ImageIcon, Play, FolderOpen, GripVertical, Video, Clock, Music, Film, SkipForward, Rewind, FastForward, RotateCcw, AlertTriangle } from 'lucide-react';
-import { GeneratedMedia, GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, Template, BrainstormCategory, SavedReferenceImage, IMAGE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_ASPECT_RATIO_OPTIONS, DEFAULT_VIDEO_MODEL, VideoModelId, VideoOperation, VideoPromptIntent, VideoAspectRatio, VideoQuality, VideoDuration, estimateVideoCost, getVideoPromptIntent, getPromptEnhancementTarget, isEnhancedPromptStale } from '../types';
+import { Sparkles, Pencil, X, Wand2, Plus, Minus, Loader2, ImagePlus, ChevronDown, ChevronUp, Check, Ratio, Scan, LayoutTemplate, Trash2, RefreshCw, Eraser, Lightbulb, Users, Zap, Image as ImageIcon, Play, FolderOpen, GripVertical, Video, Clock, Music, Film, SkipForward, Rewind, FastForward, RotateCcw, AlertTriangle } from 'lucide-react';
+import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, Template, BrainstormCategory, SavedReferenceImage, IMAGE_MODEL_OPTIONS, VIDEO_MODEL_OPTIONS, VIDEO_ASPECT_RATIO_OPTIONS, DEFAULT_VIDEO_MODEL, VideoModelId, VideoOperation, VideoPromptIntent, VideoAspectRatio, VideoQuality, VideoDuration, estimateVideoCost, getVideoPromptIntent, getPromptEnhancementTarget, isEnhancedPromptStale } from '../types';
 import { enhancePrompt, enhanceVideoPrompt } from '../services/geminiService';
 import { compressImage, refreshMediaAccessUrl, estimateBase64Size, saveReferenceImage, getReferenceGallery, deleteReferenceImage, uploadVideoBlobToPublicUrl } from '../services/storageService';
 import { YouTubeChannelRef } from './YouTubeChannelRef';
@@ -80,10 +80,13 @@ import type { FalSeedanceOptions } from '../types';
 import { sanitizeFalSeedanceOptions } from '../lib/gallery/recreateDraft';
 interface ControlsProps {
   config: GenerationConfig;
-  studioView?: 'gallery' | 'create';
-  onStudioViewChange?: (view: 'gallery' | 'create') => void;
-  galleryImages?: GeneratedMedia[];
-  onUseGalleryReference?: (media: GeneratedMedia) => void;
+  /** An open gallery item covers the box; its panels keep running. */
+  hidden?: boolean;
+  /** Small screens fold the box to its prompt and Generate until this is set. */
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  /** Each new number moves the focus to the box. */
+  focusRequest?: number;
   imageCostHistory?: ImageCostSample[];
   onChange: React.Dispatch<React.SetStateAction<GenerationConfig>>;
   onClearDraft?: () => void;
@@ -271,57 +274,10 @@ const uploadReferenceVideo = async (file: File, allowNativeWebm = false): Promis
   }
 };
 
+// The empty field already says this; it stays on the disabled Generate button.
+const EMPTY_PROMPT_MESSAGE = 'Enter a prompt to generate an image.';
+
 const ModelOrb = () => <span aria-hidden="true" className="pr-model-orb" />;
-
-const GalleryReferences = ({ images, onAdd, disabled }: {
-  images: GeneratedMedia[];
-  onAdd: (media: GeneratedMedia) => void;
-  disabled: boolean;
-}) => {
-  const [unavailable, setUnavailable] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const suggestions = React.useMemo(() => {
-    const picks: GeneratedMedia[] = [];
-    for (const media of images) {
-      if (!isComparableImage(media) || media.error || unavailable.get(media.id) === media.url) continue;
-      if (media.openaiImageOptions?.outputFormat === 'svg' || media.openaiImageOptions?.outputFormat === 'gif') continue;
-      picks.push(media);
-      if (picks.length === 4) break;
-    }
-    return picks;
-  }, [images, unavailable]);
-
-  if (!suggestions.length) return null;
-  return (
-    <section className="pr-samples" aria-label="Add from gallery">
-      <h2 className="pr-label">Add from gallery</h2>
-      {suggestions.map((media, index) => {
-        const title = readReferencePrompt(media.originalPrompt || media.prompt || '', media.referenceImages).trim().slice(0, 90) || `Image ${index + 1}`;
-        const label = `Add as reference: ${title}`;
-        return (
-          <button
-            key={media.id}
-            type="button"
-            className="pr-sample"
-            disabled={disabled}
-            aria-label={label}
-            title={label}
-            onClick={() => onAdd(media)}
-          >
-            <img src={media.thumbnailUrl || media.url} alt="" draggable={false} decoding="async"
-              onError={event => {
-                const image = event.currentTarget;
-                if (image.getAttribute('src') !== media.url) image.src = media.url;
-                else setUnavailable(current => new Map(current).set(media.id, media.url));
-              }}
-            />
-            <span><Plus className="h-4 w-4" /></span>
-            <strong>{title}</strong>
-          </button>
-        );
-      })}
-    </section>
-  );
-};
 
 // Portals are outside the scroller. Track their actual anchors and the visible
 // viewport (including the software keyboard), not the old bottom-bar offset.
@@ -336,12 +292,11 @@ function useComposerPopover(
     const menu = panel.current;
     if (!open || !anchor || !menu) return;
     const viewport = window.visualViewport;
-    const workspace = anchor.closest('.pr-create');
     const position = () => {
       const gap = 8;
       const left = (viewport?.offsetLeft ?? 0) + gap;
       const viewportTop = viewport?.offsetTop ?? 0;
-      const top = Math.max(viewportTop, workspace?.getBoundingClientRect().top ?? 0) + gap;
+      const top = viewportTop + gap;
       const width = (viewport?.width ?? window.innerWidth) - 2 * gap;
       const height = viewportTop + (viewport?.height ?? window.innerHeight) - gap - top;
       const rect = anchor.getBoundingClientRect();
@@ -489,10 +444,10 @@ const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchor, items, comp
 
 export const Controls: React.FC<ControlsProps> = ({
   config,
-  studioView,
-  onStudioViewChange,
-  galleryImages,
-  onUseGalleryReference,
+  hidden = false,
+  expanded = false,
+  onExpandedChange,
+  focusRequest = 0,
   imageCostHistory = [],
   onChange,
   onClearDraft,
@@ -571,31 +526,21 @@ export const Controls: React.FC<ControlsProps> = ({
   const preEnhancePrompt = (config.mode === 'image'
     ? getOriginalImagePrompt(config.prompt, config.originalPrompt)
     : config.originalPrompt) ?? null;
-  const [standaloneMinimized, setStandaloneMinimized] = useState(false);
-  const isMinimized = studioView == null ? standaloneMinimized : studioView === 'gallery';
-  const setIsMinimized = (minimized: boolean) => {
-    if (studioView == null) setStandaloneMinimized(minimized);
-    onStudioViewChange?.(minimized ? 'gallery' : 'create');
-  };
-  const isMinimizedRef = useRef(isMinimized);
-  isMinimizedRef.current = isMinimized;
-  // Once shown, leaving Create hides the composer instead of unmounting it, so
-  // work running in its panels (YouTube analysis, Muse Brainstorm) is kept.
-  const composerMountedRef = useRef(false);
-  if (!isMinimized) composerMountedRef.current = true;
-  // A YouTube brief finished while Create was hidden opens Brainstorm on return.
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  useComposerDock(generationBarRef, { hidden, expanded, focusRequest, onExpandedChange });
+  // A YouTube brief finished behind an open gallery item opens Brainstorm once it closes.
   const brainstormOnReturnRef = useRef(false);
   const lastPromptLoadRef = useRef(0);
   useLayoutEffect(() => {
     if (lastPromptLoadRef.current === promptLoadVersion) return;
+    lastPromptLoadRef.current = promptLoadVersion;
     brainstormOnReturnRef.current = false;
-    if (isMinimized) { setIsMinimized(false); return; }
     const field = textareaRef.current;
     if (!field) return;
-    lastPromptLoadRef.current = promptLoadVersion;
     field.setSelectionRange(0, 0);
     field.scrollTop = 0;
-  }, [promptLoadVersion, isMinimized]);
+  }, [promptLoadVersion]);
   const [isDragging, setIsDragging] = useState(false);
   const insertSourceUploadRef = useRef<{ draft: object } | null>(null);
   const insertDraftKeyFor = (draftConfig: GenerationConfig) => JSON.stringify([promptLoadVersion, draftConfig.mode, draftConfig.videoModel, draftConfig.videoProvider, draftConfig.magi2Mode, draftConfig.museVideo2Mode, draftConfig.videoOperation, draftConfig.h3MaxMode]);
@@ -621,13 +566,6 @@ export const Controls: React.FC<ControlsProps> = ({
   }, [promptLoadVersion]);
   useUnloadWarning(uploadingReferenceVideos > 0);
 
-  useLayoutEffect(() => {
-    const element = generationBarRef.current;
-    if (!element || studioView !== 'create') return;
-    element.scrollTop = 0;
-    element.focus({ preventScroll: true });
-  }, [studioView, promptLoadVersion]);
-
   // Mention Dropdown State
   const [mentionState, setMentionState] = useState<{
     active: boolean;
@@ -639,9 +577,10 @@ export const Controls: React.FC<ControlsProps> = ({
   const mentionMenuRef = useRef<HTMLDivElement>(null);
   
   // Resizable Prompt State
-  const MIN_PROMPT_HEIGHT = 96;
+  const MIN_PROMPT_HEIGHT = 56;
   const MAX_PROMPT_HEIGHT = 600;
-  const [promptHeight, setPromptHeight] = useState(136);
+  // Until it is dragged, the field follows its text (composer.css).
+  const [promptHeight, setPromptHeight] = useState<number | null>(null);
   const [isResizingPrompt, setIsResizingPrompt] = useState(false);
 
   // Template Manager State
@@ -658,14 +597,6 @@ export const Controls: React.FC<ControlsProps> = ({
   const [isBrainstormPanelOpen, setIsBrainstormPanelOpen] = useState(false);
   const [brainstormIdeaCount, setBrainstormIdeaCount] = useState(5);
   const [brainstormGenerationMode, setBrainstormGenerationMode] = useState<BrainstormGenerationMode>('sample_first');
-  const brainstormAutoMinimizedRef = useRef(false);
-  useEffect(() => {
-    if (!isMinimized) brainstormAutoMinimizedRef.current = false;
-    if (brainstormAutoMinimizedRef.current && !hasBrainstormSample) {
-      brainstormAutoMinimizedRef.current = false;
-      setIsMinimized(false);
-    }
-  }, [hasBrainstormSample, isMinimized]);
   const brainstormButtonRef = useRef<HTMLButtonElement>(null);
   const brainstormPanelRef = useRef<HTMLDivElement>(null);
   const MIN_BRAINSTORM_IDEAS = 1;
@@ -739,7 +670,7 @@ export const Controls: React.FC<ControlsProps> = ({
   useComposerPopover(isTemplateMenuOpen, templateButtonRef, templateMenuRef);
   useComposerPopover(isBrainstormPanelOpen, brainstormButtonRef, brainstormPanelRef);
   useLayoutEffect(() => {
-    if (!isMinimized) {
+    if (!hidden) {
       if (brainstormOnReturnRef.current) setIsBrainstormPanelOpen(true);
       brainstormOnReturnRef.current = false;
       return;
@@ -757,7 +688,7 @@ export const Controls: React.FC<ControlsProps> = ({
     setDraggedRefId(null);
     promptResizeRef.current = null;
     setIsResizingPrompt(false);
-  }, [isMinimized]);
+  }, [hidden]);
 
   // --- Config Handlers ---
   const updateConfig = (key: keyof GenerationConfig, value: any) => {
@@ -1801,7 +1732,7 @@ export const Controls: React.FC<ControlsProps> = ({
         ? { ...updated, openaiImageOptions: { ...getOpenAIImageOptions(updated.openaiImageOptions, updated.imageModel), outputFormat: 'png' } } : updated;
     });
   };
-  const isBrainstormActive = config.mode === 'image' && isBrainstormPanelOpen && !isMinimized;
+  const isBrainstormActive = config.mode === 'image' && isBrainstormPanelOpen && !hidden;
   // Brainstorm writes the actual per-idea prompts; an image-only concept is valid there.
   const referenceError = config.mode === 'image' ? imageReferenceError(config.imageModel, config.referenceImages) : null;
   const seedreamError = isSeedream ? getSeedreamDraftError(config.seedreamOptions, config.prompt, config.referenceImages, isBrainstormActive) : null;
@@ -1834,10 +1765,6 @@ export const Controls: React.FC<ControlsProps> = ({
       starting = false;
       if (staged && typeof batchId === 'string') {
         setIsBrainstormPanelOpen(false);
-        if (brainstormImageCount > 1) {
-          brainstormAutoMinimizedRef.current = true;
-          setIsMinimized(true);
-        }
       }
     } catch (error) {
       setBrainstormError(error instanceof Error ? error.message : 'Could not start Brainstorm.');
@@ -1854,7 +1781,7 @@ export const Controls: React.FC<ControlsProps> = ({
     setBrainstormCategory('youtube_thumbnail');
     setBrainstormError(null);
     setEnhanceError(null);
-    if (isMinimizedRef.current) brainstormOnReturnRef.current = true;
+    if (hiddenRef.current) brainstormOnReturnRef.current = true;
     else if (brainstormButtonRef.current) setIsBrainstormPanelOpen(true);
   };
 
@@ -2280,8 +2207,12 @@ export const Controls: React.FC<ControlsProps> = ({
   const clampPromptHeight = (height: number): number => {
     const viewportLimit = typeof window === 'undefined'
       ? MAX_PROMPT_HEIGHT
-      : Math.max(MIN_PROMPT_HEIGHT, window.innerHeight - 280);
+      : Math.max(MIN_PROMPT_HEIGHT, window.innerHeight - 380);
     return Math.max(MIN_PROMPT_HEIGHT, Math.min(MAX_PROMPT_HEIGHT, viewportLimit, height));
+  };
+  const resizePrompt = (delta: number) => {
+    const shown = textareaRef.current?.offsetHeight ?? MIN_PROMPT_HEIGHT;
+    setPromptHeight(current => clampPromptHeight((current ?? shown) + delta));
   };
 
   const handlePromptResizeStart = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -2298,7 +2229,7 @@ export const Controls: React.FC<ControlsProps> = ({
     e.preventDefault();
     const delta = resize.lastY - e.clientY;
     resize.lastY = e.clientY;
-    setPromptHeight(current => clampPromptHeight(current + delta));
+    resizePrompt(delta);
   };
 
   const handlePromptResizeEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -2314,8 +2245,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const handlePromptResizeKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
-    const delta = e.key === 'ArrowUp' ? 24 : -24;
-    setPromptHeight(current => clampPromptHeight(current + delta));
+    resizePrompt(e.key === 'ArrowUp' ? 24 : -24);
   };
 
   useEffect(() => {
@@ -2339,6 +2269,7 @@ export const Controls: React.FC<ControlsProps> = ({
         resolveImageDraft(config);
       } catch (error) {
         setGenerationError(error instanceof Error ? error.message : 'Check the attached references.');
+        onExpandedChange?.(true);
         return;
       }
     }
@@ -2347,7 +2278,7 @@ export const Controls: React.FC<ControlsProps> = ({
 
   // --- Keyboard Shortcuts ---
   useEffect(() => {
-    if (isMinimized || isTemplateMenuOpen || isRefGalleryOpen || activeRefPopover) return;
+    if (hidden || isTemplateMenuOpen || isRefGalleryOpen || activeRefPopover) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
       if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
@@ -2710,7 +2641,7 @@ export const Controls: React.FC<ControlsProps> = ({
     : isH3VideoConfig ? h3UsesImageFrames && config.referenceImages.length > 0
     : config.referenceImages.some(img => img.isFirstFrame || img.isLastFrame)
   );
-  const showMentions = !isMinimized && h3PromptSupported && mentionState.active && !isKeyframeMode
+  const showMentions = !hidden && h3PromptSupported && mentionState.active && !isKeyframeMode
     && (config.referenceImages.length > 0 || isVideoMode && (currentReferenceVideos.length > 0 || currentReferenceAudios.length > 0));
   const mentionOptions = showMentions ? getMentionOptions() : null;
   const mentionCount = mentionOptions ? mentionOptions.groupItems.length + mentionOptions.filteredRefs.length
@@ -2722,20 +2653,15 @@ export const Controls: React.FC<ControlsProps> = ({
     mentionMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [showMentions, selectedMention, mentionState.query]);
 
-  const minimizedBar = isMinimized && studioView == null && (
-      <button type="button" onClick={() => setIsMinimized(false)}
-        className="pr-secondary fixed bottom-4 right-4 z-[120] flex max-w-[calc(100%-2rem)] items-center gap-3 px-5 py-3 text-left text-sm">
-        {activeRequests > 0 ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
-        <span>
-          <span className="block font-semibold">{activeRequests > 0 ? `${activeRequests} generation${activeRequests === 1 ? '' : 's'} running` : 'Generation bar'}</span>
-          <span className="block text-xs text-gray-300">Tap to expand controls</span>
-        </span>
-        <ChevronUp className="h-4 w-4" />
-      </button>
-  );
-  if (isMinimized && !composerMountedRef.current) return minimizedBar || null;
+  const dropAttachments = isMuseVideo2 ? (event: React.DragEvent) => readAttachments(() => handleDrop(event)) : handleDrop;
+  useGalleryAttachments(!hidden, {
+    onDragOver: event => handleDragOver(event as unknown as React.DragEvent),
+    onDragEnd: () => setIsDragging(false),
+    onDrop: event => { void dropAttachments(event as unknown as React.DragEvent); },
+    onPaste: event => { void handlePaste(event as unknown as React.ClipboardEvent); },
+  });
 
-  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
+  const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? EMPTY_PROMPT_MESSAGE : null);
   const modelInputHint = isLayerize
     ? 'Layerize separates one image into a base and PNG layers. Leave the prompt empty for automatic separation, or target elements with normalized <bbox>left top right bottom</bbox> tags.'
     : isSeedream && seedream.mode === 'edit' ? 'All attached images are sent in order. Identify sources in your instructions (for example, “replace the object in Figure 1 with the one in Figure 2”).'
@@ -3081,7 +3007,7 @@ export const Controls: React.FC<ControlsProps> = ({
                   personGroups={config.personGroups}
                   draftKey={getYouTubeDraftKey(config)}
                   remainingSlots={maxReferenceImages - (config.referenceImages?.length || 0)}
-                  hidden={isMinimized}
+                  hidden={hidden}
                 />
                 )}
 
@@ -3364,7 +3290,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     document.body
                 )}
 
-                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config} hidden={isMinimized}
+                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config} hidden={hidden}
                   disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || hasStaleEnhancedPrompt || readingReferences || museTextBusy}
                   onSelect={idea => {
                     if (config !== latestConfigRef.current || videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading) return;
@@ -3549,44 +3475,41 @@ export const Controls: React.FC<ControlsProps> = ({
                 </button>
   </div>);
 
-  return (<>
-    {minimizedBar}
+  return (
     <div
         ref={generationBarRef}
-        className="pr-create fixed bottom-0 inset-x-0 z-[120] overflow-y-auto overscroll-contain"
+        className="pr-create"
         role="region"
         aria-label="Create"
-        hidden={isMinimized}
+        hidden={hidden}
         tabIndex={-1}
-        data-standalone={studioView == null || undefined}
+        data-expanded={expanded}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
-        onDrop={isMuseVideo2 ? event => readAttachments(() => handleDrop(event)) : handleDrop}
+        onDrop={dropAttachments}
         onPaste={handlePaste}
     >
       {menuOpen && createPortal(
         <div aria-hidden="true" className="fixed inset-0 z-[219]" onMouseDown={event => event.preventDefault()} onClick={closeComposerMenu} />,
         document.body
       )}
-      <div className="pr-create-stage">
+      {(isDragging || isDraggingSavedRef) && (
+        <div className="pr-drop-indicator">
+          <ImagePlus className="h-8 w-8 text-royal-300" />
+          {isDraggingSavedRef ? 'Drop to Add Saved Reference' : isMuseVideo2 ? 'Drop to add media' : 'Drop Image to Add Reference'}
+        </div>
+      )}
       <article className={`${PROMPT_PANEL_CLASS} pr-composer`}>
-        {(isDragging || isDraggingSavedRef) && (
-          <div className="pr-drop-indicator pointer-events-none fixed inset-x-3 bottom-3 z-50 grid place-content-center justify-items-center gap-3 rounded-3xl border-2 border-dashed border-royal-300 bg-royal-950/85 p-4 text-center text-base font-semibold text-white">
-            <ImagePlus className="h-10 w-10 text-royal-300" />
-            {isDraggingSavedRef ? 'Drop to Add Saved Reference' : isMuseVideo2 ? 'Drop to add media' : 'Drop Image to Add Reference'}
-          </div>
-        )}
-
         <div className="pr-compose-top">
           <div className="pr-compose-heading">
             <button
               type="button"
-              onClick={() => setIsMinimized(true)}
-              className="pr-icon grid h-10 w-10 shrink-0 place-items-center"
-              aria-label="Minimize generation bar"
-              title={studioView == null ? 'Hide' : 'Back to Gallery'}
+              onClick={() => onExpandedChange?.(false)}
+              className="pr-icon pr-compose-fold"
+              aria-label="Fold prompt box"
+              title="Fold"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ChevronDown className="h-5 w-5" />
             </button>
             <h1 className="pr-title">New creation</h1>
           </div>
@@ -3621,9 +3544,10 @@ export const Controls: React.FC<ControlsProps> = ({
                 : <Dropdown label="Model" value={config.imageModel} options={imageModelOptions} onSelect={updateImageModel} icon={ModelOrb} compact />}
             </div>
           )}
+          {modelAvailable && providerRoute.provider && <span className="pr-chip pr-compose-provider px-2.5 py-1 text-xs">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
         </div>
 
-        <div className="min-w-0">
+        <div className="pr-compose-prompt">
           <div className="pr-prompt-line">
             <label htmlFor="pr-prompt" className="pr-label mr-auto">Prompt</label>
             {undoStack.length > 0 && (
@@ -3659,7 +3583,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     aria-orientation="vertical"
                     aria-valuemin={MIN_PROMPT_HEIGHT}
                     aria-valuemax={MAX_PROMPT_HEIGHT}
-                    aria-valuenow={Math.round(promptHeight)}
+                    aria-valuenow={Math.round(promptHeight ?? MIN_PROMPT_HEIGHT)}
                     title={promptDisabledMessage || 'Drag up or down to resize the prompt'}
                 >
                     <span className="h-1 w-12 rounded-full bg-current shadow-sm transition-colors" />
@@ -3675,6 +3599,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     title={promptDisabledMessage}
                     value={displayPrompt(config.prompt)}
                     onChange={handleTextareaChange}
+                    onFocus={() => onExpandedChange?.(true)}
                     onKeyDown={handleTextareaKeyDown}
                     onBlur={() => setMentionState(previous => previous.active ? { ...previous, active: false } : previous)}
                     placeholder={!h3PromptSupported ? promptDisabledMessage : isMuseVideo2
@@ -3691,7 +3616,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             : "Describe the video you want to generate... Use @ to reference an image"
                       : "Describe the image you want to generate... Use @ to reference an image"}
                     className={`${PROMPT_TEXTAREA_CLASS} disabled:cursor-not-allowed disabled:text-gray-500 disabled:opacity-60`}
-                    style={{ height: promptHeight, minHeight: MIN_PROMPT_HEIGHT, maxHeight: MAX_PROMPT_HEIGHT }}
+                    style={promptHeight == null ? undefined : { height: promptHeight, maxHeight: MAX_PROMPT_HEIGHT }}
                     spellCheck={false}
                 />
                 
@@ -3786,10 +3711,9 @@ export const Controls: React.FC<ControlsProps> = ({
         </div>
 
         <div role="region" aria-label="Generation messages" data-testid="generation-messages" className="pr-create-messages">
-          {modelAvailable && providerRoute.provider && <span className="pr-chip px-2.5 py-1 text-xs">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
           {isMuseVideo2 && readingReferences && !uploadingReferenceVideos && <p role="status" className="text-xs text-royal-300">Reading media…</p>}
           {!settings.loading && !settings.error && !textAvailable && <span role="status" className="text-xs text-amber-300">Enable a text model in workspace settings to use Enhance and Brainstorm.</span>}
-          {modelInputError && <p role={sunburstError ? 'alert' : 'status'} className={`text-xs leading-5 ${config.prompt.trim() ? 'text-amber-200' : 'text-[var(--pr-light)]'}`}>{modelInputError}</p>}
+          {modelInputError && modelInputError !== EMPTY_PROMPT_MESSAGE && <p role={sunburstError ? 'alert' : 'status'} className={`text-xs leading-5 ${config.prompt.trim() ? 'text-amber-200' : 'text-[var(--pr-light)]'}`}>{modelInputError}</p>}
           {generationError && generationError !== modelInputError && <p role="alert" className="pr-create-error">{generationError}</p>}
           {attachmentError && <div role="alert" className="pr-create-error flex items-start justify-between gap-3"><span className="whitespace-pre-line">{attachmentError}</span><button type="button" aria-label="Dismiss attachment message" onClick={() => setAttachmentError(null)} className="shrink-0 rounded-full p-1 text-gray-200 hover:text-white"><X className="h-4 w-4" /></button></div>}
         {hasStaleEnhancedPrompt && (
@@ -3890,7 +3814,10 @@ export const Controls: React.FC<ControlsProps> = ({
             </div>
         </div>
         <div className="pr-compose-dock">
-
+                <button type="button" onClick={() => onExpandedChange?.(true)} aria-label="Show all prompt settings" title="Settings"
+                  className="pr-icon pr-compose-unfold">
+                  <ChevronUp className="h-5 w-5" />
+                </button>
                 {showPrice && (
                   <div className="pr-cost" title={!isVideoMode ? imageCostPreview.description : undefined}>
                     <span>{activeRequests > 0 ? 'Next estimate' : 'Estimate'}</span>
@@ -3951,12 +3878,6 @@ export const Controls: React.FC<ControlsProps> = ({
                 </button>
         </div>
       </article>
-
-      {galleryImages && onUseGalleryReference && maxReferenceImages > 0 && (
-        <GalleryReferences images={galleryImages} onAdd={onUseGalleryReference}
-          disabled={isDraftLoading || config.referenceImages.length >= maxReferenceImages} />
-      )}
-      </div>
     </div>
-  </>);
+  );
 };

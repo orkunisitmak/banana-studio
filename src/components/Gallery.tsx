@@ -16,7 +16,7 @@ import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, REC
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
-import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
+import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
 import { SpendingMeter } from './SpendingLimitSettings';
 import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
@@ -97,8 +97,8 @@ const formatPlaybackTime = (seconds: number): string => {
 };
 
 interface GalleryProps {
-  studioView?: 'gallery' | 'create';
-  onStudioViewChange?: (view: 'gallery' | 'create') => void;
+  onOpenComposer?: () => void;
+  onViewerOpenChange?: (open: boolean) => void;
   images: GeneratedMedia[];
   currentFolderId: string | null;
   onFolderSelect: (id: string | null) => void;
@@ -760,8 +760,8 @@ function LastFramePreview({ source }: { source: string }) {
 }
 
 export const Gallery: React.FC<GalleryProps> = ({
-  studioView = 'gallery',
-  onStudioViewChange,
+  onOpenComposer,
+  onViewerOpenChange,
   onToggleHistory,
   isHistoryOpen,
   images,
@@ -981,10 +981,9 @@ export const Gallery: React.FC<GalleryProps> = ({
     setIsUserMenuOpen(false);
     setMoveMenuOpen(false);
   }, []);
-  const switchStudioView = (view: 'gallery' | 'create') => {
+  const showGallery = () => {
     closeToolbarMenus();
     if (selectedImageId) onImageSelect(null);
-    onStudioViewChange?.(view);
   };
   const openUserAction = (action: () => void) => {
     userMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -998,7 +997,6 @@ export const Gallery: React.FC<GalleryProps> = ({
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const selectSearchResult = useCallback((entry: GallerySearchEntry) => {
     setIsSearchOpen(false);
-    onStudioViewChange?.('gallery');
     setShowFavoritesOnly(false);
     setMediaFilter('all');
     setIsSelectionMode(false);
@@ -1014,7 +1012,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       onImageSelect(entry.status === 'completed' && entry.media?.url ? entry.id : null);
       setSearchRevealId(entry.id);
     }
-  }, [onFolderSelect, onImageSelect, onStudioViewChange]);
+  }, [onFolderSelect, onImageSelect]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1132,6 +1130,10 @@ export const Gallery: React.FC<GalleryProps> = ({
 
   const { selectedMedia } = useGalleryMediaDetails(images, selectedMediaId, galleryOwner?.user_id, userProfile?.id);
   const isViewerOpen = Boolean(selectedMedia && !selectedMedia.isLoading && !isSelectionMode);
+  React.useLayoutEffect(() => {
+    onViewerOpenChange?.(isViewerOpen);
+    return () => onViewerOpenChange?.(false);
+  }, [isViewerOpen, onViewerOpenChange]);
   isOverlayOpenRef.current = Boolean(isViewerOpen || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || previewRefImage || sharingFolder);
   const museMode = getGalleryMuseMode(selectedMedia);
   const selectedProvider = selectedMedia?.generationProvider ?? (museMode ? 'fal' : undefined);
@@ -1998,7 +2000,6 @@ export const Gallery: React.FC<GalleryProps> = ({
   // --- Render ---
 
   const isEmpty = visibleImages.length === 0 && visibleFolders.length === 0;
-  const galleryCovered = studioView === 'create' || isViewerOpen;
   const galleryTitle = showFavoritesOnly ? 'Favorites' : currentFolderId ? currentFolder?.name || 'Folder' : 'Gallery';
   const galleryOwnerName = galleryOwner?.display_name || galleryOwner?.email || 'User';
   const adminGalleryBanner = galleryOwner ? (
@@ -2073,7 +2074,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      data-covered={galleryCovered}
+      data-covered={isViewerOpen}
       className={`pr-gallery-scroll flex-1 overflow-y-auto overflow-x-clip relative min-h-0 custom-scrollbar ${emptyRoot ? 'flex flex-col' : ''} ${isReadOnly ? 'pb-8' : ''} ${dragOverTarget === 'current-folder' ? 'ring-2 ring-inset ring-royal-400/60' : ''}`}
       style={isReadOnly ? undefined : { paddingBottom: 'var(--generation-bar-safe-area, 16rem)' }}
       onDragOver={isReadOnly ? undefined : (e) => handleFolderDragOver(e, currentFolderId, 'current-folder')}
@@ -2190,42 +2191,12 @@ export const Gallery: React.FC<GalleryProps> = ({
         closeToolbarMenus();
       }}>
         <div className="pr-head">
-          <button type="button" className="pr-brand" aria-label="Banana Studio" onClick={() => switchStudioView('gallery')}>
+          <button type="button" className="pr-brand" aria-label="Banana Studio" onClick={showGallery}>
             <svg width="30" height="30" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
               <path fillRule="evenodd" d="M23.9 1.35a1.35 1.35 0 0 1 1.86.43l1.65 2.69c.45.74.56 1.8.68 2.82 1.14 9.92-5.71 20.46-16.41 21.46-3.26.31-6.7-.5-8.63-2.41l-1.4-1.53c-.54-.59-.41-1.71.46-1.95l2.49-.64c9.02-2.11 14.63-7.29 16.86-15.6.23-.85.42-1.48.98-2.03l-.55-1.1c-.28-.54-.08-1.14.47-1.41l1.54-.73Zm.18 7.57c-1.92 7.65-7.3 13.36-16.3 15.93 8.88.13 16.24-6.98 16.3-15.93Z" />
             </svg>
             <span>Banana</span>
           </button>
-          <nav className="pr-dock" aria-label="Studio">
-            <button type="button" aria-label="Gallery" aria-current={studioView === 'gallery' ? 'page' : undefined}
-              onClick={() => switchStudioView('gallery')}>
-              <LayoutGrid size={17} aria-hidden="true" /> Gallery
-            </button>
-            <button type="button" aria-label="Create" aria-current={studioView === 'create' ? 'page' : undefined}
-              disabled={isReadOnly || !onStudioViewChange} title={isReadOnly ? 'Read only' : undefined}
-              onDragEnter={event => {
-                if (isReadOnly || studioView === 'create' || !event.dataTransfer.types.includes('application/nanogen-media')) return;
-                event.stopPropagation();
-                switchStudioView('create');
-              }}
-              onDragOver={event => {
-                if (isReadOnly || activeDrag?.type !== 'image') return;
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              onDrop={event => {
-                if (isReadOnly || activeDrag?.type !== 'image') return;
-                event.preventDefault();
-                event.stopPropagation();
-                const id = event.dataTransfer.getData(GALLERY_DRAG_ID);
-                const media = images.find(item => item.id === id);
-                clearDragState();
-                if (media?.url) onUseAsReference(media);
-              }}
-              onClick={() => switchStudioView('create')}>
-              <Sparkles size={17} aria-hidden="true" /> Create
-            </button>
-          </nav>
           <div className="pr-head-tools">
             <button ref={searchButtonRef} onClick={openSearch} aria-label="Search gallery" aria-haspopup="dialog" aria-expanded={isSearchOpen}
               aria-keyshortcuts="Meta+K Control+K /" title="Search gallery (⌘K / Ctrl+K or /)" className="pr-nav-button pr-nav-search">
@@ -2414,7 +2385,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         </div>
       </header>
 
-      <div className="pr-gallery-band" inert={galleryCovered}>
+      <div className="pr-gallery-band" inert={isViewerOpen}>
         {adminGalleryBanner}
         <div className="pr-gallery-top">
           <div className="pr-gallery-heading">
@@ -2514,7 +2485,7 @@ export const Gallery: React.FC<GalleryProps> = ({
           >
             {isMoving ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0" />}
             <span>{moveError || (isMoving ? 'Moving to folder...' : activeDrag?.type === 'image'
-              ? `Dragging ${activeDrag.ids.length} item${activeDrag.ids.length === 1 ? '' : 's'}. Drop on a folder${currentFolderId ? ' or the back arrow' : ''}.`
+              ? `Dragging ${activeDrag.ids.length} item${activeDrag.ids.length === 1 ? '' : 's'}. Drop on a folder${currentFolderId ? ' or the back arrow' : ''}, or on the prompt box to use it as a reference.`
               : 'Drop the folder on another folder or the back arrow.')}</span>
             {moveError && <button type="button" onClick={() => setMoveError(null)} aria-label="Dismiss move error" className="ml-auto p-1"><X className="h-3.5 w-3.5" /></button>}
           </div>
@@ -2523,7 +2494,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         {comparisonNotice && <p role="status" className="mt-3 text-sm text-amber-200">{comparisonNotice}</p>}
       </div>
 
-      <div className="pr-selection-wrap" inert={galleryCovered}>
+      <div className="pr-selection-wrap" inert={isViewerOpen}>
         {isSelectionMode && selectedIds.size > 0 && (
           <div className="pr-selection-bar">
             <div className="flex min-h-10 flex-wrap items-center justify-between gap-2">
@@ -2538,7 +2509,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               </div>
 
               <div className="order-3 flex w-full flex-wrap items-center gap-1.5 sm:order-none sm:ml-auto sm:w-auto sm:gap-2">
-              <button ref={compareButtonRef} type="button" aria-label="Compare selected images" aria-keyshortcuts="C" disabled={galleryCovered || comparableSelection.length < 2 || isMoving}
+              <button ref={compareButtonRef} type="button" aria-label="Compare selected images" aria-keyshortcuts="C" disabled={isViewerOpen || comparableSelection.length < 2 || isMoving}
                 onClick={() => { setComparisonNotice(null); setComparisonIds(comparableSelection.map(media => media.id)); setMoveMenuOpen(false); }}
                 className="pr-primary flex min-h-10 flex-1 items-center justify-center gap-2 px-3 text-xs sm:flex-none"
                 title={comparableSelection.length < 2 ? 'Select at least two available images' : 'Compare selected images (C)'}>
@@ -2672,7 +2643,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         )}
       </div>
 
-      <div className="pr-gallery-body" inert={studioView === 'create'} aria-hidden={studioView === 'create'}>
+      <div className="pr-gallery-body">
         {brainstormReview}
         {!isEmpty && !galleryOwner && !isGalleryLoading && !isFoldersLoading && (galleryLoadError || folderLoadError) && (
           <div role="alert" className="pr-panel mb-4 flex flex-wrap items-center gap-3 p-4 text-sm text-red-300">
@@ -2703,7 +2674,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 <p>{galleryOwner ? 'This user has no saved image or video generations.' : 'Create your first masterpiece.'}</p>
                 {!isReadOnly && (
                   <div className="flex flex-wrap justify-center gap-2">
-                    {onStudioViewChange && <button onClick={() => onStudioViewChange('create')} className="pr-primary inline-flex min-h-11 items-center gap-2 px-5">
+                    {onOpenComposer && <button onClick={onOpenComposer} className="pr-primary inline-flex min-h-11 items-center gap-2 px-5">
                       <Sparkles className="h-4 w-4" /> Create image or video
                     </button>}
                     <button onClick={openCreateFolderModal} className="pr-secondary inline-flex min-h-11 items-center gap-2 px-5">

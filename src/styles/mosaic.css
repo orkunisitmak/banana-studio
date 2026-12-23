@@ -1,4 +1,3 @@
-/* Keep the scroll box and loaded page in place behind the create workspace. */
 .pr-gallery-body {
   container: gallery / inline-size;
   width: 100%;
@@ -7,7 +6,6 @@
   padding-inline: var(--pr-gutter);
   padding-bottom: max(2rem, env(safe-area-inset-bottom));
 }
-.pr-gallery-body[aria-hidden="true"] { visibility: hidden; opacity: 0; }
 .pr-gallery-body .pr-empty { overflow-wrap: anywhere; }
 .pr-gallery-body .pr-empty-art {
   position: relative;

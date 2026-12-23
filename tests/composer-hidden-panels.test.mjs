@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-// Same in-memory Controls harness as muse-video-2-ui. Leaving Create (by hand or
-// when a generation is accepted) must hide the composer, not unmount the panels
-// whose requests are still running.
+// Same in-memory Controls harness as muse-video-2-ui. An open gallery item must
+// hide the prompt box, not unmount the panels whose requests are still running.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const modules = {
   react: `
@@ -82,14 +81,14 @@ globalThis.document = {
 globalThis.getComputedStyle = () => [];
 const { begin, reset, Controls } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
-function mount(overrides = {}, initialView = 'gallery') {
+function mount(overrides = {}) {
   reset();
   let config = {
     mode: 'image', imageModel: 'gemini-nano-banana-2.1', prompt: 'Cosy studio', referenceImages: [], referenceVideos: [], referenceAudios: [],
     count: 1, aspectRatio: '16:9', resolution: '1K', videoModel: 'muse-video-2', videoProvider: 'fal', videoOperation: 'generate',
     videoQuality: '720p', videoDuration: 5, videoAspectRatio: '16:9', audioEnabled: true, ...overrides,
   };
-  let studioView = initialView, promptLoadVersion = 0, tree, nodes;
+  let hidden = false, expanded = false, promptLoadVersion = 0, tree, nodes;
   const field = { focus() {}, setSelectionRange() {}, scrollTop: 0, style: {} };
   const visit = node => {
     if (!node || typeof node !== 'object') return node;
@@ -106,82 +105,81 @@ function mount(overrides = {}, initialView = 'gallery') {
   const render = () => {
     nodes = [];
     tree = visit({ type: Controls, props: {
-      config, studioView, promptLoadVersion, activeRequests: 0, templates: [], onGenerate() {},
-      onStudioViewChange: view => { studioView = view; },
+      config, hidden, expanded, promptLoadVersion, activeRequests: 0, templates: [], onGenerate() {},
+      onExpandedChange: next => { expanded = next; },
       onChange: update => { config = typeof update === 'function' ? update(config) : update; },
     } });
   };
   render();
   return {
     render,
-    show(view) { studioView = view; render(); },
-    // Re-create or a template loads a new prompt from Gallery.
+    openItem(open) { hidden = open; render(); },
+    // Re-create or a template loads a new prompt.
     load() { promptLoadVersion++; render(); },
     node: predicate => nodes.find(predicate),
     get composer() { return nodes.find(n => n.props['aria-label'] === 'Create'); },
     get config() { return config; },
-    get view() { return studioView; },
+    get expanded() { return expanded; },
   };
 }
 
-test('Gallery before the first visit to Create renders no composer', () => {
+test('the prompt box is on the gallery from the start, folded until its field is used', () => {
   const view = mount();
-  assert.equal(view.composer, undefined);
-  assert.equal(view.node(n => n.type === 'YouTubeChannelRef'), undefined);
+  assert.equal(view.composer.props.hidden, false);
+  assert.equal(view.composer.props['data-expanded'], false);
+  view.node(n => n.props.id === 'pr-prompt').props.onFocus();
+  view.render();
+  assert.equal(view.composer.props['data-expanded'], true);
+  view.node(n => n.props['aria-label'] === 'Fold prompt box').props.onClick();
+  assert.equal(view.expanded, false);
 });
 
-test('leaving Create hides the composer but keeps the YouTube panel mounted', () => {
-  const view = mount({}, 'create');
-  assert.equal(view.composer.props.hidden, false);
+test('an open gallery item hides the box but keeps the YouTube panel mounted', () => {
+  const view = mount();
   assert.equal(view.node(n => n.type === 'YouTubeChannelRef').props.hidden, false);
-  // The automatic switch after an accepted generation works the same way.
-  view.show('gallery');
+  view.openItem(true);
   assert.equal(view.composer.props.hidden, true);
   const youtube = view.node(n => n.type === 'YouTubeChannelRef');
   assert.ok(youtube, 'a running analysis must not be unmounted');
   assert.equal(youtube.props.hidden, true);
-  view.show('create');
+  view.openItem(false);
   assert.equal(view.composer.props.hidden, false);
   assert.equal(view.node(n => n.type === 'YouTubeChannelRef').props.hidden, false);
 });
 
-test('the Muse Brainstorm dialog stays mounted, hidden, while Gallery is shown', () => {
-  const view = mount({ mode: 'video', prompt: 'Quiet harbour' }, 'create');
+test('the Muse Brainstorm dialog stays mounted, hidden, while a gallery item is open', () => {
+  const view = mount({ mode: 'video', prompt: 'Quiet harbour' });
   assert.equal(view.node(n => n.type === 'MuseVideo2Brainstorm').props.hidden, false);
-  view.show('gallery');
+  view.openItem(true);
   assert.equal(view.node(n => n.type === 'MuseVideo2Brainstorm').props.hidden, true);
 });
 
-test('a YouTube brief that finishes in Gallery applies the draft and opens Brainstorm only back in Create', () => {
-  const view = mount({}, 'create');
+const finishYouTubeBehindItem = view => {
   view.node(n => n.props['aria-label'] === 'Brainstorm Ideas').props.ref.current = { focus() {}, contains: () => false };
   const { draftKey, onPrepareBrainstorm } = view.node(n => n.type === 'YouTubeChannelRef').props;
-  view.show('gallery');
+  view.openItem(true);
   onPrepareBrainstorm({
     video: { id: 'A9_az-04bCd', title: 'Episode' }, selectedPersonIds: [], expectedDraftKey: draftKey,
     analysis: { source: 'video', brief: 'What happens', premise: 'The promise' },
   });
+};
+
+test('a YouTube brief that finishes behind an open item applies the draft and opens Brainstorm once it closes', () => {
+  const view = mount();
+  finishYouTubeBehindItem(view);
   view.render();
   assert.equal(view.config.youtubeSource?.videoId, 'A9_az-04bCd');
-  assert.equal(view.composer?.props.hidden, true);
-  assert.equal(view.node(n => n.props['data-brainstorm-panel']), undefined, 'no panel over Gallery');
-  view.show('create');
+  assert.equal(view.node(n => n.props['data-brainstorm-panel']), undefined, 'no panel over the item');
+  view.openItem(false);
   view.render();
   assert.ok(view.node(n => n.props['data-brainstorm-panel']), 'Brainstorm opens on return');
 });
 
-test('a new prompt load drops a Brainstorm opening deferred from Gallery', () => {
-  const view = mount({}, 'create');
-  view.node(n => n.props['aria-label'] === 'Brainstorm Ideas').props.ref.current = { focus() {}, contains: () => false };
-  const { draftKey, onPrepareBrainstorm } = view.node(n => n.type === 'YouTubeChannelRef').props;
-  view.show('gallery');
-  onPrepareBrainstorm({
-    video: { id: 'A9_az-04bCd', title: 'Episode' }, selectedPersonIds: [], expectedDraftKey: draftKey,
-    analysis: { source: 'video', brief: 'What happens', premise: 'The promise' },
-  });
+test('a new prompt load drops a Brainstorm opening deferred behind an item', () => {
+  const view = mount();
+  finishYouTubeBehindItem(view);
   view.load();
-  assert.equal(view.view, 'create', 'loading a prompt returns to Create');
-  view.show('create');
+  view.openItem(false);
   view.render();
   assert.equal(view.node(n => n.props['data-brainstorm-panel']), undefined);
 });

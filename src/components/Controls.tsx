@@ -18,7 +18,7 @@ import { addSavedPersonToDraft, findPersonMentions, getPersonDefinitions, getPer
 import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCostPreview';
 import { Dropdown } from './ControlDropdown';
 import { useComposerDock, useGalleryAttachments } from './useComposerDock';
-import { ImageCountControl, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
+import { ImageCountControl, PriceText, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
 import { OpenAIImageSettings } from './OpenAIImageSettings';
 import { H3MaxDuration, H3MaxSettings, getH3MaxImageLabel, getH3MaxUIState } from './H3MaxSettings';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
@@ -3552,7 +3552,7 @@ export const Controls: React.FC<ControlsProps> = ({
             <label htmlFor="pr-prompt" className="pr-label mr-auto">Prompt</label>
             {undoStack.length > 0 && (
               <button type="button" onClick={handleUndo} title="Undo" className="pr-prompt-text-button">
-                <RotateCcw className="h-3.5 w-3.5" /> Undo
+                <RotateCcw className="h-3.5 w-3.5" /> <span className="max-[660px]:sr-only">Undo</span>
               </button>
             )}
             {hasContentToClear && (
@@ -3562,7 +3562,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 className="pr-prompt-text-button hover:text-red-300"
                 title={isMuseVideo2 ? 'Clear prompt and media' : 'Clear Prompt & Images'}
               >
-                <Eraser className="h-3.5 w-3.5" /> Clear
+                <Eraser className="h-3.5 w-3.5" /> <span className="max-[660px]:sr-only">Clear</span>
               </button>
             )}
             {promptTools}
@@ -3821,8 +3821,8 @@ export const Controls: React.FC<ControlsProps> = ({
                 {showPrice && (
                   <div className="pr-cost" title={!isVideoMode ? imageCostPreview.description : undefined}>
                     <span>{activeRequests > 0 ? 'Next estimate' : 'Estimate'}</span>
-                    <strong aria-hidden="true">{nextPrice}</strong>
-                    {!isVideoMode && imageCostPreview.note && <span>{imageCostPreview.note}</span>}
+                    <strong aria-hidden="true"><PriceText price={nextPrice} /></strong>
+                    {!isVideoMode && imageCostPreview.note && <span className="pr-cost-note">{imageCostPreview.note}</span>}
                   </div>
                 )}
                 <button

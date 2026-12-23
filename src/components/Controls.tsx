@@ -407,9 +407,10 @@ const keepComposerMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
 };
 
 const openTileOnKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
+  // Ctrl/Cmd combinations belong to the composer shortcuts, which skip events that were already handled.
+  if ((event.key !== 'Enter' && event.key !== ' ') || event.metaKey || event.ctrlKey) return;
   event.preventDefault();
-  if (!event.repeat && !event.metaKey && !event.ctrlKey) event.currentTarget.click();
+  if (!event.repeat) event.currentTarget.click();
 };
 
 // --- Reference Tile Action Popover ---

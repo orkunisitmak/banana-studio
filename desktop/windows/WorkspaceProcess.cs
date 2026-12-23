@@ -12,6 +12,8 @@ internal sealed class WorkspaceProcess : IDisposable
     private readonly SemaphoreSlim writer = new(1, 1);
     private bool closing;
     internal event Action? Failed;
+    /// <summary>False when the last read of Windows Credential Manager missed a saved key.</summary>
+    internal bool KeysComplete { get; private set; } = true;
     internal async Task<(Uri Origin, string Bootstrap)> Start()
     {
         var root = AppContext.BaseDirectory;
@@ -33,7 +35,7 @@ internal sealed class WorkspaceProcess : IDisposable
         if (!process.Start()) throw new IOException("The local workspace could not start.");
         // Discard diagnostics; provider errors must not persist prompts, media or keys.
         _ = Drain(process.StandardError);
-        await Send(new { dataDirectory = DataDirectory, webRoot = Path.Combine(root, "workspace", "web"), bootstrap = token, keys = KeyVault.All() });
+        await Send(new { dataDirectory = DataDirectory, webRoot = Path.Combine(root, "workspace", "web"), bootstrap = token, keys = ReadKeys() });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (await process.StandardOutput.ReadLineAsync(timeout.Token) is { } line)
         {
@@ -54,7 +56,13 @@ internal sealed class WorkspaceProcess : IDisposable
         try { if (process == null) throw new IOException(); await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(value)); await process.StandardInput.FlushAsync(); }
         finally { writer.Release(); }
     }
-    internal Task RefreshKeys() => Send(new { action = "keys", keys = KeyVault.All() });
+    /// <summary>Names the keys the user just deleted: an incomplete read cannot show that they are gone.</summary>
+    internal Task RefreshKeys(string[] removed) => Send(new { action = "keys", keys = ReadKeys(), incomplete = !KeysComplete, removed });
+    private Dictionary<string, string> ReadKeys()
+    {
+        (var keys, KeysComplete) = KeyVault.All();
+        return keys;
+    }
     public void Dispose()
     {
         closing = true;

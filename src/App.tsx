@@ -9,7 +9,7 @@ import { HistoryPanel } from './components/HistoryPanel';
 import { AuthBoundary } from './components/AuthBoundary';
 import { startTextPreferencesSync } from './services/textPreferencesService';
 import { AdminPanel, type AdminTab } from './components/AdminPanel';
-import { useToast } from './components/Toast';
+import { ToastContainer, useToast } from './components/Toast';
 import { AdminUserSummary, GenerationConfig, GeneratedMedia, Template, UserProfile, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, getActiveVideoModel, isEnhancedPromptStale } from './types';
 import { generateMedia, brainstormIdeas, generatePromptVariation } from './services/geminiService';
 import * as workspaceStorage from './services/storageService';
@@ -52,7 +52,6 @@ import { describeMediaCount } from './lib/gallery/deleteConfirmation';
 import { createPromptPreparation } from './lib/prompts/promptPreparation';
 import { resolveTextModelPreferences } from './lib/prompts/textModels';
 
-type StudioView = 'gallery' | 'create';
 
 class DeletedVideoError extends Error { constructor() { super('The video was deleted.'); } }
 
@@ -164,7 +163,6 @@ const AuthorizedWorkspace: React.FC<{
   const getTemplates = withWorkspaceSession(workspaceStorage.getTemplates);
   const deleteTemplate = withWorkspaceSession(workspaceStorage.deleteTemplate);
   const moveImagesToFolder = withWorkspaceSession(workspaceStorage.moveImagesToFolder);
-  const renameFolder = withWorkspaceSession(workspaceStorage.renameFolder);
   const moveFolderToFolder = withWorkspaceSession(workspaceStorage.moveFolderToFolder);
   const toggleFavorite = withWorkspaceSession(workspaceStorage.toggleFavorite);
   const deleteImages = withWorkspaceSession((media: GeneratedMedia[]) => workspaceStorage.deleteImages(media, userId));
@@ -197,6 +195,8 @@ const AuthorizedWorkspace: React.FC<{
   const [promptLoadVersion, setPromptLoadVersion] = useState(0);
   const recreateLoadingRef = useRef<number | null>(null);
   const [isRecreateLoading, setIsRecreateLoading] = useState(false);
+  // "Use as reference" items still downloading into the current draft.
+  const [referenceReads, setReferenceReads] = useState(0);
   const brainstormBatchesRef = useRef(new Map<string, ReturnType<typeof createBrainstormBatch>>());
   useEffect(() => {
     if (!isAuthenticated) brainstormBatchesRef.current.forEach(batch => batch.cancel());
@@ -233,25 +233,32 @@ const AuthorizedWorkspace: React.FC<{
   // Generation progress tracking
   const [generationProgress, setGenerationProgress] = useState<{ completed: number; total: number } | null>(null);
   const ownImageJobsRef = useRef(new Set<string>());
+  // Both cover the checks before a card exists, when a second click would start a second paid job.
+  const generateStartingRef = useRef(false);
+  const variationsStartingRef = useRef(new Set<string>());
   const favoriteTogglesRef = useRef(new Set<string>());
   // Cancelling a running video deletes its card and row; a poll that finishes
   // later must not save the video again.
   const deletedMediaIdsRef = useRef(new Set<string>());
 
-  // Each visit is distinct: a slow submission must not close a newer Create draft.
-  const [studio, setStudio] = useState<{ view: StudioView }>({ view: 'gallery' });
+  // The prompt box is always on the gallery; `expanded` only matters on small screens, where it folds.
+  // Each change is distinct: a slow submission must not fold a box opened again since.
+  const [composer, setComposer] = useState({ expanded: false, focusRequest: 0 });
+  const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
-  const studioView = adminGalleryUser || selectedImageId ? 'gallery' : studio.view;
-  const changeStudioView = useCallback((view: StudioView) => {
-    if (view === 'create' && adminGalleryUser) return;
-    setStudio({ view });
+  const openComposer = useCallback(() => {
+    if (adminGalleryUser) return;
+    setComposer(current => ({ expanded: true, focusRequest: current.focusRequest + 1 }));
     setSelectedImageId(null);
     setIsHistoryOpen(false);
   }, [adminGalleryUser]);
+  const setComposerExpanded = useCallback((expanded: boolean) => {
+    setComposer(current => current.expanded === expanded ? current : { ...current, expanded });
+  }, []);
   const showAcceptedGeneration = () => {
-    setStudio(current => current === studio ? { view: 'gallery' } : current);
+    setComposer(current => current === composer ? { ...current, expanded: false } : current);
   };
 
   // A shared link may be unstamped. Never restore a previous account's gallery entry.
@@ -265,7 +272,7 @@ const AuthorizedWorkspace: React.FC<{
         const url = foreign ? window.location.pathname + window.location.search : window.location.href;
         window.history.replaceState({ ...window.history.state, bananaAccount: userId }, '', url);
       }
-      setStudio({ view: 'gallery' });
+      setComposerExpanded(false);
       setIsHistoryOpen(false);
       setCurrentFolderId(foreign ? null : params.get('folder') || null);
       setSelectedImageId(foreign ? null : params.get('image') || null);
@@ -323,7 +330,7 @@ const AuthorizedWorkspace: React.FC<{
   useLayoutEffect(() => {
     const controller = new AbortController();
     galleryAttachment.current = controller;
-    return () => controller.abort();
+    return () => { controller.abort(); setReferenceReads(0); };
   }, [promptLoadVersion, config.mode, config.imageModel, config.imageOperation, config.videoModel,
     config.videoProvider, config.videoOperation, config.magi2Mode, config.h3MaxMode, config.museVideo2Mode]);
 
@@ -498,11 +505,11 @@ const AuthorizedWorkspace: React.FC<{
   }, [isAuthenticated]);
 
   const resetGalleryNavigation = useCallback(() => {
-    setStudio({ view: 'gallery' });
+    setComposerExpanded(false);
     setCurrentFolderId(null);
     setSelectedImageId(null);
     setIsHistoryOpen(false);
-  }, []);
+  }, [setComposerExpanded]);
 
   const handleExitAdminGallery = useCallback(() => {
     adminGalleryLoadIdRef.current += 1;
@@ -622,10 +629,10 @@ const AuthorizedWorkspace: React.FC<{
       // No fal handle in metadata -> the submit call never returned. Fail it
       // so the user can see what happened and remove it.
       const errMsg = 'Generation interrupted before the task was created';
-      await updateImageStatus(pending.id, 'failed', { metadata: { error: errMsg } });
       setGeneratedMedia(prev => prev.map(item =>
         item.id === pending.id ? { ...item, isLoading: false, status: 'failed', error: errMsg } : item
       ));
+      await updateImageStatus(pending.id, 'failed', { metadata: { error: errMsg } }).catch(() => {});
       return;
     }
 
@@ -690,12 +697,12 @@ const AuthorizedWorkspace: React.FC<{
         toast.warning('Image status unavailable', message);
         return;
       }
-      await updateImageStatus(pending.id, 'failed', { metadata: { error: message } });
       setGeneratedMedia(prev => prev.map(item =>
         item.id === pending.id
           ? { ...item, isLoading: false, status: 'failed', error: message, imageProgress: undefined }
           : item
       ));
+      await updateImageStatus(pending.id, 'failed', { metadata: { error: message } }).catch(() => {});
     } finally {
       setActiveRequests(prev => Math.max(0, prev - 1));
     }
@@ -839,20 +846,15 @@ const AuthorizedWorkspace: React.FC<{
     } catch (error: any) {
       if (deletedMediaIdsRef.current.has(videoId)) return;
       const message = error?.message || 'Video generation failed';
-      if (isRecoverableVideoTaskError(error)) {
-        await updateVideoStatus(videoId, 'processing', { metadata: { pollingWarning: message } });
-        setGeneratedMedia(prev => prev.map(item =>
-          item.id === videoId
-            ? { ...item, isLoading: false, status: 'processing', error: message, videoProgress: undefined, videoStage: undefined }
-            : item
-        ));
-        toast.warning('Video Task Saved', message);
-        return;
-      }
-      await updateVideoStatus(videoId, 'failed', { metadata: { error: message } });
+      const recoverable = isRecoverableVideoTaskError(error);
+      // The card first: the status write fails for the same reasons (offline, signed out) and must not leave it loading.
       setGeneratedMedia(prev => prev.map(item =>
-        item.id === videoId ? { ...item, isLoading: false, status: 'failed', error: message, videoProgress: undefined, videoStage: undefined } : item
+        item.id === videoId
+          ? { ...item, isLoading: false, status: recoverable ? 'processing' : 'failed', error: message, videoProgress: undefined, videoStage: undefined }
+          : item
       ));
+      if (recoverable) toast.warning('Video Task Saved', message);
+      await updateVideoStatus(videoId, recoverable ? 'processing' : 'failed', { metadata: recoverable ? { pollingWarning: message } : { error: message } }).catch(() => {});
     } finally {
       setActiveRequests(prev => Math.max(0, prev - 1));
     }
@@ -944,6 +946,10 @@ const AuthorizedWorkspace: React.FC<{
       toast.info('Loading saved references', 'Wait for the saved references to finish loading before generating.');
       return;
     }
+    if (!fromEditor) {
+      if (generateStartingRef.current) return;
+      generateStartingRef.current = true;
+    }
     // Each request owns a snapshot. Gallery edits must not mutate the main
     // composer or depend on a setState update arriving before Generate.
     let config: GenerationConfig;
@@ -958,6 +964,9 @@ const AuthorizedWorkspace: React.FC<{
       if (fromEditor) throw error;
       toast.error('Generation blocked', error instanceof Error ? error.message : 'Check the model settings.');
       return;
+    } finally {
+      // Everything from here to the new card is synchronous.
+      if (!fromEditor) generateStartingRef.current = false;
     }
     const ignoresText = config.mode === 'video' && config.videoModel === 'minimax-h3' && config.videoProvider === 'fal' && H3_MAX_CAPABILITIES[getH3MaxMode(config)].prompt === 'unsupported';
     if (!ignoresText && isEnhancedPromptStale(config)) {
@@ -1028,28 +1037,6 @@ const AuthorizedWorkspace: React.FC<{
       setGeneratedMedia(prev => [placeholder, ...prev]);
       setActiveRequests(prev => prev + 1);
 
-      // Save to DB immediately so it survives refresh even before we get a task ID
-      const pendingSaved=await createPendingVideo(videoId, '', config.prompt, placeholder);
-
-      if(!pendingSaved){
-        const message='Could not save this video job. No generation request was sent. Try again shortly.';
-        setGeneratedMedia(items=>items.map(item=>item.id===videoId?{...item,isLoading:false,status:'failed',error:message}:item));
-        setActiveRequests(value=>Math.max(0,value-1));toast.error('Video not submitted',message);return;
-      }
-
-      if (deletedMediaIdsRef.current.has(videoId)) {
-        // Deleted while its row was being created: remove that row and submit nothing.
-        await deleteImage(placeholder).catch(() => {});
-        setActiveRequests(value => Math.max(0, value - 1));
-        return;
-      }
-
-      // Keep the shared pending row alive while uploads, preprocessing and
-      // the provider's initial task creation are in flight.
-      const submissionHeartbeat = setInterval(() => {
-        refreshVideoSubmission(videoId).catch(() => {});
-      }, VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS);
-
       const progressToastId = toast.loading(
         'Generating video...',
         config.videoModel === 'minimax-h3'
@@ -1057,12 +1044,32 @@ const AuthorizedWorkspace: React.FC<{
           : isHappyWan ? 'Happy Wan is rendering on fal; queue time can vary.'
           : 'Video generation may take 1-3 minutes.'
       );
+      let submissionHeartbeat: ReturnType<typeof setInterval> | undefined;
 
       try {
+        // Save to DB immediately so it survives refresh even before we get a task ID
+        if (!await createPendingVideo(videoId, '', config.prompt, placeholder)) {
+          const message = 'Could not save this video job. No generation request was sent. Try again shortly.';
+          setGeneratedMedia(items => items.map(item => item.id === videoId ? { ...item, isLoading: false, status: 'failed', error: message } : item));
+          toast.error('Video not submitted', message);
+          return;
+        }
+
+        if (deletedMediaIdsRef.current.has(videoId)) {
+          // Deleted while its row was being created: remove that row and submit nothing.
+          await deleteImage(placeholder).catch(() => {});
+          return;
+        }
+
+        // Keep the shared pending row alive while uploads, preprocessing and
+        // the provider's initial task creation are in flight.
+        submissionHeartbeat = setInterval(() => {
+          refreshVideoSubmission(videoId).catch(() => {});
+        }, VIDEO_SUBMISSION_HEARTBEAT_INTERVAL_MS);
         const assertActive = () => {
           if (deletedMediaIdsRef.current.has(videoId)) throw new DeletedVideoError();
         };
-        const { taskId, provider, endpoint, queueEndpoint, cost = placeholder.generationCost, mode, referenceImages, referenceVideos, referenceAudios } = await createVideoTask(config, {
+        const { taskId, provider, endpoint, queueEndpoint, cost = placeholder.generationCost, mode, referenceImages, referenceVideos, referenceAudios, usageRecorded } = await createVideoTask(config, {
           id: videoId, userId, assertActive,
           savePreparedReferences: async refs => {
             assertActive();
@@ -1092,9 +1099,10 @@ const AuthorizedWorkspace: React.FC<{
         clearInterval(submissionHeartbeat);
 
         // Record acceptance, not just successful renders. The fal H3 and Seedance
-        // handlers already record this server-side; do not count them twice.
+        // handlers, and any route that reports it, already record this server-side;
+        // do not count them twice.
         await assertWorkspaceSession();
-        if (!(provider === 'fal' && (isH3 || isFalSeedance))) {
+        if (!usageRecorded && !(provider === 'fal' && (isH3 || isFalSeedance))) {
           logVideoUsage(config.prompt, 1, museVideo2Mode ? { ...config, referenceVideos } : config, mode, cost);
         }
 
@@ -1195,50 +1203,30 @@ const AuthorizedWorkspace: React.FC<{
             } : item
           ));
 
-          toast.dismissToast(progressToastId);
           toast.success('Generation Complete', 'Video created successfully.');
         }
       } catch (error: any) {
-        if (deletedMediaIdsRef.current.has(videoId)) { toast.dismissToast(progressToastId); return; }
+        if (deletedMediaIdsRef.current.has(videoId)) return;
         console.error("Video generation failed", error);
         const { title, message } = parseErrorMessage(error);
-
-        if (isRecoverableVideoTaskError(error)) {
-          await updateVideoStatus(videoId, 'processing', { metadata: { pollingWarning: message } });
-          setGeneratedMedia(prev => prev.map(item =>
-            item.id === videoId ? {
-              ...item,
-              isLoading: false,
-              status: 'processing',
-              error: message,
-              videoProgress: undefined,
-              videoStage: undefined,
-            } : item
-          ));
-          toast.warning('Video Task Saved', message);
-          toast.dismissToast(progressToastId);
-          return;
-        }
-
-        await updateVideoStatus(videoId, 'failed', {
-          metadata: { error: message },
-        });
-
+        const recoverable = isRecoverableVideoTaskError(error);
+        // The card first: the status write fails for the same reasons (offline, signed out) and must not leave it loading.
         setGeneratedMedia(prev => prev.map(item =>
           item.id === videoId ? {
             ...item,
             isLoading: false,
-            status: 'failed',
+            status: recoverable ? 'processing' : 'failed',
             error: message,
             videoProgress: undefined,
             videoStage: undefined,
           } : item
         ));
-
-        toast.error(title, message);
-        toast.dismissToast(progressToastId);
+        if (recoverable) toast.warning('Video Task Saved', message);
+        else toast.error(title, message);
+        await updateVideoStatus(videoId, recoverable ? 'processing' : 'failed', { metadata: recoverable ? { pollingWarning: message } : { error: message } }).catch(() => {});
       } finally {
         clearInterval(submissionHeartbeat);
+        toast.dismissToast(progressToastId);
         setActiveRequests(prev => Math.max(0, prev - 1));
       }
       return;
@@ -1328,8 +1316,8 @@ const AuthorizedWorkspace: React.FC<{
       const imageProvider = await selectProvider(settings.imageModel);
       await assertWorkspaceSession();
       if (request.generationMode === 'sample_first') {
-        if (!isCurrent()) throw new Error('Taslak veya seçimler değişti. Güncel seçimlerle yeniden başlat.');
-        if (request.imageProvider && request.imageProvider !== imageProvider) throw new Error('Görsel sağlayıcısı değişti. Güncel rotayı kontrol edip yeniden başlat.');
+        if (!isCurrent()) throw new Error('The draft or settings changed. Start again with the current choices.');
+        if (request.imageProvider && request.imageProvider !== imageProvider) throw new Error('The image provider changed. Check the current route and start again.');
       }
       request = { ...request, settings: { ...settings, imageProvider }, imageProvider };
     } catch (error) {
@@ -1340,7 +1328,7 @@ const AuthorizedWorkspace: React.FC<{
     brainstormBatchesRef.current.forEach(batch => batch.check());
     if (request.generationMode === 'sample_first' && [...brainstormBatchesRef.current.values()].some(batch =>
       batch.generationMode === 'sample_first' && ['preparing', 'sampling', 'awaiting_approval'].includes(batch.snapshot.phase))) {
-      throw new Error('Önce galerideki denemeyi tamamla veya durdur.');
+      throw new Error('Finish or stop the first image waiting in the gallery before starting another.');
     }
     // Only one unapproved sample owns the review surface. Starting a new
     // Brainstorm never approves the remainder of an older sample.
@@ -1365,17 +1353,17 @@ const AuthorizedWorkspace: React.FC<{
       },
       onPrepared: () => {
         refreshPreparing();
-        toast.updateToast(toastId, { title: request.generationMode === 'sample_first' ? 'İlk görsel üretiliyor…' : `Generating ${brainstormImageCount(batch.placeholders.length)}…`, message: 'Your ideas are ready. Creating images.' });
+        toast.updateToast(toastId, { title: request.generationMode === 'sample_first' ? 'Generating the first image…' : `Generating ${brainstormImageCount(batch.placeholders.length)}…`, message: 'Your ideas are ready. Creating images.' });
       },
       onRemainingStart: cards => {
         setGeneratedMedia(previous => [...cards, ...previous]);
         setActiveRequests(previous => previous + cards.length);
-        toast.updateToast(toastId, { title: `${cards.length} kalan görsel üretiliyor…`, message: 'İlk görsel tekrar üretilmez.' });
+        toast.updateToast(toastId, { title: `Generating the other ${brainstormImageCount(cards.length)}…`, message: 'The first image is not generated again.' });
       },
       onStateChange: state => {
         if (request.generationMode === 'sample_first' && state.total > 1 && ['preparing', 'sampling', 'awaiting_approval'].includes(state.phase)) {
           setBrainstormReview(state);
-          if (state.phase === 'awaiting_approval') toast.updateToast(toastId, { title: 'İlk görsel hazır; devam etmek için onay ver.', message: `${state.remaining} görsel henüz başlatılmadı.` });
+          if (state.phase === 'awaiting_approval') toast.updateToast(toastId, { title: 'First image ready. Approve it to continue.', message: `${brainstormImageCount(state.remaining)} not started yet.` });
         } else {
           setBrainstormReview(previous => previous?.id === batch.id ? null : previous);
         }
@@ -1392,11 +1380,11 @@ const AuthorizedWorkspace: React.FC<{
     setIsBrainstormPreparing(true);
     setGeneratedMedia(previous => [...batch.initialPlaceholders, ...previous]);
     setActiveRequests(previous => previous + batch.initialPlaceholders.length);
-    const toastId = toast.loading(request.generationMode === 'sample_first' ? 'Fikirler ve ilk görsel hazırlanıyor…' : `Preparing ${brainstormImageCount(batch.placeholders.length)}…`, 'You can follow your batch in the gallery.');
+    const toastId = toast.loading(request.generationMode === 'sample_first' ? 'Preparing ideas and the first image…' : `Preparing ${brainstormImageCount(batch.placeholders.length)}…`, 'You can follow your batch in the gallery.');
     void batch.run().then(({ completed, failed, skipped, stopped }) => {
       toast.dismissToast(toastId);
-      if (stopped) toast.info('Brainstorm durduruldu', `${completed} görsel tamamlandı. Kalan üretim başlatılmayacak.`);
-      else if (skipped) toast.warning('İlk görsel tamamlanamadı', `${skipped} kalan görsel başlatılmadı. İlk görselin durumunu galeriden kontrol et.`);
+      if (stopped) toast.info('Brainstorm stopped', `${brainstormImageCount(completed)} completed. Nothing else will start.`);
+      else if (skipped) toast.warning('First image not completed', `${brainstormImageCount(skipped)} not started. Check the first image in the gallery.`);
       else if (!failed) toast.success('Brainstorm complete', `${brainstormImageCount(completed)} created.`);
       else if (completed) toast.warning('Batch partial', `${completed} created, ${failed} failed. Review the failed cards in the gallery.`);
       else toast.error('Brainstorm stopped', 'No images completed. Review the message on the gallery cards.');
@@ -1505,6 +1493,7 @@ const AuthorizedWorkspace: React.FC<{
       console.error("Toggle favorite failed", e);
       // Revert on failure
       setGeneratedMedia(prev => prev.map(m => m.id === media.id ? { ...m, isFavorite: !newVal } : m));
+      toast.error('Favorite Not Saved', `The item could not be ${newVal ? 'added to' : 'removed from'} your favorites. Try again.`);
     } finally {
       favoriteTogglesRef.current.delete(media.id);
     }
@@ -1572,18 +1561,11 @@ const AuthorizedWorkspace: React.FC<{
     } catch (error) {
       const kept = new Set([...(error instanceof workspaceStorage.FolderDeleteError ? error.keptMediaIds : []), ...inMemory.map(media => media.id)]);
       kept.forEach(id => { if (marked.has(id)) deletedMediaIdsRef.current.delete(id); });
+      // The rest is already gone from the server; its cards would only open broken items.
+      setGeneratedMedia(prev => prev.filter(media => !marked.has(media.id) || kept.has(media.id)));
       console.error('Folder delete failed', error);
       toast.error('Delete Failed', 'The folder and its contents could not be fully deleted.');
       throw error;
-    }
-  };
-
-  const handleRenameFolder = async (id: string, newName: string) => {
-    try {
-      await renameFolder(id, newName);
-    } catch (e) {
-      console.error("Rename failed", e);
-      toast.error('Rename Failed', 'Could not rename folder.');
     }
   };
 
@@ -1591,6 +1573,7 @@ const AuthorizedWorkspace: React.FC<{
     recreateLoadIdRef.current += 1;
     recreateLoadingRef.current = null;
     setIsRecreateLoading(false);
+    setReferenceReads(0);
   };
 
   const handleRecreate = async (media: GeneratedMedia) => {
@@ -1686,7 +1669,8 @@ const AuthorizedWorkspace: React.FC<{
   const handleHistorySelect = handleRecreate;
 
   const handleGenerateVariation = async (media: GeneratedMedia) => {
-    if (media.mediaType === 'video') return;
+    if (media.mediaType === 'video' || variationsStartingRef.current.has(media.id)) return;
+    variationsStartingRef.current.add(media.id);
     const imageModel = resolveImageModel(media.imageModel ?? config.imageModel);
 
     const toastId = toast.loading('Creating variation...', 'Generating a new prompt variation');
@@ -1775,6 +1759,7 @@ const AuthorizedWorkspace: React.FC<{
 
       setGeneratedMedia(prev => [placeholder, ...prev]);
       setActiveRequests(prev => prev + 1);
+      variationsStartingRef.current.delete(media.id);
 
       try {
         const result = await runImageGeneration(placeholder, variationConfig, placeholder.folderId ?? null);
@@ -1790,6 +1775,7 @@ const AuthorizedWorkspace: React.FC<{
         setActiveRequests(prev => Math.max(0, prev - 1));
       }
     } catch (error: any) {
+      variationsStartingRef.current.delete(media.id);
       console.error("Failed to generate prompt variation", error);
       const { title, message } = parseErrorMessage(error);
       toast.dismissToast(toastId);
@@ -1833,6 +1819,8 @@ const AuthorizedWorkspace: React.FC<{
   const handleUseAsReference = async (media: GeneratedMedia, signal?: AbortSignal) => {
     const loadId = recreateLoadIdRef.current;
     const isCurrent = () => !signal?.aborted && loadId === recreateLoadIdRef.current;
+    // Generate waits for the item; a cleared, replaced or switched draft resets the count.
+    setReferenceReads(count => count + 1);
     try {
       const url = await workspaceStorage.refreshMediaAccessUrl(media.url, false).catch(() => media.url);
       if (!isCurrent()) return;
@@ -1890,38 +1878,39 @@ const AuthorizedWorkspace: React.FC<{
       if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Reference download did not return an image.');
 
       const reader = new FileReader();
-      reader.onloadend = () => {
-        if (!isCurrent()) return;
-        if (typeof reader.result === 'string') {
-          const base64Data = reader.result;
-          let limit: number | null = null;
-
-          flushSync(() => setConfig(prev => {
-            const MAX_IMAGES = prev.mode === 'video' && prev.videoModel === 'minimax-h3' && prev.videoProvider !== 'evolink'
-              ? getH3ReferenceLimits(prev).images : getReferenceImageLimit(prev);
-            if ((prev.referenceImages?.length || 0) >= MAX_IMAGES) { limit = MAX_IMAGES; return prev; }
-
-            return {
-              ...prev,
-              referenceImages: [
-                ...(prev.referenceImages || []),
-                {
-                  id: Math.random().toString(36).substr(2, 9),
-                  data: base64Data,
-                  mimeType: blob.type || 'image/png'
-                }
-              ]
-            };
-          }));
-          if (limit !== null) toast.warning('Limit Reached', `Maximum of ${limit} ${limit === 1 ? 'reference image' : 'reference images'} allowed for this action.`);
-          else toast.success('Reference Added', 'Image added as reference.');
-        }
-      };
+      const read = new Promise<void>(resolve => { reader.onloadend = () => resolve(); });
       reader.readAsDataURL(blob);
+      await read;
+      if (!isCurrent()) return;
+      const base64Data = reader.result;
+      if (typeof base64Data !== 'string') throw new Error('Reference image could not be read.');
+      let limit: number | null = null;
+
+      flushSync(() => setConfig(prev => {
+        const MAX_IMAGES = prev.mode === 'video' && prev.videoModel === 'minimax-h3' && prev.videoProvider !== 'evolink'
+          ? getH3ReferenceLimits(prev).images : getReferenceImageLimit(prev);
+        if ((prev.referenceImages?.length || 0) >= MAX_IMAGES) { limit = MAX_IMAGES; return prev; }
+
+        return {
+          ...prev,
+          referenceImages: [
+            ...(prev.referenceImages || []),
+            {
+              id: Math.random().toString(36).substr(2, 9),
+              data: base64Data,
+              mimeType: blob.type || 'image/png'
+            }
+          ]
+        };
+      }));
+      if (limit !== null) toast.warning('Limit Reached', `Maximum of ${limit} ${limit === 1 ? 'reference image' : 'reference images'} allowed for this action.`);
+      else toast.success('Reference Added', 'Image added as reference.');
     } catch (e) {
       if (!isCurrent()) return;
       console.error("Failed to process reference media", e);
       toast.error('Reference Failed', 'Could not add image as reference.');
+    } finally {
+      if (isCurrent()) setReferenceReads(count => count - 1);
     }
   };
 
@@ -1983,7 +1972,7 @@ const AuthorizedWorkspace: React.FC<{
       const target = { ...template.config, imageModel, videoModel, videoProvider, videoOperation, referenceImages: merged.references };
       const limit = target.mode === 'video' && videoModel === 'minimax-h3' && videoProvider !== 'evolink'
         ? getH3ReferenceLimits(target).images : getReferenceImageLimit(target);
-      if (merged.references.length > limit) throw new Error(`Bu şablonla toplam ${merged.references.length} referans oluyor. Önce referans sayısını ${limit} veya altına indir.`);
+      if (merged.references.length > limit) throw new Error(`With this template the draft would have ${merged.references.length} references. Remove some first; the limit is ${limit}.`);
       recreateLoadIdRef.current += 1;
       recreateLoadingRef.current = null;
       setIsRecreateLoading(false);
@@ -2026,15 +2015,14 @@ const AuthorizedWorkspace: React.FC<{
   const sampleId = brainstormReview?.sampleId;
   const sample = React.useMemo(() => sampleId ? generatedMedia.find(media => media.id === sampleId) : undefined, [generatedMedia, sampleId]);
 
-  const openInCreate = (load: (media: GeneratedMedia) => void) => (media: GeneratedMedia) => {
+  const openInComposer = (load: (media: GeneratedMedia) => void) => (media: GeneratedMedia) => {
     if (adminGalleryUser) return;
-    changeStudioView('create');
+    openComposer();
     return load(media);
   };
-  const addGalleryReference = openInCreate(media => handleUseAsReference(media, galleryAttachment.current?.signal));
 
   return (
-    <div className="pr-shell relative flex h-dvh w-full flex-col overflow-hidden font-sans selection:bg-royal-500/30" data-studio-view={studioView}>
+    <div className="pr-shell relative flex h-dvh w-full flex-col overflow-hidden font-sans selection:bg-royal-500/30">
 
       {canOpenAdmin ? <AdminPanel
         activeTab={adminTab}
@@ -2046,8 +2034,8 @@ const AuthorizedWorkspace: React.FC<{
 
       <Gallery
         key={adminGalleryUser?.user_id || 'own-gallery'}
-        studioView={studioView}
-        onStudioViewChange={changeStudioView}
+        onOpenComposer={openComposer}
+        onViewerOpenChange={setIsViewerOpen}
         images={displayedMedia}
         currentFolderId={currentFolderId}
         onFolderSelect={setCurrentFolderId}
@@ -2055,8 +2043,8 @@ const AuthorizedWorkspace: React.FC<{
         onImageSelect={setSelectedImageId}
         onClear={handleClearHistory}
         onToggleHistory={() => { if (!adminGalleryUser) setIsHistoryOpen(open => !open); }}
-        onUseAsReference={addGalleryReference}
-        onRecreate={openInCreate(handleRecreate)}
+        onUseAsReference={openInComposer(media => handleUseAsReference(media, galleryAttachment.current?.signal))}
+        onRecreate={openInComposer(handleRecreate)}
         onRecoverVideo={handleRecoverVideo}
         onRecoverImage={handleRecoverImage}
         onGenerateVariation={handleGenerateVariation}
@@ -2095,12 +2083,13 @@ const AuthorizedWorkspace: React.FC<{
 
       {!adminGalleryUser && (
         <Controls
-          studioView={studioView}
-          onStudioViewChange={changeStudioView}
-          galleryImages={generatedMedia}
-          onUseGalleryReference={addGalleryReference}
+          hidden={isViewerOpen}
+          expanded={composer.expanded}
+          focusRequest={composer.focusRequest}
+          onExpandedChange={setComposerExpanded}
           config={config}
           isDraftLoading={isRecreateLoading}
+          isReferenceLoading={referenceReads > 0}
           onClearDraft={cancelDraftReads}
           promptLoadVersion={promptLoadVersion}
           imageCostHistory={costSamples}
@@ -2116,7 +2105,7 @@ const AuthorizedWorkspace: React.FC<{
           onSaveTemplate={handleSaveTemplate}
           onUpdateTemplate={handleUpdateTemplate}
           onDeleteTemplate={handleDeleteTemplate}
-          onSelectTemplate={template => { changeStudioView('create'); handleSelectTemplate(template); }}
+          onSelectTemplate={template => { openComposer(); handleSelectTemplate(template); }}
         />
       )}
 
@@ -2124,8 +2113,11 @@ const AuthorizedWorkspace: React.FC<{
         images={historyImages}
         isOpen={!!historySource}
         onClose={() => setIsHistoryOpen(false)}
-        onSelect={openInCreate(handleHistorySelect)}
+        onSelect={openInComposer(handleHistorySelect)}
       />
+
+      {/* The open viewer covers the page; its waiting errors show once it closes. */}
+      {!isViewerOpen && <ToastContainer toasts={toast.toasts} onDismiss={toast.dismissToast} onExpire={toast.expireToast} />}
     </div>
   );
 }

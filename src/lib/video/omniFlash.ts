@@ -171,7 +171,7 @@ export const normalizeOmniPrompt = (prompt: string, mode: OmniMode, images: Refe
     .replace(/[@#](?:REF[_ ]?)?IMAGE[_ ]?(\d+)\b/gi, (_match, number) => image(number))
     .replace(/@FIRST[_ ]?FRAME/gi, 'the start image').replace(/@LAST[_ ]?FRAME/gi, 'the end image')
     .replace(/@VIDEO(?:[_ ]?(\d+))?\b/gi, (_match, number) => video(number))
-    .replace(/@MAIN[_ ]?PERSON|@ME\b/gi, () => person(1)).replace(/@SECOND[_ ]?PERSON/gi, () => person(2))
+    .replace(/@MAIN[_ ]?PERSON|(?<!\w)@ME\b(?!\.\w)/gi, () => person(1)).replace(/@SECOND[_ ]?PERSON/gi, () => person(2))
     .replace(/@PERSON_(\d+)\b/gi, (_match, number) => person(Number(number)))
     .replace(/[ \t]+/g, ' '));
 };

@@ -35,7 +35,7 @@ const submit = async (handler, body, accepted) => {
   let billed = 0;
   globalThis.fetch = async () => { billed++; return new Response(JSON.stringify(accepted)); };
   let status = 0, json; const res = { setHeader() {}, status(value) { status = value; return this; }, json(value) { json = value; return this; }, end() { return this; } };
-  try { await handler({ method: 'POST', headers: {}, query: {}, body }, res); }
+  try { await handler({ method: 'POST', headers: { 'x-usage-recorded-by': 'server' }, query: {}, body }, res); }
   finally {
     globalThis.fetch = saved.fetch;
     for (const [name, value] of [['FAL_KEY', saved.fal], ['OPENROUTER_API_KEY', saved.openrouter]]) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
@@ -71,7 +71,10 @@ test('an accepted H3 task that cannot be registered is still logged as usage', a
   assert.ok(estimated_cost > 0);
 });
 
-test('other fal video models are not logged as H3 usage when they cannot be registered', async () => {
+test('other accepted fal videos that cannot be registered are logged under their own model', async () => {
   const result = await submit(h3, { videoModel: 'gemini-omni-1.2-flash', mode: 'text_to_video', prompt: 'Sailboat', resolution: '4K', aspectRatio: '16:9', duration: 12 }, { request_id: 'omni1' });
-  assert.deepEqual([result.status, result.usage.length], [500, 0]);
+  assert.deepEqual([result.status, result.usage.length], [500, 1]);
+  const { model, estimated_cost } = result.usage[0].value;
+  assert.equal(model, 'gemini-omni-1.2-flash-text-to-video');
+  assert.ok(estimated_cost > 0);
 });

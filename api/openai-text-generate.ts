@@ -130,20 +130,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.warn(`Could not confirm ${modelLabel} text usage recording`);
     } finally { accounting.dispose(); }
 
-    if (data?.status !== 'completed') return fail(502, `${modelLabel} yanıtı tamamlanamadı. İsteği kısaltıp yeniden dene.`);
+    if (data?.status !== 'completed') return fail(502, `${modelLabel} did not finish its answer. Shorten the request and try again.`);
     const output = (Array.isArray(data.output) ? data.output : [])
       .filter((item: any) => item?.type === 'message' && item.role === 'assistant')
       .flatMap((item: any) => Array.isArray(item.content) ? item.content : []);
     const refusal = output.find((item: any) => item?.type === 'refusal');
-    if (refusal) return fail(422, `${modelLabel} bu isteği yanıtlayamadı.`);
+    if (refusal) return fail(422, `${modelLabel} declined to answer this request.`);
     let text = output.filter((item: any) => item?.type === 'output_text' && typeof item.text === 'string').map((item: any) => item.text).join('\n');
-    if (!text.trim()) return fail(502, `${modelLabel} boş yanıt döndürdü. Yeniden dene.`);
+    if (!text.trim()) return fail(502, `${modelLabel} returned an empty answer. Try again.`);
     if (usageContext.action === 'brainstorm') {
       // Keep the browser's existing array contract while enforcing provider-side
       // structure. A clarification or prose response must never become an idea.
       const normalized = normalizeBrainstormOutput(text, wardrobeFormat, body.brainstormCount);
       if (!normalized) {
-        return fail(502, `${modelLabel} fikirleri beklenen biçimde döndürmedi. Yeniden dene.`);
+        return fail(502, `${modelLabel} did not return the ideas in the expected format. Try again.`);
       }
       // Missing wardrobe is recoverable in the client. Keep otherwise usable
       // scenes and metadata intact; do not convert objects to strings.
@@ -158,7 +158,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: any) {
     const timeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     return fail(timeout ? 504 : 502, timeout
-      ? `${modelLabel} yanıt süresi aşıldı. İsteği kısaltıp yeniden dene.`
+      ? `${modelLabel} took too long to answer. Shorten the request and try again.`
       : vendor === 'openai' ? openAIErrorMessage(undefined, undefined, true) : routedChatError(vendor));
   } finally {
     provider.dispose(); clearInterval(heartbeat); res.off?.('close', close);

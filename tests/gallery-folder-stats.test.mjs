@@ -7,7 +7,7 @@ import { buildGalleryFolderStats } from '../src/components/galleryFolderStats.ts
 const cost = item => typeof item.generationCost?.usd === 'number' ? item.generationCost.usd
   : item.mediaType === 'video' ? 0 : item.imageEstimate ?? 0;
 
-test('folder badges count direct media and subfolders while costs include descendants', () => {
+test('folder cards count direct media and subfolders separately while costs include descendants', () => {
   const folders = [
     { id: 'root' }, { id: 'child', parentId: 'root' }, { id: 'grandchild', parentId: 'child' },
     { id: 'empty', parentId: 'root' }, { id: 'orphan', parentId: 'missing' },
@@ -22,9 +22,9 @@ test('folder badges count direct media and subfolders while costs include descen
     { folderId: null, generationCost: { usd: 200 } },
   ];
   const actual = buildGalleryFolderStats(folders, media, cost);
-  assert.deepEqual(actual.get('root'), { directMediaCount: 1, directChildFolderCount: 2, itemCount: 3, totalCost: 3.25 });
-  assert.deepEqual(actual.get('child'), { directMediaCount: 2, directChildFolderCount: 1, itemCount: 3, totalCost: 2.25 });
-  assert.deepEqual(actual.get('empty'), { directMediaCount: 0, directChildFolderCount: 0, itemCount: 0, totalCost: 0 });
+  assert.deepEqual(actual.get('root'), { directMediaCount: 1, directChildFolderCount: 2, totalCost: 3.25 });
+  assert.deepEqual(actual.get('child'), { directMediaCount: 2, directChildFolderCount: 1, totalCost: 2.25 });
+  assert.deepEqual(actual.get('empty'), { directMediaCount: 0, directChildFolderCount: 0, totalCost: 0 });
   assert.equal(actual.get('orphan').totalCost, 0.5);
   assert.equal(actual.has('missing'), false);
 });
@@ -55,7 +55,7 @@ test('cycles sum each reachable media once and do not prevent unrelated folders 
   assert.equal(result.get('b').totalCost, 6);
   assert.equal(result.get('c').totalCost, 3);
   assert.equal(result.get('self').totalCost, 4);
-  assert.equal(result.get('self').itemCount, 2);
+  assert.equal(result.get('self').directMediaCount, 1);
   assert.equal(result.get('separate').totalCost, 5);
 });
 
@@ -63,7 +63,8 @@ test('iterative traversal tolerates 20,000 nested folders without stack overflow
   const folders = Array.from({ length: 20_000 }, (_, i) => ({ id: String(i), parentId: i ? String(i - 1) : null }));
   const result = buildGalleryFolderStats(folders, [{ folderId: '19999', generationCost: { usd: 0.25 } }], cost);
   assert.equal(result.get('0').totalCost, 0.25);
-  assert.equal(result.get('0').itemCount, 1);
+  assert.equal(result.get('0').directMediaCount, 0);
+  assert.equal(result.get('0').directChildFolderCount, 1);
   assert.equal(result.get('19999').totalCost, 0.25);
 });
 

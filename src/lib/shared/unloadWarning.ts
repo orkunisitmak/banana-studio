@@ -10,7 +10,7 @@ import type { GeneratedMedia } from '../../types';
 export const hasUnresumableVideoSubmission = (media: GeneratedMedia[]): boolean =>
   media.some(item => item.mediaType === 'video' && (item.taskIdUnsaved
     ? item.status !== 'completed' && item.status !== 'failed'
-    : !!item.isLoading && item.videoStage === 'generating' && !item.taskId));
+    : !!item.isLoading && item.videoStage === 'sending' && !item.taskId));
 
 /** Ask the browser to confirm closing or reloading only while `active` is true. */
 export const useUnloadWarning = (active: boolean): void => {

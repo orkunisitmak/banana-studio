@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 const react = `const R=()=>globalThis.__renderer;export const useState=v=>R().useState(v),useRef=v=>R().useRef(v),useEffect=(f,d)=>R().useEffect(f,d),useCallback=(f,d)=>R().useMemo(()=>f,d),useMemo=(f,d)=>R().useMemo(f,d);
   const h=(type,props,...children)=>({type,props:{...props,children}});export default {createElement:h,Fragment:'Fragment'};`;
 const root = fileURLToPath(new URL('..', import.meta.url));
-const youtube = `export { detectInputType } from './src/services/youtubeService.ts';
-  export const isYouTubeConfigured=async()=>globalThis.__configured?globalThis.__configured():true;
+const youtube = `import { isYouTubeConfigured as check } from './src/services/youtubeService.ts';
+  export { detectInputType } from './src/services/youtubeService.ts';
+  export const isYouTubeConfigured=async()=>globalThis.__configured?globalThis.__configured(check):true;
   export const resolveChannel=async input=>({id:'UC'+input,title:'Channel '+input,thumbnailUrl:'',uploadsPlaylistId:'UU'+input});
   export const getVideoInfo=async id=>({id,title:'Episode '+id,channelTitle:'Sample',publishedAt:'2026-01-01',viewCount:1,durationSeconds:60});
   const gate=list=>playlist=>new Promise((resolve,reject)=>globalThis.__requests[list].push({playlist,resolve,reject}));
@@ -17,9 +18,9 @@ const youtube = `export { detectInputType } from './src/services/youtubeService.
 const compiled = await build({entryPoints:['src/components/YouTubeChannelRef.tsx'],absWorkingDir:root,bundle:true,write:false,format:'esm',platform:'node',jsx:'automatic',logLevel:'silent',
   plugins:[{name:'fixture',setup(b){
     b.onResolve({filter:/^(react|react\/jsx-runtime|react-dom|lucide-react)$|\/(youtubeService|youtubeBriefService|authService)$/},args=>({path:args.path.split('/').at(-1),namespace:'fixture'}));
-    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({loader:'js',resolveDir:root,contents:({react,authService:'export const supabase=null;','jsx-runtime':'export const jsx=(type,props)=>({type,props}),jsxs=jsx,Fragment="Fragment";',
+    b.onLoad({filter:/.*/,namespace:'fixture'},args=>({loader:'js',resolveDir:root,contents:({react,authService:'export const supabase={auth:{getSession:async()=>({data:{session:{access_token:"t"}}})}};','jsx-runtime':'export const jsx=(type,props)=>({type,props}),jsxs=jsx,Fragment="Fragment";',
       'react-dom':'export const createPortal=x=>x;','lucide-react':'export const Youtube="i",Loader2="i",X="i",Search="i",TrendingUp="i",Clock="i",Check="i",Eye="i",Download="i",AlertCircle="i",Sparkles="i";',
-      youtubeService:youtube,youtubeBriefService:'export const analyzeYouTubeVideo=async()=>{throw new Error("unused")};'})[args.path]}));
+      youtubeService:youtube,youtubeBriefService:'export const analyzeYouTubeVideo=async(...args)=>{if(!globalThis.__analyze)throw new Error("unused");return globalThis.__analyze(...args);};'})[args.path]}));
   }}]});
 const { YouTubeChannelRef } = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
@@ -122,6 +123,25 @@ test('a failed availability check started before opening is retried while the pa
   assert.equal(calls, 2);
   assert.match(ui.text(), /YouTube Ref/);
   assert.doesNotMatch(ui.text(), /YouTube API key not configured/);
+});
+
+test('an unreachable server is not shown as a missing API key, and Retry recovers without reopening', async t => {
+  let answer = null;
+  t.mock.method(globalThis, 'fetch', async () => { if (!answer) throw new TypeError('Failed to fetch'); return answer(); });
+  globalThis.__configured = check => check();
+  t.after(() => { delete globalThis.__configured; });
+  const ui = await openLookup(t);
+  for (const failure of [null, () => Response.json({ error: 'Invalid or expired session' }, { status: 401 })]) {
+    answer = failure; await ui.click('Retry');
+    assert.match(ui.text(), /YouTube could not be reached/);
+    assert.doesNotMatch(ui.text(), /API key not configured/);
+  }
+  answer = () => Response.json({ configured: true }); await ui.click('Retry');
+  assert.doesNotMatch(ui.text(), /could not be reached/);
+  assert.ok(ui.nodes().some(node => node.props['data-yt-entry']), 'the link field is back');
+
+  answer = () => Response.json({ configured: false });
+  assert.match((await openLookup(t)).text(), /YouTube API key not configured/);
 });
 
 const setup = async (first = 'top', second = 'latest') => {
@@ -242,6 +262,28 @@ test('a changed creative draft invalidates pending YouTube thumbnail additions',
   assert.deepEqual(added, []);
   assert.equal(requests[0].signal?.aborted, true);
   assert.doesNotMatch(ui.text(), /Downloading thumbnails/);
+  assert.match(ui.text(), /Your prompt or people changed\. Add the thumbnails again\./);
+});
+test('a changed draft leaves a loading channel list alone', async () => {
+  for (const [other, list, heading] of [['top', 'latest', 'Latest Videos'], ['latest', 'top', 'Top Performing']]) {
+    const { ui, b } = await setup(other, list);
+    const loading = ui.text();
+    ui.update({ draftKey: 'second-draft' }); await ui.settle();
+    assert.equal(ui.text(), loading);
+    b.resolve(videos('B', 3)); await ui.settle();
+    assert.ok(ui.text().includes(`${heading} (3)`), 'the list arrives with its count');
+  }
+});
+test('a changed draft stops a running video analysis and says why', async t => {
+  let signal;
+  globalThis.__analyze = (_video, _cover, options) => { signal = options.signal; return new Promise(() => {}); };
+  t.after(() => { delete globalThis.__analyze; });
+  const ui = await openLookup(t);
+  await ui.type(`youtu.be/${videoId}`); await ui.click('Look up YouTube link'); await ui.click('Analyze full video');
+  ui.update({ draftKey: 'second-draft' }); await ui.settle();
+  assert.equal(signal.aborted, true);
+  assert.match(ui.text(), /Prepare Brainstorm again with the current selection/);
+  assert.match(ui.text(), /Analyze full video/);
 });
 test('active thumbnail failures preserve successful references and allow retry', async t => {
   const { ui, requests, added } = await thumbnailScenario(t);
@@ -284,4 +326,30 @@ test('Escape closes the open YouTube reference panel and ignores other keys', as
   assert.equal(listeners.filter(l => l[0] === 'keydown').length, 1, 'reopening does not stack a second keydown listener');
   ui.unmount();
   assert.equal(listeners.filter(l => l[0] === 'keydown').length, 0, 'unmounting removes the keydown listener');
+});
+
+test('hiding Create keeps a running video analysis, then applies it', async t => {
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800 };
+  let finish, signal;
+  globalThis.__analyze = (_video, _cover, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); };
+  t.after(() => { delete globalThis.__analyze; });
+  const prepared = [];
+  const ui = mount({ onAddReferences() {}, onPrepareBrainstorm: value => prepared.push(value), draftKey: 'k', remainingSlots: 14 });
+  t.after(ui.unmount);
+  await ui.click('YT'); await ui.type(`youtu.be/${videoId}`); await ui.click('Look up YouTube link');
+  await ui.click('Analyze full video');
+  assert.ok(signal, 'the analysis started');
+  const dialog = () => ui.nodes().find(n => n.props?.role === 'dialog');
+  ui.update({ hidden: true }); await ui.settle();
+  assert.equal(dialog(), undefined, 'the panel is not shown over Gallery');
+  assert.equal(signal.aborted, false);
+  ui.update({ hidden: false }); await ui.settle();
+  assert.match(ui.text(), /Analyzing|Preparing|Connecting|Downloading/, 'the running analysis is shown again in Create');
+  ui.update({ hidden: true }); await ui.settle();
+  finish({ source: 'video', brief: 'What happens', premise: 'The promise' }); await ui.settle();
+  assert.equal(prepared.length, 1);
+  assert.equal(prepared[0].video.id, videoId);
+  ui.update({ hidden: false }); await ui.settle();
+  assert.equal(dialog(), undefined, 'the applied brief closed the panel');
 });

@@ -11,7 +11,9 @@ const stubs = {
     export const createServiceRoleClient=()=>({rpc(){globalThis.__admitted++;throw new Error('ledger must not be reached');}});
     export const createUserScopedClient=()=>({rpc:()=>({abortSignal:async()=>({data:{'minimax-h3':'fal'},error:null})})});`,
   spending: `export const requireSpendingAllowance=async(req,res)=>{globalThis.__checked=(globalThis.__checked||0)+1;
-    res.status(402).json({code:'SPENDING_LIMIT',error:'Monthly spending limit reached ($12.00 of $10.00).'});return false;};`,
+    res.status(402).json({code:'SPENDING_LIMIT',error:'Monthly spending limit reached ($12.00 of $10.00).'});return false;};
+    export const reservationArgs=()=>({});export const spendingLimitReached=()=>{};export const linkSpendingUsage=async()=>{};
+    export const rpcWithinLimit=(call,limited,plain,args)=>call(plain,args);`,
   providerTasks: `
     const saved = () => globalThis.__saved;
     export const prepareTaskRegistry=async()=>({ from:()=>({ select(){return this;}, eq(){return this;}, update(){globalThis.__claimed=true;return this;},

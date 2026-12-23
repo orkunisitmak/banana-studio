@@ -22,10 +22,10 @@ test('one Escape closes one layer: overlays above the header popups keep it, and
   assert.ok(consumed > guard, 'Escape is only consumed when no overlay is on top');
   assert.ok(firstClose > consumed, 'the window-level viewer handler must see defaultPrevented once a popup closed');
   assert.match(handler, /if \(!isNotificationPanelOpen && !isGridMenuOpen && !isUserMenuOpen\) return;\r?\n\s*event\.preventDefault\(\);/, 'Escape is left alone when no popup is open');
-  // The viewer flag mirrors the condition the viewer renders under (search and comparison count as overlays themselves).
+  // The viewer flag mirrors the condition the viewer renders under (comparison counts as an overlay itself; Search only covers the viewer).
   assert.match(src, /const isViewerOpen = Boolean\(selectedMedia && !selectedMedia\.isLoading && !isSelectionMode\);/);
   assert.match(src, /isOverlayOpenRef\.current = Boolean\(isViewerOpen \|\| comparisonIds \|\| isSearchOpen \|\| isYouTubePreviewOpen \|\| isHelpCenterOpen \|\| previewRefImage \|\| sharingFolder\);/);
-  assert.match(src, /\{selectedMedia && !comparisonIds && !isSearchOpen && !isSelectionMode && !selectedMedia\.isLoading && \(/);
+  assert.match(src, /\{selectedMedia && !comparisonIds && !isSelectionMode && !selectedMedia\.isLoading && \(/);
   const viewerKeys = src.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{[\s\S]*?setSelectedMediaId\(null\);/)?.[0];
   assert.match(viewerKeys ?? '', /if \(e\.defaultPrevented \|\| e\.isComposing/, 'the viewer ignores an Escape a popup already handled');
 });

@@ -190,6 +190,17 @@ test('a transient first session read cannot mark an accepted video failed', asyn
   assert.deepEqual(requests.map(r => r.method), ['GET']);
 });
 
+test('H3 Max keeps following a paid video through a short outage', async t => {
+  const { delays } = offline(t, (_url, n) => {
+    if (n === 1) return Response.json({ status: 'RUNNING', progress: 0.2 });
+    if (n <= 5) throw new TypeError('Failed to fetch');
+    return Response.json({ status: 'SUCCEEDED', output: [resultUrl], duration: 5 });
+  });
+  const result = await pollVideoTask('h3', undefined, 'minimax-h3', 'minimax/h3-max/text-to-video', undefined, 'fal', 'owner');
+  assert.deepEqual(result.urls, [resultUrl]);
+  assert.deepEqual(delays, [750, 5000, 5000, 5000, 5000]);
+});
+
 test('a long rate limit releases the status response and keeps the task resumable', async t => {
   let cancelled = false;
   const body = new ReadableStream({ cancel() { cancelled = true; } });

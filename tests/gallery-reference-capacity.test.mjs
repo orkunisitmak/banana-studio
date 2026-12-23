@@ -19,7 +19,7 @@ const compiled = await build({ stdin: { contents: `
   export const add = async (config, media = { id: 'gallery-result', mediaType: 'image', url: 'https://example.invalid/result.png' }) => {
     const { getReferenceImageLimit } = referenceHelpers;
     const galleryVideoDuration = async () => 5;
-    const recreateLoadIdRef = { current: 0 };
+    const recreateLoadIdRef = { current: 0 }, setReferenceReads = () => {};
     const warnings = [], errors = [];
     const setConfig = update => { config = update(config); };
     const flushSync = run => run();

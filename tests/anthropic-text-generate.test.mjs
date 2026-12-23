@@ -82,7 +82,7 @@ test('Brainstorm requests a JSON schema and returns the normalized ideas', async
 test('a refusal is reported, not shown as a prompt', async () => {
   const { res } = await call(brief(), () => sse('', 'refusal'));
   assert.equal(res.code, 422);
-  assert.match(res.body.error, /yanıtlayamadı/);
+  assert.match(res.body.error, /declined to answer/);
 });
 
 for (const status of [401, 429, 529]) {
@@ -90,7 +90,7 @@ for (const status of [401, 429, 529]) {
     const { res, requests } = await call(brief(), () => new Response(JSON.stringify({ type: 'error', error: { type: 'x', message: 'x' } }), { status, headers: { 'content-type': 'application/json' } }));
     assert.equal(requests.length, 1);
     assert.equal(res.code, status);
-    assert.match(res.body.error, status === 401 ? /Anthropic anahtarı/ : /yoğun/);
+    assert.match(res.body.error, status === 401 ? /Anthropic refused the API key/ : /text model is busy/);
   });
 }
 

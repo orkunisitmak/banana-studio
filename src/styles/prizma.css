@@ -45,8 +45,8 @@
   color: var(--pr-text);
 }
 
-:root:has(.pr-shell[data-studio-view]),
-.pr-shell[data-studio-view] {
+:root:has(.pr-gallery-scroll),
+.pr-shell:has(.pr-gallery-scroll) {
   scroll-padding-block-start: calc(var(--pr-head) + 6px);
 }
 

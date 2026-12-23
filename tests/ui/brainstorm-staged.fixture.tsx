@@ -70,6 +70,10 @@ window.fetch = async (input, init) => {
     rows = rows.filter(matches);
     if (body.table === 'generations' && body.operation === 'delete') { f.rows = f.rows.filter((row: any) => !matches(row)); persist(); }
     if (body.table === 'generations' && body.operation === 'update') { rows.forEach(row => Object.assign(row, body.value)); persist(); }
+    // Gallery pages continue below the last row of the previous one.
+    const [, time, id] = /^created_at\.lt\.(\d+),id\.gt\."(.*)"$/.exec(body.or || '') || [];
+    if (id !== undefined) rows = rows.filter(row => row.created_at < Number(time) || (row.created_at === Number(time) && row.id > id));
+    if (body.table === 'generations') rows = [...rows].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
     if (body.range) rows = rows.slice(body.range[0], body.range[1] + 1);
     if (body.limit) rows = rows.slice(0, body.limit);
     return Response.json({ data: body.head ? null : body.single ? rows[0] || null : rows, error: null, count: rows.length });

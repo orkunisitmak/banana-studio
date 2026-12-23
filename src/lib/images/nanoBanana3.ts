@@ -599,13 +599,17 @@ export function getNanoBanana3DraftError(
   if (hasEditRegion && mode !== 'edit') {
     return 'Protected Edit areas are only supported in Nano Banana 3 Edit mode. Switch action to Edit or clear the selection.';
   }
+  // Larger outputs cannot be opened to restore the pixels outside the selection.
+  if (hasEditRegion && options.resolution === '8K') {
+    return 'Edit areas support up to 4K output. Choose 4K or lower, or clear the selection.';
+  }
   if (mode === 'layer-decomposition' || mode === 'dense-perception') {
     if (references.length !== 1) return `Nano Banana 3 (${NANO_BANANA_3_MODE_LABELS[mode]}) needs exactly 1 source image.`;
   }
   if (mode === 'segment') {
     if (references.length < 1) return 'Nano Banana 3 Object Segment needs a source image.';
     if (options.useMarkedSecondImage && references.length < 2) {
-      return 'Attach a second marked overlay image or turn off "2nd image is marked".';
+      return 'Attach a second marked overlay image or turn off "2nd reference image is visual markup".';
     }
   }
   if (mode === 'layer-decomposition') {

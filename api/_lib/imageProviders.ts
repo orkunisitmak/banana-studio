@@ -15,6 +15,26 @@ export const imageProviderModel = (provider: AIProvider, model: string, referenc
   return endpoint + (references ? '/edit' : '');
 };
 
+const MAX_OUTPUT_BYTES = 50 * 1024 * 1024;
+/** The finished image, sent inline or still on fal's CDN. */
+const readFalImage = async (location: string, mime: string, signal: AbortSignal): Promise<Buffer> => {
+  const prefix = 'data:' + mime + ';base64,';
+  if (location.startsWith(prefix) && location.length <= prefix.length + 4*Math.ceil(MAX_OUTPUT_BYTES/3)) {
+    const bytes = Buffer.from(location.slice(prefix.length), 'base64');
+    if (bytes.length > MAX_OUTPUT_BYTES) throw new Error('Generated image exceeds the output limit.');
+    return bytes;
+  }
+  const url = new URL(location);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !(url.hostname === 'fal.media' || url.hostname.endsWith('.fal.media'))) throw new Error('fal.ai returned an unsupported image location.');
+  const file = await fetch(url, { redirect: 'error', signal });
+  if (!file.ok || !file.body || Number(file.headers.get('content-length')) > MAX_OUTPUT_BYTES) throw new Error('Generated image download failed.');
+  const reader = file.body.getReader(), chunks: Uint8Array[] = [];
+  let total = 0;
+  try { for (;;) { const { done, value } = await reader.read(); if (done) break; total += value.length; if (total > MAX_OUTPUT_BYTES) throw new Error('Generated image exceeds the output limit.'); chunks.push(value); } }
+  finally { await reader.cancel(); }
+  return Buffer.concat(chunks,total);
+};
+
 /** All destinations and fields are server-owned. One paid request, no provider retry. */
 export async function requestImage(provider: AIProvider, model: string, input: Record<string, any>, db: any, key: string, auditId: string): Promise<Response> {
   if (!NATIVE_IMAGE_JOB_MODELS.includes(model) || !MODEL_ROUTES[model].includes(provider) || input.model !== model) throw new Error('Unsupported image provider route.');
@@ -44,25 +64,13 @@ export async function requestImage(provider: AIProvider, model: string, input: R
       method: 'POST', redirect: 'error', signal, headers: { Authorization: 'Key ' + key, 'Content-Type': 'application/json', 'X-Fal-No-Retry':'1' }, body: JSON.stringify(body),
     });
     if (!response.ok) return response;
-    const value = await response.json();
-    const image = value?.images?.[0];
-    let bytes: Buffer;
-    const mime = input.output_format === 'svg' ? 'image/svg+xml' : 'image/' + input.output_format;
-    const prefix = 'data:' + mime + ';base64,';
-    if (typeof image?.url === 'string' && image.url.startsWith(prefix) && image.url.length <= prefix.length + 4*Math.ceil(50*1024*1024/3)) bytes = Buffer.from(image.url.slice(prefix.length), 'base64');
-    else {
-      const url = new URL(image?.url);
-      if (url.protocol !== 'https:' || url.username || url.password || url.port || !(url.hostname === 'fal.media' || url.hostname.endsWith('.fal.media'))) throw new Error('fal.ai returned an unsupported image location.');
-      const file = await fetch(url, { redirect: 'error', signal });
-      if (!file.ok || !file.body || Number(file.headers.get('content-length')) > 50 * 1024 * 1024) throw new Error('Generated image download failed.');
-      const reader = file.body.getReader(), chunks: Uint8Array[] = [];
-      let total = 0;
-      try { for (;;) { const { done, value } = await reader.read(); if (done) break; total += value.length; if (total > 50*1024*1024) throw new Error('Generated image exceeds the output limit.'); chunks.push(value); } }
-      finally { await reader.cancel(); }
-      bytes = Buffer.concat(chunks,total);
-    }
-    if (bytes.length > 50 * 1024 * 1024) throw new Error('Generated image exceeds the output limit.');
-    return Response.json({ data: [{ b64_json: bytes.toString('base64') }], output_format: input.output_format }, { headers: { 'x-request-id': response.headers.get('x-fal-request-id') || response.headers.get('x-request-id') || value?.request_id || '' } });
+    // fal has finished and billed this request. An unusable image must reach the caller
+    // as an empty result with its request ID, so the charge is still recorded.
+    const value = await response.json().catch(() => null);
+    const bytes = await readFalImage(String(value?.images?.[0]?.url), input.output_format === 'svg' ? 'image/svg+xml' : 'image/' + input.output_format, signal)
+      .catch(error => { console.warn('fal.ai image could not be read', (error as Error).message); return null; });
+    return Response.json({ data: bytes ? [{ b64_json: bytes.toString('base64') }] : [], output_format: input.output_format },
+      { headers: { 'x-request-id': response.headers.get('x-fal-request-id') || response.headers.get('x-request-id') || value?.request_id || '' } });
   }
   if (provider === 'gemini' && model.startsWith('gemini-')) {
     const parts: any[] = [];

@@ -20,6 +20,13 @@ export const promptGenerateClass = (enabled: boolean) => `relative flex min-h-12
   enabled ? 'pr-primary text-white' : 'cursor-not-allowed border border-[color:var(--pr-line)] bg-royal-400/10 text-[color:var(--pr-muted)]'
 }`;
 
+/** The amount never breaks; what it covers may wrap below it, so a long estimate cannot run under Generate. */
+export const PriceText: React.FC<{ price: string }> = ({ price }) => {
+  const end = price.indexOf(' ');
+  return end < 0 ? <span className="whitespace-nowrap">{price}</span>
+    : <><span className="whitespace-nowrap">{price.slice(0, end)}</span><span className="pr-cost-detail">{price.slice(end)}</span></>;
+};
+
 const COUNT_BUTTON_CLASS = 'flex h-full w-10 items-center justify-center rounded-full text-royal-200 transition-colors enabled:hover:bg-royal-400/20 enabled:hover:text-white enabled:active:bg-royal-500/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-royal-300 disabled:cursor-not-allowed disabled:opacity-40';
 
 export const ImageCountControl: React.FC<{ count: number; onChange: (count: number) => void; disabled?: boolean }> = ({ count, onChange, disabled = false }) => (

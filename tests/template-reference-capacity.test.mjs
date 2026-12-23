@@ -45,7 +45,7 @@ const rejected = (value, limit, current = draft) => {
   const result = apply(current, value);
   assert.equal(result.changes, 0, 'an invalid template must not replace the current draft');
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], new RegExp(`referans sayısını ${limit} `));
+  assert.match(result.errors[0], new RegExp(`the limit is ${limit}\\.`));
 };
 
 test('Seedance 2.5 templates can restore all thirty supported reference images', () => {

@@ -32,6 +32,15 @@ test('H3 frame prompts keep quoted aliases and escaped underscores verbatim', ()
     'Move from the start image to the end image. Print "@FIRST\\_FRAME" and \'@IMAGE_2\'.');
 });
 
+test('lengths, ratios and counts after image, video or audio are not references', () => {
+  const references = { images: [{ id: 'a' }], videos: Array.from({ length: 9 }, (_, i) => ({ id: `v${i}`, url: 'v' })), audios: [{ id: 's', url: 's' }, { id: 't', url: 't' }, { id: 'u', url: 'u' }] };
+  for (const mode of ['reference_to_video', 'extend_video', 'text_to_video']) for (const prompt of ['Kedi zıplasın, video 5 saniye sürsün', 'A vertical video 9:16 of a cat', 'Retro video 8 bit look', 'Audio 3 seconds of silence',
+    'Audio 2.5 sn sessizlik', 'Split the image 1 ways', 'Fade the video 5% down', 'A video 5-second loop', 'Speed up video 2 x', 'Show image 4 and video 12']) {
+    assert.equal(normalizeH3MaxPromptLanguage(prompt, { mode }, references), prompt, mode);
+  }
+  assert.equal(normalizeH3MaxPromptLanguage('Use image 1, 3 kişi and video 2\'deki hareket.', { mode: 'reference_to_video' }, references), 'Use Image 1, 3 kişi and Video 2\'deki hareket.');
+});
+
 test('unquoted H3 references still resolve beside possessives and unmatched quotes', () => {
   assert.equal(normalizeH3MaxPromptLanguage('John\'s @FIRST_FRAME; "@AUDIO_1', { mode: 'text_to_video' }, empty),
     'John\'s the opening scene; "the requested sound');

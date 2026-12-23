@@ -9,7 +9,7 @@ const adapters = {
   authService: 'export const supabase = {auth:{getSession:async()=>({data:{session:null}})}}; export const logUsage=async()=>{};',
   storageService: 'export const refreshMediaAccessUrl=async url=>url;',
   providerRouting: 'export const selectProvider=async()=>"openai";',
-  imageCompression: 'export const compressBase64Image=async data=>({data});',
+  imageCompression: 'export const compressBase64Image=async data=>({data,mimeType:"image/jpeg"});',
   openaiImageService: 'export function generateOpenAIImage(){throw Error("unexpected image generation")}',
 };
 const bundle = await build({

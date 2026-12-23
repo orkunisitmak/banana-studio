@@ -25,6 +25,21 @@ test('release auditing detects secrets without returning their values', () => {
   assert.deepEqual(inspectContent('.env.example', template), [{ path: '.env.example', rule: 'nonempty-environment-template' }]);
 });
 
+test('release auditing knows fal keys, SQLite sidecar files and Windows profiles, but not kebab-case names', () => {
+  const rules = (name, text = '') => inspectContent(name, Buffer.from(text)).map(finding => finding.rule);
+  const uuid = '12345678-1234-4234-8234-123456789abc';
+  assert.deepEqual(rules('a.ts', `const key = '${[uuid, '0123456789abcdef'.repeat(2)].join(':')}'`), ['provider-credential']);
+  assert.deepEqual(rules('a.ts', `cacheKey('${uuid}:4')`), []);
+  assert.deepEqual(rules('a.css', `.${['task', 'list', 'item', 'checkbox', 'container', 'wrapper', 'large'].join('-')} {}`), []);
+  for (const name of ['workspace.sqlite-wal', 'data/workspace.sqlite3-shm', 'data/old.db-journal']) assert.deepEqual(rules(name), ['private-file'], name);
+  const windows = (user, separator = '\\') => ['C:', 'Users', user, 'banana'].join(separator);
+  for (const path of [windows('someone'), windows('Ayşe Y', '\\\\'), windows('someone').toLowerCase()]) assert.deepEqual(rules('a.md', path), ['machine-path'], path);
+  for (const path of [windows('runneradmin'), windows('<you>'), windows('%USERNAME%')]) assert.deepEqual(rules('a.md', path), [], path);
+  const unix = user => ['', 'Users', user, 'banana'].join('/');
+  assert.deepEqual(rules('a.md', unix('runner-someone')), ['machine-path']);
+  assert.deepEqual(rules('a.md', unix('runner')), []);
+});
+
 test('fresh source scans reject unexpected private files and external symlinks', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'banana-release-audit-'));
   try {

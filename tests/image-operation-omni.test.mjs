@@ -60,6 +60,38 @@ test('the Edit action edits even when the prompt never says edit, and needs a so
   assert.throws(() => api.validateImageGenerationReferences({ ...config, imageModel: 'gemini-3-pro-image-preview' }), /Draw an Edit area/);
 });
 
+test('an edit prompt may name donor images; only a real change of source is refused', () => {
+  const source = (prompt, selected = 0) => {
+    const referenceImages = ['room', 'sofa', 'lamp'].map((id, index) => ref(id, index === selected ? { isEditSource: true, editRegion: area } : {}));
+    return api.getSunburstEditIntent(prompt, referenceImages, { ...settings, imageOperation: 'edit' }).sourceIndex;
+  };
+  for (const prompt of ['Change the sofa to @REFERENCE[sofa]', 'Make the lighting similar to @REFERENCE[sofa]', 'Match the wall color to image 2', 'Set the background to image 2',
+    "Koltuğu image 2'ye benzet", "Duvar rengini image 2'ye göre değiştir", "Koltuğu image 2'de gördüğün koltukla değiştir",
+    'Replace the sofa with the one from image 2 and match the lighting to image 3', "Image 2'deki koltuğu kullan, ışığı image 3'e benzet", 'Copy image 2 onto image 1']) {
+    assert.equal(source(prompt), 0, prompt);
+  }
+  for (const prompt of ['Copy the logo from image 2 onto image 1', 'Add the lamp from image 2', 'Add the lamp shown in image 2', 'Add a lamp like the one in image 2', 'Apply the lighting in image 2', 'Change the sofa to the one in image 2',
+    'Replace the sofa with the sofa in image 2', 'Make the man wear the jacket in image 2', 'Remove the lamp and use the sofa in image 2', 'Put image 2 on the wall', "Image 2'deki lambayı ekle", "Koltuğu image 2'deki mavi koltukla değiştir",
+    "Duvarı image 2'deki renge boya", "Image 2'deki gibi bir lamba ekle", "Image 2'den lambayı ekle", "Image 1'deki koltuğu image 2'deki koltukla değiştir"]) {
+    assert.equal(source(prompt), 0, prompt);
+  }
+  for (const prompt of ['Copy image 2 onto image 1', 'Change the light and copy the bar from image 2 to image 1', "İkinci görseldeki lambayı ilk görsele ekle", 'Edit image 1. Change the color.']) {
+    assert.throws(() => source(prompt, 1), /edit a different image/, prompt);
+  }
+});
+
+test('an edit aimed at another image is refused even when no donor is named', () => {
+  const source = prompt => api.getSunburstEditIntent(prompt, [ref('room', { isEditSource: true, editRegion: area }), ref('sofa'), ref('lamp')], { ...settings, imageOperation: 'edit' });
+  for (const prompt of ['Remove the lamp in image 2', 'Remove the lamp from image 2', 'Erase the text on @REFERENCE[sofa]', 'Delete the background of image 2', 'Add a hat to image 2', 'Add a hat to the man in image 2', 'Insert a tree into image 2',
+    'Place a vase on the table in image 2', 'Put a logo in the top left corner of image 2', 'Replace the lamp in image 2 with a vase', 'Change the sofa in image 2 to red', 'Make the sofa in image 2 red', 'Replace image 2 with a beach', 'In image 2, remove the lamp',
+    'Add the lamp from image 1 to image 2', "image 2'ye logo ekle", 'image 2 ye logo ekle', '2. görsele logo ekle', "Logoyu image 2'ye yapıştır", "Image 2'ye bir vazo koy", "İkinci görsele şapka ekle", "Image 2'de lambayı sil", "Image 2'deki lambayı kaldır", "Image 2'deki yazıyı SİL", "Image 2'den logoyu çıkar",
+    "Image 2'deki masaya vazo ekle", "Image 2'deki lambayı vazoyla değiştir", "Image 2'nin arka planını değiştir", 'Remove the lamp in image 2 and the chair in image 3']) {
+    assert.throws(() => source(prompt), /edit a different image/, prompt);
+  }
+  const person = { ...ref('guest'), personId: 3, personName: 'Veli' };
+  assert.equal(api.getSunburstEditIntent('Put a hat on @PERSON_3', [ref('room', { isEditSource: true, editRegion: area }), person], { ...settings, imageOperation: 'edit' }).sourceIndex, 0, 'a People photo is never the edit source');
+});
+
 test('switching to Generate clears selections; older drafts without an action keep explicit selections only', () => {
   const editing = { ...settings, prompt: 'x', imageOperation: 'edit', referenceImages: [ref('photo', { isEditSource: true, editRegion: area })] };
   const generating = api.setImageOperation(editing, 'generate');

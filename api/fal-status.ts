@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
+import { applyCors, createServiceRoleClient, requireUser } from './_lib/auth.js';
 import { requireProviderTask } from './_lib/providerTasks.js';
 
 import { SEEDREAM_ENDPOINTS, isSeedreamEndpoint } from '../src/lib/images/seedream55.js';
@@ -47,8 +47,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   if (!await requireProviderTask(req, res, 'fal', requestId)) return;
 
+  // The task owner is verified above. Archive like the worker does: a member's own client
+  // cannot queue the cost check, and its files would be missing from shared folders.
+  const archive = isSeedreamEndpoint(endpoint) || isNanoBanana3Endpoint(endpoint);
+  const db = archive ? createServiceRoleClient() : null;
+  if (archive && !db) return res.status(503).json({ error: 'Image archiving is not configured. The saved task is retained; contact an administrator.' });
   try {
-    const {http, body} = await readFalImageStatus(endpoint, requestId, process.env.FAL_KEY, user.id, (isSeedreamEndpoint(endpoint) || isNanoBanana3Endpoint(endpoint)) ? createUserScopedClient(req) : null);
+    const {http, body} = await readFalImageStatus(endpoint, requestId, process.env.FAL_KEY, user.id, db);
     return res.status(http).json(body);
   } catch (error: any) {
     console.error('fal status error:', error.message);

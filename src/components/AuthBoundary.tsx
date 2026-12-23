@@ -2,11 +2,28 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { UserProfile } from '../types';
 import { checkUserAuthorization, getProfile, getSession, onAuthStateChange, signOut } from '../services/authService';
-import { clearLocalMediaCache } from '../services/storageService';
+import { clearLocalMediaCache, countLocalOnlyImages, syncLocalImages } from '../services/storageService';
+import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
 import { isTransientReadError } from '../lib/shared/transientRead';
 import { LoginScreen, LoginNotice } from './LoginScreen';
 
 type Access = { userId: string; profile: UserProfile | null };
+
+const UPLOAD_WAIT_MS = 15_000;
+
+/** Signing out clears this browser's copies. Upload what exists only here first,
+ * and ask before losing whatever could not be uploaded. */
+const mayClearLocalImages = async (userId: string): Promise<boolean> => {
+  const unsaved = await countLocalOnlyImages(userId).catch(() => 0);
+  if (!unsaved) return true;
+  const upload = createTaskDeadline(UPLOAD_WAIT_MS);
+  await waitForTask(syncLocalImages(), upload.signal).catch(() => { /* Too slow: count what is left. */ });
+  upload.dispose();
+  const left = await countLocalOnlyImages(userId).catch(() => unsaved);
+  return !left || window.confirm(left === 1
+    ? '1 image exists only in this browser and could not be uploaded. Signing out deletes it permanently. Sign out anyway?'
+    : `${left} images exist only in this browser and could not be uploaded. Signing out deletes them permanently. Sign out anyway?`);
+};
 
 /** The workspace is mounted only after a verified active allowlist check. */
 export function AuthBoundary({ children }: {
@@ -21,6 +38,7 @@ export function AuthBoundary({ children }: {
   const retry = useRef<() => void>(() => {});
   const revision = useRef(0);
   const signingOut = useRef(false);
+  const checkingLocalImages = useRef(false);
   const cacheCleanup = useRef<Promise<void>>(Promise.resolve());
 
   const forgetIdentity = useCallback(() => {
@@ -34,6 +52,13 @@ export function AuthBoundary({ children }: {
   }, []);
 
   const handleSignOut = useCallback(async () => {
+    const userId = identity.current;
+    if (!userId || checkingLocalImages.current) return;
+    checkingLocalImages.current = true;
+    const confirmed = await mayClearLocalImages(userId);
+    checkingLocalImages.current = false;
+    // The session can end or change while the images upload.
+    if (!confirmed || identity.current !== userId) return;
     signingOut.current = true;
     revision.current += 1;
     forgetIdentity();

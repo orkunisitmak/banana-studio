@@ -150,7 +150,7 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
     imagePromptCategory: body.imagePromptCategory, promptPreparation: normalizePromptPreparation(body.promptPreparation), youtubeSource: normalizeYouTubeSource(body.youtubeSource) };
   let prepared: { prompt:string; referenceImages:ReferenceImage[] };
   try {
-    prepared = seedream ? { prompt: seedreamOptions.mode === 'edit' ? normalizeReferencePrompt(payload.prompt,refs) : payload.prompt, referenceImages: refs }
+    prepared = seedream ? { prompt: seedreamOptions.mode === 'text-to-image' ? payload.prompt : normalizeReferencePrompt(payload.prompt,refs), referenceImages: refs }
       : nb3 ? prepareNanoBanana3Generation(payload.prompt, refs, { ...payload, imageModel: NANO_BANANA_3_MODEL, nanoBanana3Options })
       : prepareSunburstGeneration(payload.prompt, refs, { ...payload, imageModel: body.model, openaiImageOptions: options });
   } catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid prompt references.'); }

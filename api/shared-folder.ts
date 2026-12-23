@@ -57,7 +57,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const urls = new Map<string, string>();
     for (const entry of signed.data) {
       if (entry.error || !entry.path || !entry.signedUrl) throw new Error('Media unavailable');
-      urls.set(entry.path, entry.signedUrl);
+      // The page shows an SVG through <img>, which never runs scripts. Opened
+      // directly it downloads, so it is not rendered as a document either.
+      urls.set(entry.path, entry.path.endsWith('.svg') ? `${entry.signedUrl}&download=` : entry.signedUrl);
     }
     // Allowlist the public response. Do not spread private database rows into it.
     const images = rows.map((row, index) => {

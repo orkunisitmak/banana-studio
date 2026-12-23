@@ -1,0 +1,83 @@
+/* Folder cards: a wide cover with its caption underneath. */
+.pr-gallery-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 236px), 1fr));
+  gap: var(--pr-gap);
+  margin-bottom: var(--pr-gap);
+}
+.pr-gallery-folders:empty { display: none; }
+.pr-gallery-folder { position: relative; min-width: 0; scroll-margin-block: calc(var(--pr-head) + 12px) 24px; }
+.pr-gallery-folder[role="button"] { cursor: pointer; }
+.pr-gallery-folder:focus-visible { outline: 3px solid var(--pr-focus); outline-offset: 2px; }
+.pr-gallery-folder[data-drop] { border-color: var(--pr-focus); box-shadow: 0 0 0 2px var(--pr-focus), 0 18px 44px -16px #2455e6; }
+.pr-gallery-folder[data-drop] .pr-folder-cover { opacity: .45; }
+.pr-folder-face { display: flex; flex-direction: column; height: 100%; padding: 8px; }
+
+/* A drag that starts on the cover must pick up the card, not the image. */
+.pr-folder-cover {
+  pointer-events: none;
+  display: grid;
+  flex: none;
+  gap: 3px;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border-radius: calc(var(--pr-radius) - 8px);
+}
+.pr-folder-cover[data-count="2"] { grid-template-columns: 1fr 1fr; }
+.pr-folder-cover[data-count="3"] { grid-template: 1fr 1fr / 2fr 1fr; }
+.pr-folder-cover[data-count="3"] > :first-child { grid-row: span 2; }
+.pr-folder-cover[data-count="0"] { place-items: center; border: 1px dashed #a9c9ff4d; background: #0c173080; }
+.pr-folder-cover > svg { width: 40px; height: 40px; color: var(--pr-light); fill: #3568f52e; }
+.pr-folder-tile { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #ffffff0a; }
+/* Faces usually sit near the top of a portrait. */
+.pr-folder-asset { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; }
+.pr-folder-play {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: white;
+  filter: drop-shadow(0 0 1px #020719) drop-shadow(0 1px 4px #020719);
+}
+
+.pr-folder-text { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 5px; min-width: 0; padding: 12px 8px 7px; }
+.pr-folder-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: white;
+  font-size: 17px;
+  line-height: 1.2;
+  letter-spacing: -.03em;
+}
+.pr-folder-meta, .pr-folder-drop { font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-folder-meta { display: flex; justify-content: space-between; gap: 0 10px; color: var(--pr-muted); }
+.pr-folder-meta > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.pr-folder-cost { color: #5fd6a4; }
+.pr-folder-drop { overflow: hidden; text-overflow: ellipsis; color: white; font-weight: 600; }
+.pr-folder-actions { position: absolute; z-index: 3; top: 15px; right: 15px; display: flex; gap: 4px; }
+/* Beside the count, never under the actions: a tap must not end on Delete. */
+.pr-tile-button.pr-folder-more { position: absolute; z-index: 3; right: 6px; bottom: 6px; width: 38px; height: 38px; border-color: transparent; background: none; }
+
+/* Touch gets one button; its focus opens the same actions a pointer sees on hover. */
+@media (hover: hover) and (pointer: fine) {
+  .pr-tile-button.pr-folder-more { display: none; }
+  .pr-gallery-folder:not(:hover, :focus-within) .pr-folder-actions, .pr-gallery-folder[data-drop] .pr-folder-actions { opacity: 0; pointer-events: none; }
+  .pr-gallery-folder[role="button"]:hover { border-color: var(--pr-focus); }
+}
+@media (hover: none), (pointer: coarse) {
+  .pr-gallery-folder:not(:focus-within) .pr-folder-actions { visibility: hidden; }
+  .pr-folder-meta { padding-right: 30px; }
+}
+
+@container gallery (max-width: 560px) {
+  .pr-gallery-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pr-folder-cover { aspect-ratio: 5 / 4; }
+  .pr-folder-text { padding: 10px 6px 5px; }
+  .pr-folder-name { font-size: 15px; }
+  /* Two fixed lines keep neighbours aligned when only one of them has a cost. */
+  .pr-folder-meta { flex-direction: column; justify-content: flex-start; min-height: 34px; font-size: 12px; line-height: 17px; }
+}

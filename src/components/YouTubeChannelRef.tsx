@@ -38,6 +38,8 @@ interface YouTubeChannelRefProps {
   personGroups?: PersonGroupDefinition[];
   draftKey: string;
   remainingSlots: number;
+  /** Hides the open panel while Create is hidden; its running request continues. */
+  hidden?: boolean;
 }
 
 type Mode = 'input' | 'top' | 'browse' | 'video';
@@ -82,8 +84,10 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   personGroups = [],
   draftKey,
   remainingSlots,
+  hidden = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const shown = isOpen && !hidden;
   const [inputUrl, setInputUrl] = useState('');
   const [channel, setChannel] = useState<YouTubeChannel | null>(null);
   const [videos, setVideos] = useState<YouTubeVideo[]>([]);
@@ -119,42 +123,53 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   useEffect(() => {
     if (previousDraftKey.current === draftKey) return;
     previousDraftKey.current = draftKey;
-    requestRef.current?.abort();
-    requestRef.current = null;
+    // Link lookups and channel lists do not depend on the draft, so they continue.
+    if (isGeneratingBrief || isDownloading) {
+      requestRef.current?.abort();
+      requestRef.current = null;
+    }
     // This runs on every keystroke. Queued no-op resets add up while typing fast
     // until React stops with "Maximum update depth", so reset only what is set.
     if (isGeneratingBrief) setIsGeneratingBrief(false);
-    if (isLoading) setIsLoading(false);
-    if (isDownloading) setIsDownloading(false);
+    if (isDownloading) {
+      setIsDownloading(false);
+      setDownloadError('Your prompt or people changed. Add the thumbnails again.');
+    }
     if (preparedVideo) setPreparedVideo(null);
     const everyone = people.map(group => group.id);
     if (everyone.join() !== selectedPersonIds.join()) setSelectedPersonIds(everyone);
-    if (isOpen) setError('Your prompt or people changed. Prepare Brainstorm again with the current selection.');
+    if (mode === 'video') setError('Your prompt or people changed. Prepare Brainstorm again with the current selection.');
   }, [draftKey]);
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const [configured, setConfigured] = useState<boolean>(true);
+  const [availability, setAvailability] = useState<'ready' | 'missing' | 'unreachable' | 'checking'>('ready');
+  const configured = availability === 'ready';
   const configRequest = useRef(0);
 
-  // A failed check (no session yet, network error) or a key added after launch
-  // must not stick: check again on each open while it reads as not configured.
   // Opening must not discard the first check, so only a newer check wins.
+  const checkAvailability = async () => {
+    const request = ++configRequest.current;
+    let next: typeof availability = 'unreachable';
+    try { next = await isYouTubeConfigured() ? 'ready' : 'missing'; }
+    catch { /* No answer is shown as such, with a Retry button. */ }
+    if (configRequest.current === request) setAvailability(next);
+  };
+
+  // A failed check (no session yet, network error) or a key added after launch
+  // must not stick: check again on each open while YouTube is not ready.
   useEffect(() => {
     if (configRequest.current && (!isOpen || configured)) return;
-    const request = ++configRequest.current;
-    isYouTubeConfigured().then((ok) => {
-      if (configRequest.current === request) setConfigured(ok);
-    });
+    void checkAvailability();
   }, [isOpen, configured]);
 
   // Use the whole visible viewport, not the space on one side of the composer.
   // Listening only to the visual viewport keeps list scrolling out of React.
   useEffect(() => {
     const overlay = overlayRef.current;
-    if (!isOpen || !overlay) return;
+    if (!shown || !overlay) return;
     const viewport = window.visualViewport;
     const fit = () => {
       if (!viewport) return;
@@ -179,14 +194,14 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
       document.body.style.overflow = overflow;
       siblings.forEach((node, i) => { node.inert = inert[i]; });
     };
-  }, [isOpen]);
+  }, [shown]);
 
   useEffect(() => {
     const panel = dropdownRef.current;
     if (!panel) return;
     if (contentRef.current) contentRef.current.scrollTop = 0;
     (panel.querySelector<HTMLElement>('[data-yt-entry]') ?? panel).focus({ preventScroll: true });
-  }, [isOpen, configured, mode, channel]);
+  }, [shown, configured, mode, channel]);
 
   const reviewing = !!preparedVideo;
   useEffect(() => {
@@ -195,7 +210,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (!isOpen || e.defaultPrevented || e.isComposing) return;
+      if (!shown || e.defaultPrevented || e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         close();
@@ -217,9 +232,9 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('keydown', handleKey, true);
-      if (isOpen) buttonRef.current?.focus({ preventScroll: true });
+      if (shown) buttonRef.current?.focus({ preventScroll: true });
     };
-  }, [isOpen]);
+  }, [shown]);
 
   const reset = (nextChannel: YouTubeChannel | null = null) => {
     listRequest.current += 1;
@@ -515,7 +530,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
         <span>YT</span>
       </button>
 
-      {isOpen && createPortal(
+      {shown && createPortal(
         <div
           ref={overlayRef}
           className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden overscroll-none bg-[#030817]/70 pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pt-[max(12px,env(safe-area-inset-top))]"
@@ -545,10 +560,18 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
               {!configured ? (
                 <div role="status" className="pr-empty p-5 text-center">
                   <AlertCircle className="mx-auto mb-3 h-7 w-7 text-amber-300" aria-hidden="true" />
-                  <p className="text-sm font-medium">YouTube API key not configured</p>
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
-                    Set <code className="text-royal-300">YOUTUBE_API_KEY</code> in your server environment
-                  </p>
+                  {availability === 'missing' ? <>
+                    <p className="text-sm font-medium">YouTube API key not configured</p>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
+                      Set <code className="text-royal-300">YOUTUBE_API_KEY</code> in your server environment
+                    </p>
+                  </> : <>
+                    <p className="text-sm font-medium">YouTube could not be reached</p>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">Check your connection or sign in again, then retry.</p>
+                    <button type="button" onClick={() => { setAvailability('checking'); void checkAvailability(); }} className={`${secondaryStyle} mt-4`}>
+                      {availability === 'checking' ? 'Checking…' : 'Retry'}
+                    </button>
+                  </>}
                 </div>
               ) : (
                 <>

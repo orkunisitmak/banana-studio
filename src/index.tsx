@@ -8,17 +8,17 @@ if (!rootElement) {
   throw new Error("Could not find root element to mount to");
 }
 
-function WorkspaceEntry({ setupRequired = false }: { setupRequired?: boolean }) {
+function WorkspaceEntry({ state = 'opening' }: { state?: 'opening' | 'setup' | 'failed' }) {
   return (
     <main className="pr-shell pr-entry flex min-h-screen min-h-dvh">
-      <div className={`pr-panel m-auto w-full min-w-0 p-6 text-center sm:p-10 ${setupRequired ? 'max-w-lg' : 'max-w-sm'}`}>
+      <div className={`pr-panel m-auto w-full min-w-0 p-6 text-center sm:p-10 ${state === 'setup' ? 'max-w-lg' : 'max-w-sm'}`}>
         <div className="mx-auto mb-6 grid h-16 w-16 place-items-center rounded-[1.25rem] bg-gradient-to-br from-royal-400 via-royal-600 to-royal-800 text-white shadow-lg shadow-royal-950/50 ring-1 ring-inset ring-white/25">
           <svg aria-hidden="true" viewBox="0 0 32 32" className="h-10 w-10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
             <path d="M3.5 24.5C14 24 22.5 15.8 23.4 6l-1-2 3-1 1.2 3.3C30 18.7 20.6 29.7 7.2 27.4l-3.7-1.2Z" />
             <path d="M9 26c8.2-1.3 14.6-7.3 16-15" />
           </svg>
         </div>
-        {setupRequired ? (
+        {state === 'setup' ? (
           <>
             <h1 className="pr-title text-2xl sm:text-3xl">Welcome to Banana Studio</h1>
             <p role="alert" className="mt-4 text-[15px] leading-6 text-[var(--pr-muted)]">
@@ -38,6 +38,17 @@ function WorkspaceEntry({ setupRequired = false }: { setupRequired?: boolean }) 
               </svg>
             </a>
           </>
+        ) : state === 'failed' ? (
+          <>
+            <h1 className="pr-title text-xl sm:text-2xl">Banana Studio could not be opened</h1>
+            <p role="alert" className="mb-6 mt-4 text-[15px] leading-6 text-[var(--pr-muted)]">
+              Check your connection, then reload. Your saved gallery is not affected.
+            </p>
+            <button type="button" onClick={() => window.location.reload()}
+              className="pr-primary inline-flex min-h-12 w-full items-center justify-center px-4 py-3 text-sm font-semibold">
+              Reload
+            </button>
+          </>
         ) : (
           <>
             <p role="status" className="pr-title text-xl sm:text-2xl">Opening Banana Studio…</p>
@@ -53,15 +64,27 @@ function WorkspaceEntry({ setupRequired = false }: { setupRequired?: boolean }) 
 
 const root = ReactDOM.createRoot(rootElement);
 root.render(<WorkspaceEntry />);
+const readConfig = (body: unknown) => {
+  try { return validateWorkspaceConfig(body); }
+  catch { return null; }
+};
 const start = async () => {
   try {
     const response = await fetch('/api/workspace-config', { cache: 'no-store', credentials: 'same-origin' });
-    if (!response.ok) throw new Error('Workspace setup is required.');
-    window.__BANANA_STUDIO_CONFIG__ = Object.freeze(validateWorkspaceConfig(await response.json()));
+    const body = await response.json();
+    if (!response.ok && body?.code !== 'not_configured') throw new Error('The workspace configuration could not be loaded.');
+    const config = response.ok ? readConfig(body) : null;
+    if (!config) {
+      root.render(<WorkspaceEntry state="setup" />);
+      return;
+    }
+    window.__BANANA_STUDIO_CONFIG__ = Object.freeze(config);
+    // App reads the configuration while it loads, so it cannot be a static import.
+    // A page opened before a deploy can also point at a file that no longer exists.
     const { default: App } = await import('./App');
     root.render(<React.StrictMode><App /></React.StrictMode>);
   } catch {
-    root.render(<WorkspaceEntry setupRequired />);
+    root.render(<WorkspaceEntry state="failed" />);
   }
 };
 void start();

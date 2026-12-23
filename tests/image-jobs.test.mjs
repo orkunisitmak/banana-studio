@@ -325,6 +325,65 @@ for (const mode of ['text-to-image','edit','layerize']) test('durable Seedream '
   } finally {for (const [k,v] of [['FAL_KEY',oldKey],['FAL_ADMIN_KEY',oldAdmin]]){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 }));
 
+const withFal = async (t, respond) => {
+  const saved={FAL_KEY:process.env.FAL_KEY,FAL_ADMIN_KEY:process.env.FAL_ADMIN_KEY,FAL_ENABLED:process.env.FAL_ENABLED};
+  t.after(()=>{for(const [name,value] of Object.entries(saved)){if(value===undefined)delete process.env[name];else process.env[name]=value;}});
+  process.env.FAL_KEY='offline';delete process.env.FAL_ADMIN_KEY;delete process.env.FAL_ENABLED;
+  t.mock.method(console,'warn',()=>{});
+  globalThis.fetch=respond;
+};
+const flat = async (width,height) => (await import('sharp')).default({create:{width,height,channels:3,background:'#a33'}}).png().toBuffer();
+
+test('a Nano Banana 3 area edit asks for the source canvas; an output that cannot be merged ends the job once',t=>withJobs(async({store,db})=>{
+  const sent=[];
+  let output=await flat(64,36);
+  await withFal(t,async(url,init)=>{
+    if(init?.method==='POST'){sent.push(JSON.parse(init.body));return Response.json({request_id:'edit-'+sent.length});}
+    if(String(url).endsWith('/status'))return Response.json({status:'COMPLETED'});
+    return Response.json({images:[{url:'data:image/png;base64,'+output.toString('base64')}]});
+  });
+  const key=store.user.id+'/source.png';
+  await store.upload(key,await flat(64,36));
+  const edit=async id=>{
+    const nanoBanana3Options={mode:'edit',aspectRatio:'1:1',resolution:'1K'};
+    const ref={id:'r1',data:store.mediaUrl(key),mimeType:'image/png',isEditSource:true,editRegion:{x:.25,y:.25,width:.5,height:.5}};
+    store.workerRpc('enqueue_image_job',{p_id:id,p_metadata:{nanoBanana3Options},p_payload:{id,model:'gemini-nano-banana-3',provider:'fal',nanoBanana3Options,imageOperation:'edit',prompt:'Make the sign blue',displayPrompt:'Make the sign blue',aspectRatio:'16:9',resolution:'1K',referenceImages:[ref],privateReferencePaths:[key]}});
+    for(let delivery=0;delivery<2;delivery++)await runImageJob(db,{id,userId:store.user.id});
+    return store.get('generations',id);
+  };
+  assert.equal((await edit('merged')).status,'completed');
+  output=await flat(64,64);
+  const failed=await edit('wrong-canvas');
+  assert.equal(failed.status,'failed');
+  assert.match(failed.metadata.error,/different canvas size/);
+  assert.equal(store.job('wrong-canvas').state,'failed');
+  assert.deepEqual(sent.map(input=>input.aspect_ratio),['auto','auto']);
+  assert.equal(store.all('usage_logs').length,2);
+}));
+
+test('a discarded protected edit on the native route says why',t=>withJobs(async({store,db})=>{
+  // The hosted route forwards HTTPS references only.
+  store.origin=process.env.SUPABASE_URL='https://workspace.example.invalid';
+  const output=await flat(512,512);
+  await withFal(t,async()=>Response.json({images:[{url:'data:image/png;base64,'+output.toString('base64')}]},{headers:{'x-fal-request-id':'fal-1'}}));
+  const key=store.user.id+'/source.png';
+  await store.upload(key,await flat(1280,720));
+  const ref={id:'r1',data:store.mediaUrl(key),mimeType:'image/png',isEditSource:true,editRegion:{x:.25,y:.25,width:.5,height:.5}};
+  store.workerRpc('enqueue_image_job',{p_id:'native',p_metadata:{},p_payload:{id:'native',model:'gpt-image-2.6-sunburst',provider:'fal',imageOperation:'edit',prompt:'Make the sign blue',displayPrompt:'Make the sign blue',aspectRatio:'16:9',resolution:'1K',options:{},referenceImages:[ref],privateReferencePaths:[key]}});
+  await runImageJob(db,{id:'native',userId:store.user.id});
+  assert.match(store.get('generations','native').metadata.error,/different canvas size.*not saved/);
+}));
+
+test('Seedream Layerize resolves its image mention before the request',t=>withJobs(async({store,db})=>{
+  let input;
+  await withFal(t,async(_url,init)=>init?.method==='POST'?(input=JSON.parse(init.body),Response.json({request_id:'layers'})):Response.json({status:'IN_PROGRESS'}));
+  const seedreamOptions={mode:'layerize'},ref={id:'abc',data:'https://refs.example.invalid/a.png',mimeType:'image/png'};
+  store.workerRpc('enqueue_image_job',{p_id:'layers',p_metadata:{seedreamOptions},p_payload:{id:'layers',model:'seedream-5.5',provider:'fal',seedreamOptions,prompt:'Separate the car in @REFERENCE[abc]',displayPrompt:'x',aspectRatio:'1:1',resolution:'1K',referenceImages:[ref],privateReferencePaths:[null]}});
+  await assert.rejects(runImageJob(db,{id:'layers',userId:store.user.id}),ImageJobWait);
+  assert.equal(input.prompt,'Separate the car in image 1');
+  assert.equal(store.get('generations','layers').metadata.imageGenerationPrompt,input.prompt);
+}));
+
 for(const model of ['seedream-5.5','gemini-nano-banana-3']) test(model+' recovers a paid task when both binding acknowledgements are lost',()=>withJobs(async({store,db,audits})=>{
   const id='lost-binding',job={id,userId:store.user.id},task='accepted-image';
   const options=model==='seedream-5.5'?{seedreamOptions:{mode:'text-to-image'}}:{nanoBanana3Options:{mode:'generate'}};

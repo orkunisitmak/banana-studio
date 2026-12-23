@@ -1,6 +1,6 @@
 import { buildBrainstormOutputFormat, brainstormOutputInstruction, normalizeBrainstormOutput } from './textOutputFormats.js';
 import { chatContent, HYDROGEN, postTextChat, routedChatError, vendorCost, type ChatMessage, type ChatProvider, type TextChatInput } from './textRouting.js';
-import { openRouterErrorMessage } from '../../src/lib/prompts/openrouterText.js';
+import { calculateOpenRouterTextCost, openRouterErrorMessage } from '../../src/lib/prompts/openrouterText.js';
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const chatConfigKeys = ['thinkingConfig', 'responseModalities', 'systemInstruction', 'responseMimeType', 'responseSchema', 'responseJsonSchema', 'maxOutputTokens', 'seed', 'stopSequences'];
@@ -40,16 +40,19 @@ export function buildGeminiChat(contents: unknown, config: Record<string, unknow
       : schema ? { type: 'json_schema', json_schema: { name: 'gemini_result', schema } } : config.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined };
 }
 
-export async function generateGeminiChat(provider: ChatProvider, key: string, input: TextChatInput, signal: AbortSignal, brainstorm: boolean, wardrobe: boolean, count?: number, model: string = HYDROGEN) {
+export async function generateGeminiChat(provider: ChatProvider, key: string, input: TextChatInput, signal: AbortSignal, brainstorm: boolean, wardrobe: boolean, count?: number, model: string = HYDROGEN,
+  recordUsage?: (cost: number | null) => Promise<{ usageLogged: boolean; usageLoggingPending: boolean }>) {
   const response = await postTextChat(provider, key, model, input, signal);
   if (!response.ok) throw Object.assign(new Error(provider === 'openrouter' ? openRouterErrorMessage(response.status) : routedChatError(provider, response.status)), { status: response.status });
   const data = await response.json();
+  // A cut-off or malformed answer is billed too, so record it before checking the output.
+  const logged = await recordUsage?.(provider === 'openrouter' ? calculateOpenRouterTextCost(data?.usage, model) : vendorCost(data?.usage));
   const choice = data?.choices?.[0];
   if (choice?.finish_reason !== 'stop' || choice.message?.refusal || choice.message?.role !== 'assistant' || typeof choice.message.content !== 'string' || !choice.message.content.trim()) {
     throw Object.assign(new Error('The selected text model did not return a completed answer.'), { status: 502 });
   }
   const text = brainstorm ? normalizeBrainstormOutput(choice.message.content, wardrobe, count) : choice.message.content;
   if (!text) throw Object.assign(new Error('The selected text model returned an invalid brainstorm result.'), { status: 502 });
-  return { text, candidates: null, usageMetadata: { textProvider: provider, providerCost: vendorCost(data.usage), openrouterUsage: provider === 'openrouter' ? data.usage : undefined,
+  return { text, candidates: null, usageMetadata: { ...logged, textProvider: provider, providerCost: vendorCost(data.usage), openrouterUsage: provider === 'openrouter' ? data.usage : undefined,
     promptTokenCount: data.usage?.prompt_tokens, candidatesTokenCount: data.usage?.completion_tokens, totalTokenCount: data.usage?.total_tokens, thoughtsTokenCount: undefined } };
 }

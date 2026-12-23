@@ -1,5 +1,6 @@
 import type { GeneratedMedia, GenerationConfig, ReferenceImage } from '../types';
 import { isStoredOpenAIImageModel } from '../lib/images/openaiImage';
+import { NANO_BANANA_3_MODEL } from '../lib/images/nanoBanana3Model';
 import { EDIT_REGION_REQUIRED, isValidEditRegion, editRegionPixels } from '../lib/images/imageEditRegion';
 import { compositeEditPixels } from '../lib/images/imageEditPixels';
 
@@ -31,7 +32,8 @@ export const prepareProtectedImageSource = async (config: Pick<GenerationConfig,
   const reference = marked[0];
   const decoded = await loadPixels(imageUrl(reference));
   const [rw, rh] = config.aspectRatio.split(':').map(Number);
-  if (Math.abs(decoded.width / decoded.height - rw / rh) / (rw / rh) > .01) throw new Error('This model cannot keep this source canvas. Choose GPT Image 2.6 Sunburst for this edit.');
+  // Nano Banana 3 edits on the source's own canvas ("auto"); the server checks and composites its result.
+  if (config.imageModel !== NANO_BANANA_3_MODEL && Math.abs(decoded.width / decoded.height - rw / rh) / (rw / rh) > .01) throw new Error('This model cannot keep this source canvas. Choose GPT Image 2.6 Sunburst for this edit.');
   return { reference, decoded };
 };
 

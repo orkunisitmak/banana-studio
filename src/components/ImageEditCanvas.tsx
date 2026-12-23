@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, Pencil, Plus, RotateCcw, Scan, Trash2, X } from 'lucide-react';
 import type { ReferenceImage } from '../types';
+import { isSameFile } from './useSteadyLink';
 import { getEditRegionLayers, isValidEditRegion, MAX_EDIT_LAYERS, normalizeEditPoint, regionFromFreehand, regionFromLayers, type ImageEditLayer, type ImageEditPoint, type ImageEditRegion } from '../lib/images/imageEditRegion';
 
 export interface ImageEditCanvasProps {
@@ -40,19 +41,25 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
   const history = useRef<EditHistory[]>([]);
   const nextLayerNumber = useRef(1);
   const image = useRef<HTMLImageElement>(null);
+  const shownSource = useRef({ id: source.id, src: imageSrc });
   const instructionsId = useId();
   const selectionMaskId = `${instructionsId}-selection-union`;
   const layers = getEditRegionLayers(region);
   const activeLayer = appendArmed ? undefined : layers.find(layer => layer.id === activeId) || layers.at(-1);
 
   useEffect(() => {
+    const previous = shownSource.current;
+    shownSource.current = { id: source.id, src: imageSrc };
+    // A renewed link shows the same picture: measure it again, but keep the steps that can be undone.
+    if (previous.id !== source.id || !isSameFile(previous.src, imageSrc)) {
+      history.current = [];
+      setCanUndo(false);
+      setActiveId(getEditRegionLayers(region).at(-1)?.id);
+      setAppendArmed(false);
+      setLayerLimitReached(false);
+    }
     gesture.current = null;
-    history.current = [];
     setDraft(undefined);
-    setCanUndo(false);
-    setActiveId(getEditRegionLayers(region).at(-1)?.id);
-    setAppendArmed(false);
-    setLayerLimitReached(false);
     setLoadError(false);
     const loadedImage = image.current;
     const size = loadedImage?.complete && loadedImage.naturalWidth ? { width: loadedImage.naturalWidth, height: loadedImage.naturalHeight } : undefined;
@@ -60,10 +67,12 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
     onCanvasLoad?.(size || { width: 0, height: 0 });
   }, [source.id, imageSrc]);
 
-  const saveLayers = (next: ImageEditLayer[], selectedId?: string) => {
-    history.current.push({ region, activeId: activeLayer?.id, appendArmed });
-    if (history.current.length > 20) history.current.shift();
-    setCanUndo(true);
+  const saveLayers = (next: ImageEditLayer[], selectedId?: string, sameStep = false) => {
+    if (!sameStep) {
+      history.current.push({ region, activeId: activeLayer?.id, appendArmed });
+      if (history.current.length > 20) history.current.shift();
+      setCanUndo(true);
+    }
     setActiveId(selectedId || next.at(-1)?.id);
     setAppendArmed(false);
     setLayerLimitReached(false);
@@ -168,7 +177,7 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
         style={{ cursor: canvas && !loadError ? 'crosshair' : 'default' }}
         onPointerDown={event => {
           if (!canvas || loadError || event.button !== 0 || gesture.current) return;
-          event.preventDefault(); event.stopPropagation(); event.currentTarget.focus();
+          event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true });
           const bounds = image.current!.getBoundingClientRect();
           const start = normalizeEditPoint({ x: event.clientX, y: event.clientY }, bounds);
           const append = event.shiftKey || appendArmed || !activeLayer;
@@ -210,7 +219,8 @@ export const ImageEditCanvas: React.FC<ImageEditCanvasProps> = ({ source, region
             const key = horizontal ? 'x' : 'y';
             next[key] = Math.max(0, Math.min(1 - (horizontal ? next.width : next.height), next[key] + delta));
           }
-          saveLayers(layers.map(layer => layer.id === next.id ? next : layer), next.id);
+          // Holding the key is one move, so it is undone in one step.
+          saveLayers(layers.map(layer => layer.id === next.id ? next : layer), next.id, event.repeat);
         }}>
         <img key={imageSrc} ref={image} src={imageSrc} alt="Image to edit" draggable={false}
           className={`block h-auto max-w-full object-contain ${imageClassName}`} style={{ maxHeight: maxHeight ?? undefined }}

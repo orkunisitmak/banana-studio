@@ -89,7 +89,7 @@ Run an actual older-to-newer Sparkle update. Confirm the new build launches and 
 
 ## Publish
 
-Create a GitHub release `v<version>` at the tested source commit. Label community releases clearly as **not notarized by Apple**. Attach only the tested archive, matching signed `appcast-arm64.xml` / `appcast-x64.xml` and corresponding reviewed verification records. Do not upload environment files, databases, user media, test outputs, certificates, signing keys or local logs. Keep assets for every supported architecture on the latest release. Download the actual public assets into a version-named directory and rerun verification, then verify the public update path.
+Create a GitHub release `v<version>` at the tested source commit. Label community releases clearly as **not notarized by Apple**. Attach only the tested archive, matching signed `appcast-arm64.xml` / `appcast-x64.xml` and corresponding reviewed verification records. Do not upload environment files, databases, user media, test outputs, certificates, signing keys or local logs. Keep assets for every supported architecture on the latest release: the README files and installation guides link to it and name the archives by their endings (`macos-arm64.zip`, `macos-x64.zip`, `windows-x64.zip`), so they need no edit for a new version. Download the actual public assets into a version-named directory and rerun verification, then verify the public update path.
 
 ## Optional Apple-notarized release
 

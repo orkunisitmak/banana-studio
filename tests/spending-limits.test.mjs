@@ -53,9 +53,13 @@ test('spending denial blocks only a reached limit and tolerates a missing migrat
       b.onResolve({ filter: /\/auth\.js$/ }, () => ({ path: 'auth', namespace: 'stub' }));
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const createUserScopedClient=()=>{throw new Error("unused");};', loader: 'js' }));
     } }] });
-  const { spendingDenial } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+  const { spendingDenial, rpcWithinLimit } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
   assert.equal(spendingDenial({ data: { blocked: false, spentUsd: 9, limitUsd: 10, unknownCostRequests: 2 }, error: null }), null);
   assert.equal(spendingDenial({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_spending_status' } }), null);
+  const names = [];
+  const older = async name => { names.push(name); return name === 'start_openai_request' ? { data: { allowed: true }, error: null } : { data: null, error: { code: 'PGRST202' } }; };
+  assert.deepEqual((await rpcWithinLimit(older, 'start_request_within_limit', 'start_openai_request', {}, {})).data, { allowed: true });
+  assert.deepEqual(names, ['start_request_within_limit', 'start_openai_request']);
   const denied = spendingDenial({ data: { blocked: true, spentUsd: '10.5', limitUsd: '10', unknownCostRequests: 0 }, error: null });
   assert.equal(denied.status, 402);
   assert.equal(denied.body.code, 'SPENDING_LIMIT');
@@ -151,6 +155,7 @@ test('SQL and desktop conservative reserve tables match', () => {
   const migrations = [
     'supabase/migrations/20261031120000_spending_limits.sql',
     'supabase/migrations/20261208210000_nano_banana_3.sql',
+    fs.readdirSync(path.join(root, 'supabase/migrations')).filter(name => name.endsWith('_spending_reservations.sql')).map(name => `supabase/migrations/${name}`)[0],
   ];
   const sqlReserves = {};
   let fallback = null;
@@ -219,7 +224,7 @@ test('desktop image retries keep the first job, wake once and still reconnect af
   assert.deepEqual(retry.body, receipt);
   assert.equal((await post({ ...job, id: 'another-image' })).statusCode, 402);
   assert.equal(wakes, 1);
-  const enqueues = rpc.mock.calls.filter(call => call.arguments[0] === 'enqueue_image_job');
+  const enqueues = rpc.mock.calls.filter(call => call.arguments[0] === 'enqueue_image_job_within_limit');
   assert.deepEqual(enqueues.map(call => call.result.created), [true, false]);
   assert.deepEqual(store.pendingJobs(), [original], 'the periodic worker scan must still find the saved job');
 });
@@ -287,8 +292,88 @@ test('hosted image recovery needs a signed-in session and an owned queue receipt
   readFailure = false;
   // The transactional RPC found a competing insert after our lookup.
   assert.equal((await post({ ...job, id: 'raced' })).statusCode, 202);
-  assert.deepEqual(privileged, ['enqueue_image_job']);
+  assert.deepEqual(privileged, ['enqueue_image_job_within_limit']);
   assert.deepEqual(published, []);
+});
+
+const queued = (id, over = {}) => ({ p_id: id, p_metadata: {}, p_payload: { id, model: 'seedream-5.5', provider: 'fal', prompt: 'p', displayPrompt: 'p', referenceImages: [] }, p_estimated_cost: 0.4, p_units: 1, ...over });
+const totals = store => { const { spentUsd, reservedUsd, reservedRequests, blocked } = store.spendingStatus(); return [spentUsd, reservedUsd, reservedRequests, blocked]; };
+
+test('queued work holds its price, and simultaneous submissions cannot pass the limit together', async t => {
+  const store = workspace(t);
+  store.setting('spendingLimit', { monthlyLimitUsd: 1 });
+  const results = await Promise.all(['a', 'b', 'c'].map(async id => store.workerRpc('enqueue_image_job_within_limit', queued(id))));
+  assert.deepEqual(results.map(result => result.created ?? result.error), [true, true, 'limit']);
+  assert.deepEqual([results[2].spentUsd, results[2].reservedUsd, results[2].requestUsd], [0, 0.8, 0.4]);
+  assert.equal(store.get('generations', 'c'), null, 'a refused image leaves nothing behind');
+  assert.deepEqual(totals(store), [0, 0.8, 2, false]);
+  assert.deepEqual(store.workerRpc('enqueue_image_job_within_limit', queued('a')), { state: 'queued', created: false }, 'a retry of accepted work is not refused or held twice');
+  assert.equal(store.workerRpc('enqueue_image_job_within_limit', queued('d', { p_estimated_cost: 0.2 })).created, true, 'the exact remainder fits');
+  assert.deepEqual(totals(store), [0, 1, 3, true]);
+});
+
+test('a finished, failed or cancelled job frees its hold and its recorded cost counts once', t => {
+  const store = workspace(t);
+  store.setting('spendingLimit', { monthlyLimitUsd: 1 });
+  for (const id of ['done', 'failed', 'cancelled']) store.workerRpc('enqueue_image_job_within_limit', queued(id, { p_estimated_cost: 0.3 }));
+  store.db.prepare("DELETE FROM records WHERE collection='generations' AND id='cancelled'").run();
+  assert.deepEqual(totals(store), [0, 0.6, 2, false], 'a deleted waiting card is cancelled');
+  const run = id => { store.workerRpc('claim_image_job', { p_id: id, p_claim: id }); store.workerRpc('dispatch_image_job', { p_id: id, p_claim: id, p_metadata: {} }); };
+  run('failed'); store.workerRpc('finish_image_job', { p_id: 'failed', p_claim: 'failed', p_success: false });
+  assert.deepEqual(totals(store), [0, 0.3, 1, false]);
+  run('done');
+  store.workerRpc('link_spending_usage', { p_usage_log_id: 'log', p_job_id: 'done' });
+  assert.deepEqual(totals(store), [0, 0.3, 1, false], 'nothing is freed before the usage record exists');
+  store.put('usage_logs', 'log', { id: 'log', model: 'seedream-5.5', image_count: 1, estimated_cost: null, created_at: Date.now() });
+  assert.deepEqual(totals(store), [0.3, 0, 0, false], 'the pending charge keeps the admitted estimate');
+  store.put('usage_logs', 'log', { ...store.get('usage_logs', 'log'), estimated_cost: 0.11 });
+  store.workerRpc('finish_image_job', { p_id: 'done', p_claim: 'done', p_success: true });
+  assert.deepEqual(totals(store), [0.11, 0, 0, false]);
+});
+
+test('work without a price follows the existing rule and is held at its model reserve', t => {
+  const store = workspace(t);
+  store.setting('spendingLimit', { monthlyLimitUsd: 0.6 });
+  const unpriced = id => queued(id, { p_estimated_cost: null, p_payload: { ...queued(id).p_payload, model: 'gemini-nano-banana-3' } });
+  assert.equal(store.workerRpc('enqueue_image_job_within_limit', unpriced('a')).created, true);
+  assert.equal(store.workerRpc('enqueue_image_job_within_limit', unpriced('b')).created, true, 'below the limit it may start');
+  assert.equal(store.workerRpc('enqueue_image_job_within_limit', unpriced('c')).error, 'limit');
+  assert.deepEqual(totals(store), [0, 1, 2, true]);
+});
+
+test('a direct request holds its price until it ends, and a crash cannot keep it', t => {
+  const store = workspace(t);
+  store.setting('spendingLimit', { monthlyLimitUsd: 5 });
+  const start = (id, over) => store.workerRpc('start_request_within_limit', { p_id: id, p_kind: 'image', p_model: 'minimax-h3', p_estimated_cost: 3, p_units: 1, ...over });
+  assert.deepEqual(start('first'), { allowed: true });
+  assert.equal(start('second').reason, 'spending');
+  assert.deepEqual(start('text', { p_kind: 'text', p_model: undefined, p_estimated_cost: undefined }), { allowed: true });
+  assert.deepEqual(totals(store), [0, 3, 1, false]);
+  store.workerRpc('finish_openai_request', { p_id: 'first', p_outcome: 'failed' });
+  assert.deepEqual(totals(store), [0, 0, 0, false]);
+  start('crashed');
+  assert.equal(store.spendingStatus(new Date(Date.now() + 9 * 60_000)).reservedUsd, 3);
+  assert.equal(store.spendingStatus(new Date(Date.now() + 11 * 60_000)).reservedUsd, 0);
+});
+
+test('without a limit nothing is refused', t => {
+  const store = workspace(t);
+  for (let index = 0; index < 20; index++) assert.equal(store.workerRpc('enqueue_image_job_within_limit', queued(`job-${index}`, { p_estimated_cost: 500 })).created, true);
+  assert.equal(store.spendingStatus().blocked, false);
+});
+
+test('the enqueue route holds the composer price and says why an image does not fit', async t => {
+  const store = workspace(t);
+  const route = await loadRoute('api/openai-image-enqueue.ts', { 'process.env': JSON.stringify({ FAL_KEY: 'synthetic' }) });
+  store.setting('spendingLimit', { monthlyLimitUsd: 0.4 });
+  const post = async id => { const res = response();
+    await route({ method: 'POST', headers: {}, [LOCAL_AUTH]: true, body: { id, model: 'gemini-3-pro-image-preview', provider: 'fal', prompt: 'A hillside', aspectRatio: '1:1', resolution: '2K' } }, res); return res; };
+  const results = await Promise.all(['one', 'two', 'three'].map(post));
+  assert.deepEqual(results.map(res => res.statusCode).sort(), [202, 202, 402]);
+  const refused = results.find(res => res.statusCode === 402).body;
+  assert.equal(refused.code, 'SPENDING_LIMIT');
+  assert.match(refused.error, /^Monthly spending limit would be exceeded: \$0\.30 of \$0\.40 is used and this generation is estimated at \$0\.15\. \$0\.30 is held for 2 generations/);
+  assert.equal(parseErrorMessage(new Error(refused.error)).title, 'Spending Limit Reached');
 });
 
 test('a spending limit error is not reported as a provider rate limit', () => {
@@ -344,6 +429,10 @@ test('SpendingMeter notes generations counted at an estimate', async () => {
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 1 } })), /Includes 1 generation counted at an estimate\./);
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 3 } })), /Includes 3 generations counted at an estimate\./);
   assert.match(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 2 }, compact: true })), /Includes 2 estimated/);
+  const held = renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, unknownCostRequests: 0, reservedUsd: 2.7, reservedRequests: 3 } }));
+  assert.match(held, /\$2\.70 held for 3 queued or running generations\./);
+  assert.match(held, /aria-valuenow="70"/);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, limitUsd: null, unknownCostRequests: 0, reservedUsd: 2.7, reservedRequests: 3 } })), /held/);
   const over = renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, spentUsd: 12, limitUsd: 10, unknownCostRequests: 0 } }));
   assert.match(over, /aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="\$12\.00 of \$10\.00 this month"/);
   const zero = renderToStaticMarkup(React.createElement(SpendingMeter, { status: { ...base, spentUsd: 0, limitUsd: 0, unknownCostRequests: 0 } }));
@@ -363,10 +452,10 @@ test('every paid route reaches the spending check through the shared admission',
   const hosted = read('api/_lib/openaiGuard.ts');
   const admit = hosted.slice(hosted.indexOf('async function admitRequest'));
   assert.ok(admit.indexOf('requireSpendingAllowance(req, res)') > 0
-    && admit.indexOf('requireSpendingAllowance(req, res)') < admit.indexOf("rpc('start_openai_request'"), 'hosted admission checks the limit first');
+    && admit.indexOf('requireSpendingAllowance(req, res)') < admit.indexOf("'start_request_within_limit'"), 'hosted admission checks the limit first');
   const desktop = read('desktop/server/guard.mjs');
   assert.ok(desktop.indexOf('requireSpendingAllowance(req,res)') > 0
-    && desktop.indexOf('requireSpendingAllowance(req,res)') < desktop.indexOf("'start_openai_request'"), 'desktop admission checks the limit first');
+    && desktop.indexOf('requireSpendingAllowance(req,res)') < desktop.indexOf("'start_request_within_limit'"), 'desktop admission checks the limit first');
   // Queued images are admitted later by the worker, so enqueueing checks directly.
   const enqueue = read('api/openai-image-enqueue.ts');
   assert.ok(enqueue.indexOf('requireSpendingAllowance(req, res)') > enqueue.indexOf('requireUser(req'), 'enqueue checks the limit after sign-in');

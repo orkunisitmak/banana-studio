@@ -191,7 +191,7 @@ Prime liste fiyatı örnekleri:
 - **Edit (1080p’de 10 sn kaynak — 10 sn çıktı + 10 sn kaynak):** 4,48 $.
 - **Extend (1080p’de 10 sn kaynak + 5 sn yeni bölüm):** 3,08 $.
 
-Maliyet önizlemeleri yukarıdaki liste tarifesinden yerel olarak hesaplanır. fal, Prime için 2026-12-14 00:00 UTC’ye kadar geçici %50 indirim duyurmuştur; kampanya indirimleri önizlemelere yansıtılmaz, gerçek tutar iş tamamlandıktan sonra fal faturalamasından gelir. Gerekli bir süre bilinmiyorsa (Auto süre veya süresi ölçülmemiş video klibi) önizleme tahmin yürütmek yerine maliyeti boş bırakır.
+Maliyet önizlemeleri yukarıdaki liste tarifesinden yerel olarak hesaplanır. Kampanya indirimleri önizlemelere yansıtılmaz; gerçek tutar iş tamamlandıktan sonra fal faturalamasından gelir. Gerekli bir süre bilinmiyorsa (Auto süre veya süresi ölçülmemiş video klibi) önizleme tahmin yürütmek yerine maliyeti boş bırakır.
 
 #### Happy Wan prompt rehberi
 

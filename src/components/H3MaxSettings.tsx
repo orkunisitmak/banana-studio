@@ -105,7 +105,12 @@ export const H3MaxTimeControl: React.FC<{ label: string; name: string; value: nu
 export const H3MaxSettings: React.FC<{ config: GenerationConfig; onChange: React.Dispatch<React.SetStateAction<GenerationConfig>> }> = ({ config, onChange }) => {
   const { mode, options, available } = getH3MaxUIState(config);
   if (!available) return null;
-  const update = (patch: Partial<H3MaxOptions>) => onChange(current => ({ ...current, h3MaxOptions: { ...current.h3MaxOptions, ...patch }, ...(patch.promptExpansionMode ? { videoPromptExpansionMode: patch.promptExpansionMode } : {}) }));
+  const update = (patch: Partial<H3MaxOptions>) => onChange(current => {
+    // Choosing the value already in use must not rewrite the draft: that would mark a paid Enhance as stale.
+    const shown = getH3MaxUIState(current).options;
+    if ((Object.keys(patch) as (keyof H3MaxOptions)[]).every(key => patch[key] === shown[key])) return current;
+    return { ...current, h3MaxOptions: { ...current.h3MaxOptions, ...patch }, ...(patch.promptExpansionMode ? { videoPromptExpansionMode: patch.promptExpansionMode } : {}) };
+  });
   return <div role="group" aria-label="H3 Max" className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
     {['text_to_video', 'image_to_video', 'reference_to_video'].includes(mode) && <Dropdown label="H3 Max prompt expansion" value={options.promptExpansionMode} options={[{ label: 'Balanced prompt', value: 'balanced' }, { label: 'Prompt as written', value: 'disabled' }, { label: 'Quality prompt', value: 'quality' }]} onSelect={value => update({ promptExpansionMode: value })} icon={Wand2} compact />}
     {mode === 'extend_video' && <Dropdown label="Expand prompt using source video" value={options.enablePromptExpansion ? 'on' : 'off'} options={[{ label: 'Expand prompt', value: 'on' }, { label: 'Prompt as written', value: 'off' }]} onSelect={value => update({ enablePromptExpansion: value === 'on' })} icon={Wand2} compact />}

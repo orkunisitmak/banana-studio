@@ -10,24 +10,24 @@ Mac veya Windows'ta kişisel kullanım için [bağımsız uygulamayı indir](des
 
 Tarayıcıdan ortak bir alan kullanmak için [web sürümünü kur](deploy.md). Alan sahibi Google girişini, erişimi ve sunucu anahtarlarını yönetir. Masaüstü ve web galerileri ayrıdır; aralarında otomatik aktarım yoktur.
 
-## Gallery ve Create arasında geçiş yap
+## Galeriden prompt yaz
 
-Üst menüde iki görünüm var. **Gallery** sonuçlarını, klasörlerini ve aramayı; **Create** ise promptu, referansları, modeli, ayarları ve ücret tahminini içerir. Görünüm değiştirdiğinde taslağın ve galeride kaldığın yer korunur, üretim başlamaz. Bir çalışma açıkken de üst menü görünür; iki görünümden birini seçersen açık çalışma kapanır. Salt okunur galeride Create kullanılamaz.
+Galeri ve prompt kutusu aynı ekrandadır. Sonuçların, klasörlerin ve arama sayfayı kaplar; alttaki kutu promptu, referansları, modeli, ayarları ve ücret tahminini içerir, sen gezinirken yerinde kalır. Telefonda ve çok kısa pencerelerde kutu yalnız promptu ve üretim düğmesini gösterecek kadar küçülür: bütün ayarları açmak için prompta veya oka, yeniden küçültmek için galeriye dokun. Bir çalışma açıkken kutu gizlenir, taslağın korunur. Salt okunur galeride prompt kutusu yoktur.
 
 ## İlk görselini üret
 
 1. Masaüstünde **Provider keys** bölümünü aç; webde alan sahibinden servisi ayarlamasını iste.
 2. Kullanacağın rotanın anahtarını ekle. Örneğin varsayılan görsel rotaları için fal.ai anahtarı ekle.
-3. **Create** görünümünü aç, görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
+3. Galerinin altındaki prompt kutusunda görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
 4. İstediğini yaz: “Gün doğumunda bir dağ evinin sıcak tonlarda editoryal illüstrasyonu; sade şekiller, geniş kompozisyon.”
 5. Modelin desteklediği en-boy oranı, boyut, kalite ve görsel sayısını seç. Ücret tahmini yol gösterir; sabit fiyat değildir.
-6. **Generate image** düğmesine bas. İşi **Gallery** görünümünden takip et; sonucu aç veya indir.
+6. **Generate image** düğmesine bas. İşi hemen üstteki galeriden takip et; sonucu aç veya indir.
 
 Promptu kendin yazabilirsin. Enhance ve Brainstorm isteğe bağlıdır; farklı bir servis anahtarı gerektirebilir.
 
 ## Referansı kullan, istemeden edit yapma
 
-**Create** içinde **REF / Add reference images** düğmesinden veya kütüphaneden görsel ekle. Hızlı başlamak için üretim alanının çevresindeki (telefonda şerit halindeki) galeri görsellerinden birini seç; burada en fazla dört uygun görsel gösterilir. Başka bir sonucu kullanmak için galeri kartında **Use as Reference**, detaylarında **Reference** seç. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
+Prompt kutusunda **Image / Add reference images** düğmesinden veya kütüphaneden görsel ekle. Dosyaları galerinin herhangi bir yerine de bırakabilirsin. Var olan bir sonucu kullanmak için kartını prompt kutusuna sürükle ya da galeri kartında **Use as Reference**, detaylarında **Reference** seç. `@` menüsüyle amacını belirt: nesne, kişi, renk paleti veya stil örneği.
 
 Örneğin: “Yeni bir split-screen sahne oluştur. Solda `@[Reference 1]`, sağda `@[Reference 2]` içindeki kişi olsun.” Editörün sunduğu gerçek etiketleri kullan.
 
@@ -41,7 +41,9 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 ![Gerçek kapakların üzerinde Brainstorm paneli](../assets/brainstorm-real.jpg)
 
-Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, **Create** ayarlarındaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
+Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, prompt kutusundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
+
+**How to generate** bölümündeki varsayılan **1 image first** seçeneği yalnızca istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; sağlayıcının normal ücretine veya plan kotasına tabidir. Durdurursan, promptu veya ayarları değiştirirsen ya da sayfayı yenilersen kalan görseller gönderilmez. **Generate all** bütün partiyi tek seferde gönderir. Tek bir **Nano Banana 3** veya **Seedream 5.5** isteği birden fazla görsel ya da katman üretecekse bu seçenek gerekir.
 
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
@@ -93,7 +95,7 @@ Analiz, süresi bilinen, yayımlanmış ve en fazla 2,5 saatlik videoları kabul
 
 ## Video üret
 
-**Create** içinde videoya geç ve önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
+Prompt kutusunda videoya geç ve önce modeli seç; modlar, süreler, boyutlar ve gerekli girdiler değişir.
 
 | Aile | Akış |
 | --- | --- |
@@ -150,9 +152,9 @@ Galeri **Mosaic** düzeninde açılır; bu düzen önizlemelerin kenarlarını k
 
 Kırpılmamış halini görmek için görseli aç. Tekerlek/pinch ile yakınlaştır, sürükleyerek gez, çift tıklayıp sığdır. Film şeridi yakındaki çalışmaları gösterir; birine geçmek için üzerine tıkla veya metin alanı dışında sol/sağ okları kullan. Details düğmesi veya **Shift+B** ile detay panelini gizle. Mobilde sola/sağa kaydırarak gezin, görseli aşağı kaydırarak detaydan çık. Edit hareketleri alan seçimine ayrılır.
 
-Açık bir sonucu yeniden kullanmak için **Re-create** ile promptunu ve ayarlarını **Create** içine geri getir veya **Reference** ile mevcut taslağına ekle. İkisi de üretim başlatmaz. Varyasyonlar ise alternatifleri keşfetmen için yeni bir istek gönderir.
+Açık bir sonucu yeniden kullanmak için **Re-create** ile promptunu ve ayarlarını prompt kutusuna geri getir veya **Reference** ile mevcut taslağına ekle. İkisi de üretim başlatmaz. Varyasyonlar ise alternatifleri keşfetmen için yeni bir istek gönderir.
 
-Çoklu seçimle çalışmaları birlikte taşı veya indir; görsel, video veya favorilere göre filtrele. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Üst menüdeki aramayı **⌘K / Ctrl+K** ile de açabilirsin; Create içindeyken bir sonuç seçersen Gallery görünümüne dönersin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
+Çoklu seçimle çalışmaları birlikte taşı veya indir; görsel, video veya favorilere göre filtrele. Karşılaştırma penceresi seçili görselleri karşılaştırır; editlenmiş görselin **Comparison** anahtarı ayrıca kaynak/sonuç sliderını açar. Üst menüdeki aramayı **⌘K / Ctrl+K** ile de açabilirsin. Prompt ve ayarları şablon olarak, kimlik koleksiyonlarını People altında, diğer referansları ayrı kütüphanede sakla.
 
 Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sürümüne aittir. Yerel Mac klasörleri için herkese açık bağlantı oluşturulmaz.
 
@@ -160,20 +162,20 @@ Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sür�
 
 **Workspace admin → Usage** bölümünde tarih aralığı seçerek kayıtlı harcamayı kategori bazında görebilirsin. Üye satırını açarak her modelin istek sayısını ve maliyetini inceleyebilir veya üyenin galerisine gidebilirsin. **Unknown** fiyatın kaydedilmediğini, **partial** ise yalnızca bilinen tutarların toplandığını gösterir. **Provider billing** her sağlayıcının kendi rapor dönemine ait hesap toplamlarını ayrı gösterir.
 
-Giriş izinlerini **Access** bölümünden yönetebilirsin. **Settings → Usage history** üzerinden kayıtları silersen yalnızca seçtiğin dönemin değil, tüm tarihlerin kullanım kayıtları silinir. Sağlayıcının fatura geçmişi değişmez.
+Giriş izinlerini **Access** bölümünden yönetebilirsin; kendi erişimini buradan kaldıramazsın. **Settings → Usage history** üzerinden kayıtları silersen yalnızca seçtiğin dönemin değil, tüm tarihlerin kullanım kayıtları silinir. Bu işlem bütün limitler için bu ayın harcamasını da sıfırlar; limiti dolduğu için duran hesaplar yeniden üretim yapabilir. Sağlayıcının fatura geçmişi değişmez.
 
 ## Aylık harcama limiti koy
 
 Üyeler ve masaüstü kullanıcıları bu ayın tahmini harcamasını **AI settings** içinde görür (takvim ayı, UTC). Masaüstü uygulamasında aylık bütçeyi buradan belirlersin; boş bırakırsan limit olmaz. Web sürümünde yöneticiler kendi harcamalarını **Workspace admin → Settings → Monthly spending** bölümünde görür ve üyeler için varsayılan limiti buradan ayarlar. Bir hesaba ayrı limit verebilir ya da onu limitten muaf tutabilirler. Yöneticiler, kendi hesaplarına limit koymadıkça varsayılandan etkilenmez.
 
-Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kabul edilmiş işler yine tamamlanır; bu yüzden son istek harcamayı limitin biraz üzerine çıkarabilir.
+Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kuyruktaki ve süren görsel ile videolar kabul edildikleri andan itibaren, üretim kutusunda gösterilen fiyattan sayılır; aynı anda gönderilen istekler bu yüzden limiti birlikte aşamaz. İş bitince ayrılan tutarın yerine kaydedilen maliyet geçer; başarısız ya da iptal edilen iş tutarı geri verir. Bir üretim kalan tutardan pahalıysa, rakamları gösteren bir mesajla geri çevrilir.
 
-Birlikte çalıştığında **Önce 1 görsel**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. **Nano Banana 3** çoklu görsel/katman çıktılarında ve **Seedream 5.5**'in çoklu görsel veya Layerize çıktılarında doğrudan **Hepsini üret** gerekir; tek görsel çıktılı isteklerde onay adımı kullanılabilir.
+Bazı modellerin önceden belli bir fiyatı yoktur (GPT Image, token ile ücretlenen Nano Banana modelleri ve klip süresi bilinmeyen videolar). Bunlar toplam limitin altındayken başlar ve aşağıda anlatılan model ihtiyat tutarıyla sayılır; limitin biraz üzerine yalnızca sonuncusu çıkabilir. Enhance ve Brainstorm için tutar ayrılmaz, gerçek maliyetleri bitince eklenir.
 
 fal.ai bir isteğin ücretini sonuçtan sonra yayımlar; bu yüzden fal görselleri ve Seedance videoları önce maliyetsiz görünür. Sunucu gerçek ücreti birkaç dakika sonra fal faturasından okur, bulamazsa yaklaşık dört gün boyunca aralıklarla yeniden dener. Bunun için fal anahtarının fatura okuma izni olmalıdır: web kurulumunda `FAL_ADMIN_KEY` değişkenine fal'ın **BILLING** ön ayarıyla oluşturulmuş bir anahtar tanımla. Bu izin yoksa maliyetler bilinmiyor olarak kalır.
 
 Bu sorgu sonuçlanana kadar ya da sağlayıcı ücret bildirmediğinde kullanım günlüğündeki maliyet boş kalır (Nano Banana 3 çözünürlüğe bağlı token tabanlı maliyet önizlemesi gösterir ve ihtiyat tutarı 0,50 $'dır). Buna rağmen aylık harcama toplamı bunları ücretsiz saymak ya da üretimi hemen durdurmak yerine modele göre yüksek tarafta tutulan sabit bir ihtiyat tutarıyla (listede olmayan modeller için 1,00 $ varsayılanla) hesaba katar. Harcama göstergesi ve limit mesajı kaç üretimin tahmini olarak sayıldığını belirtir; bu nedenle limite biraz erken ulaşılabilir ve limiti yükseltmek yeni istekleri yeniden açar.
 
-Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. OpenAI görsel, H3 ve metin isteklerinde bu kaydı sunucu yazar. fal.ai görsel, EvoLink, Seedance ve Gemini isteklerinde ise kaydı uygulama üretimden sonra yazar; değiştirilmiş bir istemci bu kaydı atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
+Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. Kabul edilen görsel ve videoların, ayrıca metin isteklerinin kaydını sunucu yazar. Tarayıcıdaki uygulama yalnızca geri kalanları kaydeder: YouTube video analizi dahil doğrudan Google Gemini'ye gönderilen metin istekleri ve sunucunun kaydedemediği videolar. Değiştirilmiş bir istemci bunları atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
 
 Devam et: [Masaüstü](desktop.md) · [Anahtarlar](models.md) · [Web kurulumu](deploy.md) · [Geliştirme](development.md) · [Güvenlik](../../SECURITY.md)

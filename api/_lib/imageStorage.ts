@@ -36,12 +36,22 @@ export function completeGeneratedImage(bytes: Buffer, format: string): boolean {
   }
 }
 
+/** A download error hides the HTTP reply behind `originalError`: Storage answers a missing
+ * object with 404, or 400 and a JSON `statusCode` of 404. Anything else is not proof of absence. */
+export const isMissingStorageFile = async (error: StorageError & { originalError?: unknown }): Promise<boolean> => {
+  const reply = error.originalError;
+  if (!(reply instanceof Response)) return Number(error.statusCode || error.status) === 404 || /not.?found|does not exist/i.test(error.message || '');
+  if (reply.status !== 400) return reply.status === 404;
+  const body = await reply.clone().json().catch(() => null);
+  return String(body?.statusCode) === '404';
+};
+
 /** A failed upload response may hide a successful write. Only accept a complete image. */
 export const readStoredImage = async (storage: any, path: string, expectedHash?: string, strict = false) => {
   try {
     const { data, error } = await storage.download(path);
     if (error) {
-      if (Number(error.statusCode || error.status) === 404 || /not.?found|does not exist/i.test(error.message || '')) return null;
+      if (await isMissingStorageFile(error)) return null;
       throw new Error('Storage could not be checked. Try recovery again shortly.');
     }
     if (!data) return null;

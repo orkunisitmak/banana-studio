@@ -13,6 +13,9 @@ export interface SpendingStatus {
   periodStart: string;
   /** This month's generations without a recorded cost; counted in spentUsd at a conservative reserve. */
   unknownCostRequests: number;
+  /** Expected cost of queued and running generations, held against the limit until they finish. */
+  reservedUsd: number;
+  reservedRequests: number;
   blocked: boolean;
 }
 
@@ -29,20 +32,21 @@ export const normalizeSpendingStatus = (value: unknown): SpendingStatus => {
   const source = ['none', 'workspace', 'account', 'exempt', 'admin'].includes(row.source as string) ? row.source as SpendingSource : 'none';
   const limitUsd = amount(row.limitUsd), spentUsd = amount(row.spentUsd) ?? 0;
   const unknownCostRequests = Math.floor(amount(row.unknownCostRequests) ?? 0);
+  const reservedUsd = amount(row.reservedUsd) ?? 0, reservedRequests = Math.floor(amount(row.reservedRequests) ?? 0);
   return {
     userId: typeof row.userId === 'string' ? row.userId : '',
     limitUsd, spentUsd, source,
     workspaceLimitUsd: amount(row.workspaceLimitUsd),
     periodStart: typeof row.periodStart === 'string' ? row.periodStart : '',
-    unknownCostRequests,
+    unknownCostRequests, reservedUsd, reservedRequests,
     // Mirrors the server: unknown-cost rows are already included in spentUsd at a conservative reserve.
-    blocked: limitUsd != null && spentUsd >= limitUsd,
+    blocked: limitUsd != null && spentUsd + reservedUsd >= limitUsd,
   };
 };
 
 /** 0–1 share of the limit used, or null when the account is unlimited. */
-export const spendingShare = (status: Pick<SpendingStatus, 'limitUsd' | 'spentUsd'>): number | null =>
-  status.limitUsd == null ? null : status.limitUsd === 0 ? 1 : Math.min(1, status.spentUsd / status.limitUsd);
+export const spendingShare = (status: Pick<SpendingStatus, 'limitUsd' | 'spentUsd'> & Partial<Pick<SpendingStatus, 'reservedUsd'>>): number | null =>
+  status.limitUsd == null ? null : status.limitUsd === 0 ? 1 : Math.min(1, (status.spentUsd + (status.reservedUsd ?? 0)) / status.limitUsd);
 
 export const formatUsd = (value: number) => `$${value.toFixed(2)}`;
 

@@ -22,9 +22,9 @@ export const calculateOpenRouterTextCost = (usage: any, model: string = OPENROUT
 };
 
 export const openRouterErrorMessage = (status?: number): string => {
-  if (status === 401 || status === 403) return 'OpenRouter anahtarı veya model izni kontrol edilmeli. Yöneticiye başvur.';
-  if (status === 402) return 'OpenRouter kredisi yetersiz. Yönetici hesaba kredi eklemeli.';
-  if (status === 429 || status === 503) return 'Metin modeli şu anda yoğun veya istek limiti doldu. Biraz sonra yeniden dene.';
-  if (status === 400 || status === 422) return 'OpenRouter bu isteği kabul edemedi. Prompt ve referansları kontrol et.';
-  return 'Metin modeli isteği tamamlanamadı. Kayıtlı kullanım durumunu kontrol edip yeniden dene.';
+  if (status === 401 || status === 403) return 'OpenRouter refused the API key or access to this model. Contact your administrator.';
+  if (status === 402) return 'The OpenRouter account is out of credit. An administrator needs to add credit.';
+  if (status === 429 || status === 503) return 'The text model is busy or its request limit is reached. Try again shortly.';
+  if (status === 400 || status === 422) return 'OpenRouter could not accept this request. Check the prompt and the references.';
+  return 'The text model request was not completed. Check the recorded usage before trying again.';
 };

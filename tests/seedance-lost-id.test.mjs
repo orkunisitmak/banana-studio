@@ -27,7 +27,7 @@ const compiled = await build({
     b.onResolve({ filter: /providerConfiguration\.js$/ }, () => ({ path: 'admission', namespace: 'video-provider' }));
     b.onLoad({ filter: /.*/, namespace: 'video-provider' }, () => ({ contents: 'export const admitProvider=async (_req,_res,_model,provider)=>provider;export const providerKey=()=>"testing";' }));
     b.onResolve({ filter: /seedanceUsage\.js$/ }, () => ({ path: 'billing', namespace: 'seedance-billing' }));
-    b.onLoad({ filter: /.*/, namespace: 'seedance-billing' }, () => ({ contents: 'export const recordSeedanceUsage=async()=>{};export const seedanceActualCost=async()=>0.42;' }));
+    b.onLoad({ filter: /.*/, namespace: 'seedance-billing' }, () => ({ contents: 'export const recordSeedanceUsage=async()=>{};export const seedanceActualCost=async()=>0.42;export const saveSeedanceCost=async()=>{};' }));
     b.onResolve({ filter: /\/_lib\/(auth|providerTasks|imageStorage)\.js$/ }, args => ({
       path: args.path.includes('providerTasks') ? 'providerTasks' : args.path.includes('imageStorage') ? 'imageStorage' : 'auth',
       namespace: 'stub',

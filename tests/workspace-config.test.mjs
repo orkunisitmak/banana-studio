@@ -27,6 +27,7 @@ test('the browser secret guard ignores kebab-case names that contain "sk-"', () 
   assert.doesNotThrow(() => assertPublicEnvironment({ VITE_THEME: name }));
   assert.doesNotThrow(() => assertPublicEnvironment({ VITE_THEME: 'dark-sk-' + 'A'.repeat(30) }));
   assert.throws(() => assertPublicEnvironment({ VITE_THEME: ['sk', 'proj', 'A'.repeat(40)].join('-') }));
+  assert.throws(() => assertPublicEnvironment({ VITE_THEME: ['12345678-1234-4234-8234-123456789abc', '0123456789abcdef'.repeat(2)].join(':') }));
   // Other key shapes keep matching even when glued to a word character.
   assert.throws(() => assertPublicEnvironment({ VITE_THEME: 'x' + 'AIza' + 'A'.repeat(40) }));
   assert.throws(() => assertPublicEnvironment({ VITE_THEME: 'x' + 'sb_secret_' + 'A'.repeat(24) }));

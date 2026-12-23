@@ -50,6 +50,25 @@ async function checkImageLookup(sql, migration) {
  await expectLookup();
 }
 
+// Twelve real connections submit at once; only what fits may be admitted.
+async function checkConcurrentLimit(sql, connect) {
+ const actor='00000000-0000-4000-8000-000000000008',session='00000000-0000-4000-8000-0000000000a8';
+ await sql`INSERT INTO auth.users(id,email,email_confirmed_at) VALUES(${actor},'parallel@example.invalid',now())`;
+ await sql`INSERT INTO public.authorized_emails(email) VALUES('parallel@example.invalid')`;
+ await sql`INSERT INTO auth.sessions(id,user_id) VALUES(${session},${actor})`;
+ await sql`INSERT INTO public.user_spending_limits(user_id,monthly_limit_usd) VALUES(${actor},1)`;
+ const pool=connect(12);
+ try {
+  const payload={model:'seedream-5.5',provider:'fal',displayPrompt:'p',aspectRatio:'1:1',resolution:'1K'};
+  const results=await Promise.all(Array.from({length:12},(_,index)=>index%2
+   ?pool`SELECT public.enqueue_image_job_within_limit(${actor},${session},${'parallel-'+index},${pool.json(payload)},'{}',0.25,1) AS r`
+   :pool`SELECT public.start_request_within_limit(gen_random_uuid(),${actor},${session},'image',NULL,'minimax-h3',0.25,1) AS r`));
+  assert.equal(results.filter(([{r}])=>r.created===true||r.allowed===true).length,4,'Simultaneous submissions passed the monthly limit together');
+  const [{held}]=await sql`SELECT held FROM private.spending_totals(${actor})`;
+  assert.equal(Number(held),1);
+ } finally {await pool.end();}
+}
+
 const bin=process.env.PG_TEST_BIN;
 if(!bin)throw new Error('Set PG_TEST_BIN to PostgreSQL 15+ binaries (initdb, pg_ctl). This test creates an isolated temporary database and never connects to a configured workspace.');
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'banana-fresh-db-'));
@@ -67,6 +86,7 @@ try {
   if(migration==='20261209123000_image_request_lookup.sql')imageLookup=source;
  }
  await sql.unsafe(fs.readFileSync(new URL('../supabase/tests/fresh-install.sql',import.meta.url),'utf8'));
+ await checkConcurrentLimit(sql,max=>postgres({host:directory,username:'postgres',database:'postgres',max,onnotice:()=>{}}));
  await checkImageLookup(sql,imageLookup);
  console.log('Fresh schema installed and ownership, access-list, private-storage, preference and image lookup assertions passed.');
 } catch(error) {console.error('Isolated database verification failed:',error.message);process.exitCode=1;}

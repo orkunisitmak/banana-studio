@@ -38,6 +38,8 @@ interface YouTubeChannelRefProps {
   personGroups?: PersonGroupDefinition[];
   draftKey: string;
   remainingSlots: number;
+  /** Hides the open panel while Create is hidden; its running request continues. */
+  hidden?: boolean;
 }
 
 type Mode = 'input' | 'top' | 'browse' | 'video';
@@ -82,8 +84,10 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   personGroups = [],
   draftKey,
   remainingSlots,
+  hidden = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const shown = isOpen && !hidden;
   const [inputUrl, setInputUrl] = useState('');
   const [channel, setChannel] = useState<YouTubeChannel | null>(null);
   const [videos, setVideos] = useState<YouTubeVideo[]>([]);
@@ -154,7 +158,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   // Listening only to the visual viewport keeps list scrolling out of React.
   useEffect(() => {
     const overlay = overlayRef.current;
-    if (!isOpen || !overlay) return;
+    if (!shown || !overlay) return;
     const viewport = window.visualViewport;
     const fit = () => {
       if (!viewport) return;
@@ -179,14 +183,14 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
       document.body.style.overflow = overflow;
       siblings.forEach((node, i) => { node.inert = inert[i]; });
     };
-  }, [isOpen]);
+  }, [shown]);
 
   useEffect(() => {
     const panel = dropdownRef.current;
     if (!panel) return;
     if (contentRef.current) contentRef.current.scrollTop = 0;
     (panel.querySelector<HTMLElement>('[data-yt-entry]') ?? panel).focus({ preventScroll: true });
-  }, [isOpen, configured, mode, channel]);
+  }, [shown, configured, mode, channel]);
 
   const reviewing = !!preparedVideo;
   useEffect(() => {
@@ -195,7 +199,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (!isOpen || e.defaultPrevented || e.isComposing) return;
+      if (!shown || e.defaultPrevented || e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         close();
@@ -217,9 +221,9 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
     document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('keydown', handleKey, true);
-      if (isOpen) buttonRef.current?.focus({ preventScroll: true });
+      if (shown) buttonRef.current?.focus({ preventScroll: true });
     };
-  }, [isOpen]);
+  }, [shown]);
 
   const reset = (nextChannel: YouTubeChannel | null = null) => {
     listRequest.current += 1;
@@ -515,7 +519,7 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
         <span>YT</span>
       </button>
 
-      {isOpen && createPortal(
+      {shown && createPortal(
         <div
           ref={overlayRef}
           className="fixed inset-0 z-[200] flex items-center justify-center overflow-hidden overscroll-none bg-[#030817]/70 pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pt-[max(12px,env(safe-area-inset-top))]"

@@ -577,9 +577,18 @@ export const Controls: React.FC<ControlsProps> = ({
     if (studioView == null) setStandaloneMinimized(minimized);
     onStudioViewChange?.(minimized ? 'gallery' : 'create');
   };
+  const isMinimizedRef = useRef(isMinimized);
+  isMinimizedRef.current = isMinimized;
+  // Once shown, leaving Create hides the composer instead of unmounting it, so
+  // work running in its panels (YouTube analysis, Muse Brainstorm) is kept.
+  const composerMountedRef = useRef(false);
+  if (!isMinimized) composerMountedRef.current = true;
+  // A YouTube brief finished while Create was hidden opens Brainstorm on return.
+  const brainstormOnReturnRef = useRef(false);
   const lastPromptLoadRef = useRef(0);
   useLayoutEffect(() => {
     if (lastPromptLoadRef.current === promptLoadVersion) return;
+    brainstormOnReturnRef.current = false;
     if (isMinimized) { setIsMinimized(false); return; }
     const field = textareaRef.current;
     if (!field) return;
@@ -730,7 +739,11 @@ export const Controls: React.FC<ControlsProps> = ({
   useComposerPopover(isTemplateMenuOpen, templateButtonRef, templateMenuRef);
   useComposerPopover(isBrainstormPanelOpen, brainstormButtonRef, brainstormPanelRef);
   useLayoutEffect(() => {
-    if (!isMinimized) return;
+    if (!isMinimized) {
+      if (brainstormOnReturnRef.current) setIsBrainstormPanelOpen(true);
+      brainstormOnReturnRef.current = false;
+      return;
+    }
     setIsTemplateMenuOpen(false);
     setIsBrainstormPanelOpen(false);
     setIsRefGalleryOpen(false);
@@ -1841,7 +1854,8 @@ export const Controls: React.FC<ControlsProps> = ({
     setBrainstormCategory('youtube_thumbnail');
     setBrainstormError(null);
     setEnhanceError(null);
-    if (brainstormButtonRef.current) setIsBrainstormPanelOpen(true);
+    if (isMinimizedRef.current) brainstormOnReturnRef.current = true;
+    else if (brainstormButtonRef.current) setIsBrainstormPanelOpen(true);
   };
 
   const handleToggleFirstFrame = (imageId: string) => {
@@ -2708,9 +2722,7 @@ export const Controls: React.FC<ControlsProps> = ({
     mentionMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [showMentions, selectedMention, mentionState.query]);
 
-  if (isMinimized) {
-    if (studioView != null) return null;
-    return (
+  const minimizedBar = isMinimized && studioView == null && (
       <button type="button" onClick={() => setIsMinimized(false)}
         className="pr-secondary fixed bottom-4 right-4 z-[120] flex max-w-[calc(100%-2rem)] items-center gap-3 px-5 py-3 text-left text-sm">
         {activeRequests > 0 ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
@@ -2720,8 +2732,8 @@ export const Controls: React.FC<ControlsProps> = ({
         </span>
         <ChevronUp className="h-4 w-4" />
       </button>
-    );
-  }
+  );
+  if (isMinimized && !composerMountedRef.current) return minimizedBar || null;
 
   const modelInputError = routeInputError || referenceError || videoInputError || imageEditError || sunburstError || seedreamError || nanoBanana3Error || (!isVideoMode && !isBrainstormActive && !nb3PromptOptional && !config.prompt.trim() && (isSunburst || isNanoBanana3 || !config.referenceImages.length) ? 'Enter a prompt to generate an image.' : null);
   const modelInputHint = isLayerize
@@ -3069,6 +3081,7 @@ export const Controls: React.FC<ControlsProps> = ({
                   personGroups={config.personGroups}
                   draftKey={getYouTubeDraftKey(config)}
                   remainingSlots={maxReferenceImages - (config.referenceImages?.length || 0)}
+                  hidden={isMinimized}
                 />
                 )}
 
@@ -3351,7 +3364,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     document.body
                 )}
 
-                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config}
+                {isMuseVideo2 && <MuseVideo2Brainstorm promptLoadVersion={promptLoadVersion} config={config} hidden={isMinimized}
                   disabled={!modelAvailable || !textAvailable || isDraftLoading || isEnhancing || hasStaleEnhancedPrompt || readingReferences || museTextBusy}
                   onSelect={idea => {
                     if (config !== latestConfigRef.current || videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading) return;
@@ -3536,12 +3549,14 @@ export const Controls: React.FC<ControlsProps> = ({
                 </button>
   </div>);
 
-  return (
+  return (<>
+    {minimizedBar}
     <div
         ref={generationBarRef}
         className="pr-create fixed bottom-0 inset-x-0 z-[120] overflow-y-auto overscroll-contain"
         role="region"
         aria-label="Create"
+        hidden={isMinimized}
         tabIndex={-1}
         data-standalone={studioView == null || undefined}
         onDragOver={handleDragOver}
@@ -3943,5 +3958,5 @@ export const Controls: React.FC<ControlsProps> = ({
       )}
       </div>
     </div>
-  );
+  </>);
 };

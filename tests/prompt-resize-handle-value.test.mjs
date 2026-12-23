@@ -12,7 +12,7 @@ const { build } = req('esbuild');
 const seed = { name: 'seed', setup(b) {
   b.onLoad({ filter: /components[\\/]Controls\.tsx$/ }, args => {
     const src = fs.readFileSync(args.path, 'utf8');
-    const height = /(const \[promptHeight, setPromptHeight\] = useState\()\d+\)/;
+    const height = /(const \[promptHeight, setPromptHeight\] = useState<[^\r\n]*?>\()null\)/;
     assert.match(src, height, 'prompt height state not found');
     return { contents: src.replace(height, '$1globalThis.__PROMPT_HEIGHT)'), loader: 'tsx' };
   });
@@ -22,7 +22,7 @@ const out = await build({
   external: ['react', 'react-dom', 'react-dom/server', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
   loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
 });
-globalThis.window = globalThis; globalThis.innerHeight = 900; globalThis.location = { origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '', pathname: '/' };
+globalThis.window = globalThis; globalThis.innerHeight = 1000; globalThis.location = { origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '', pathname: '/' };
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }; globalThis.sessionStorage = globalThis.localStorage;
 globalThis.__BANANA_STUDIO_CONFIG__ = { mode: 'local', userId: '00000000-0000-0000-0000-000000000000', sessionId: '00000000-0000-0000-0000-000000000000' };
 globalThis.document = { body: {}, addEventListener() {}, removeEventListener() {}, querySelector: () => null };
@@ -38,7 +38,8 @@ const noop = () => {};
 const config = { prompt: '', count: 1, aspectRatio: '1:1', resolution: '1K', imageModel: 'gemini-3-pro-image-preview', referenceImages: [], referenceVideos: [], referenceAudios: [],
   mode: 'image', videoModel: 'seedance-2.5', videoOperation: 'generate', videoAspectRatio: '16:9', videoQuality: '720p', videoDuration: 5, audioEnabled: true, videoPromptExpansionMode: 'balanced' };
 
-// Render once at a prompt height, returning the props of the handle and the prompt field and recording state updates.
+// Render once at a prompt height (null until the field is resized), returning the props of the handle and the prompt field
+// and recording state updates.
 function render(height) {
   globalThis.__PROMPT_HEIGHT = height;
   const runtimes = ['react/jsx-runtime', 'react/jsx-dev-runtime'].map(name => req(name));
@@ -66,13 +67,21 @@ test('the composer prompt resize handle is a vertical slider whose value is the 
     assert.equal(handle['aria-orientation'], 'vertical');
     assert.equal(handle['aria-valuenow'], value);
     assert.equal(field.style.height, height);
-    assert.deepEqual([handle['aria-valuemin'], handle['aria-valuemax']], [field.style.minHeight, field.style.maxHeight]);
+    assert.equal(handle['aria-valuemax'], field.style.maxHeight);
   }
+});
+
+test('until it is resized, the prompt field follows its text and the slider value stays within its range', () => {
+  const { handle, field } = render(null);
+  assert.equal(field.style?.height, undefined);
+  const now = handle['aria-valuenow'];
+  assert.ok(handle['aria-valuemin'] <= now && now <= handle['aria-valuemax'], `${now} is outside the range`);
 });
 
 test('the arrow keys change the prompt height within the range the slider announces', () => {
   const press = (key, height) => {
-    const { handle, updates } = render(height);
+    const { handle, field, updates } = render(height);
+    field.ref.current = { offsetHeight: 200 };
     let prevented = false;
     handle.onKeyDown({ key, preventDefault: () => { prevented = true; } });
     assert.equal(prevented, updates.length > 0, `${key} is only taken over when it resizes`);
@@ -80,8 +89,11 @@ test('the arrow keys change the prompt height within the range the slider announ
   };
   assert.equal(press('ArrowUp', 136), 160);
   assert.equal(press('ArrowDown', 136), 112);
+  // The first step starts from the height the field has on the page.
+  assert.equal(press('ArrowUp', null), 224);
+  assert.equal(press('ArrowDown', null), 176);
   const { handle } = render(136);
   assert.equal(press('ArrowUp', 590), handle['aria-valuemax']);
-  assert.equal(press('ArrowDown', 100), handle['aria-valuemin']);
+  assert.equal(press('ArrowDown', 60), handle['aria-valuemin']);
   assert.equal(press('Tab', 136), 136);
 });

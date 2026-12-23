@@ -29,13 +29,32 @@ node scripts/sign-windows-update.mjs --generate-key C:\secure\banana-windows-upd
 
 Commit the resulting `desktop/windows/WindowsUpdatePublicKey.txt`. Builds made after that commit trust the key.
 
-For each release, sign in the folder holding the verified artifact and record, then attach the zip, `verification-windows-x64.json` and `windows-update.json` to the same release:
+For each release, put the verified zip and `verification-windows-x64.json` together in `.build` and sign from the repository root. The script writes `windows-update.json` next to them; attach all three files to the same release:
 
 ```powershell
 node scripts/sign-windows-update.mjs .build\Banana-Studio-<version>-windows-x64.zip --key C:\secure\banana-windows-update.pem
 ```
 
-Before publishing, run an actual older-to-newer update on Windows and confirm that the new version opens with the same gallery and Credential Manager keys. This update signature proves the release came from this project. It is not Authenticode: Windows may still show an unrecognized-publisher warning.
+The app only reads `releases/latest`, so the menu cannot reach a candidate that is not published yet. Before publishing, run the same install step with the candidate zip, from the repository root in PowerShell. Use a copy of an older version outside `%LOCALAPPDATA%\Banana Studio`. Open it, check its gallery and keys, then quit it before continuing:
+
+```powershell
+$app = 'C:\path\to\older\Banana Studio'
+$stage = "$env:LOCALAPPDATA\Banana Studio\updates\$([guid]::NewGuid().ToString('N'))"
+Expand-Archive .build\Banana-Studio-<version>-windows-x64.zip "$stage\payload"
+$candidate = "$stage\payload\Banana Studio\BananaStudio.exe"
+
+# 0 means the signed information is accepted.
+(Start-Process $candidate -ArgumentList '--test-update-manifest', '.build\windows-update.json', 'desktop\windows\WindowsUpdatePublicKey.txt' -Wait -PassThru).ExitCode
+
+# Replaces the older version and opens the new one. 999999 stands for the already closed app.
+Start-Process $candidate -ArgumentList '--apply-update', "`"$app`"", '999999', "`"$stage`""
+```
+
+Confirm that the new version opens from the same folder with the same gallery and Credential Manager keys. This covers the signature, the swap and the restart, but not the download. After publishing, run **File → Check for Updates…** once from an older version that has the key.
+
+Versions built before the key was tracked only open the releases page. Users install the first version with a key by hand, and the menu can install updates from the next release on.
+
+This update signature proves the release came from this project. It is not Authenticode: Windows may still show an unrecognized-publisher warning.
 
 ## macOS release procedure
 

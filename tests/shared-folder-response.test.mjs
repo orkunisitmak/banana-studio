@@ -68,3 +68,13 @@ test('invalid cloud configuration yields a sanitized temporary error', async () 
   assert.match(res.body.error, /temporarily unavailable/);
   assert.doesNotMatch(JSON.stringify(res.body), /internal setup/);
 });
+
+test('an SVG is signed as a download so opening it directly never renders it as a page', async () => {
+  const list = await view({}, () => ({
+    async rpc() { return { data: { name: 'Album', images: [{ id: 'v', storagePath: 'v.svg' }, { id: 'g', storagePath: 'g.gif' }], expiresAt: new Date(Date.now() + 30_000).toISOString() } }; },
+    storage: { from: () => ({ createSignedUrls: async paths => ({ data: paths.map(path => ({ path, signedUrl: `https://media.example/${path}?token=t` })) }) }) },
+  }));
+  assert.deepEqual(list.body.images, [
+    { id: 'v', url: 'https://media.example/v.svg?token=t&download=' }, { id: 'g', url: 'https://media.example/g.gif?token=t' },
+  ]);
+});

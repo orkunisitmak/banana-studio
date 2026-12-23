@@ -96,4 +96,8 @@ test('the arrow keys change the prompt height within the range the slider announ
   assert.equal(press('ArrowUp', 590), handle['aria-valuemax']);
   assert.equal(press('ArrowDown', 60), handle['aria-valuemin']);
   assert.equal(press('Tab', 136), 136);
+  // On a short screen the field stops growing earlier.
+  globalThis.innerHeight = 800;
+  assert.equal(press('ArrowUp', 410), 420);
+  globalThis.innerHeight = 1000;
 });

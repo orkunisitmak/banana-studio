@@ -31,7 +31,7 @@ function previousGalleryStats(folders, media, visibleIds) {
   const badges = new Map(folders.filter(folder => visibleIds.has(folder.id)).map(folder => {
     const directMediaCount = media.filter(item => item.folderId === folder.id).length;
     const directChildFolderCount = folders.filter(child => child.parentId === folder.id).length;
-    return [folder.id, { directMediaCount, directChildFolderCount, itemCount: directMediaCount + directChildFolderCount }];
+    return [folder.id, { directMediaCount, directChildFolderCount }];
   }));
   return { costs: totals, badges };
 }

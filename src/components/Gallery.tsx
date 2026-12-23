@@ -44,7 +44,7 @@ import { getGenerationsInProgressLabel } from '../lib/gallery/generationLabel';
 import { collectBatchDownload, describeBatchDownloadFailure } from '../lib/gallery/batchDownload';
 import { buildBatchManifest, loadManifestMedia } from '../lib/gallery/batchManifest';
 import { useMountedRef } from './useMountedRef';
-import { FolderPreview } from './FolderPreview';
+import { FolderCard } from './FolderCard';
 import { buildFolderPreviewIndex } from './folderPreviews';
 import { describeBatchDelete } from '../lib/gallery/deleteConfirmation';
 import { groupBrainstormImages } from './galleryOrdering';
@@ -2707,8 +2707,7 @@ export const Gallery: React.FC<GalleryProps> = ({
             const dropItemCount = isDropTarget && activeDrag?.type === 'image'
               ? getMediaIdsForMove(activeDrag.ids, folder.id, images).length
               : 0;
-            const childFolderCount = folderStats.get(folder.id)?.directChildFolderCount || 0;
-            const folderItemCount = folderStats.get(folder.id)?.itemCount || 0;
+            const stats = folderStats.get(folder.id);
             return (
               <div
                 key={folder.id}
@@ -2723,16 +2722,11 @@ export const Gallery: React.FC<GalleryProps> = ({
                 tabIndex={isRenaming ? undefined : 0}
                 aria-label={isRenaming ? undefined : `Open folder ${folder.name}`}
                 onKeyDown={isRenaming ? undefined : e => handleCardActivationKey(e, () => onFolderSelect(folder.id))}
-                className={`pr-panel pr-gallery-folder group relative min-w-0 overflow-hidden ${isDropTarget ? 'ring-2 ring-royal-300' : ''}`}
+                data-drop={isDropTarget || undefined}
+                className="pr-panel pr-gallery-folder"
               >
-                {isDropTarget && (
-                  <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-royal-950/90 p-3 text-center text-sm font-medium text-royal-100">
-                    {activeDrag?.type === 'image' ? `Move ${dropItemCount} item${dropItemCount === 1 ? '' : 's'} here` : 'Move here'}
-                  </div>
-                )}
-                <FolderPreview key={`${galleryOwner?.user_id || 'self'}:${folder.id}`} media={folderPreviews.get(folder.id) || []} />
                 {isRenaming ? (
-                  <div className="relative z-30 flex h-full flex-col justify-center gap-2 bg-[var(--pr-panel)] p-4" onClick={e => e.stopPropagation()}>
+                  <div className="flex h-full flex-col justify-center gap-2 p-4" onClick={e => e.stopPropagation()}>
                     <div className="flex items-center gap-2 text-sm font-medium text-royal-200"><Pencil className="h-4 w-4" />Rename folder</div>
                     <input
                       autoFocus
@@ -2752,21 +2746,22 @@ export const Gallery: React.FC<GalleryProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="relative z-10 flex h-full flex-col justify-between gap-5 p-4 sm:p-5">
-                      <FolderIcon className="h-8 w-8 fill-royal-500/25 text-royal-300" />
-                      <div className="min-w-0">
-                        <span title={folder.name} className="pr-title block truncate text-lg text-white">{folder.name}</span>
-                        <div className={`mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium ${folderPreviews.get(folder.id)?.length ? 'pr-[44%]' : ''}`}>
-                          <span className="pr-chip px-2 py-1">{folderItemCount} item{folderItemCount === 1 ? '' : 's'}</span>
-                          {childFolderCount > 0 && <span className="pr-chip px-2 py-1">{childFolderCount} folder{childFolderCount === 1 ? '' : 's'}</span>}
-                          {(folderStats.get(folder.id)?.totalCost || 0) > 0 && (
-                            <span className="rounded-full border border-emerald-400/15 bg-emerald-500/[0.08] px-2 py-0.5 text-emerald-400/90">~${(folderStats.get(folder.id)?.totalCost || 0).toFixed(2)}</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    <FolderCard
+                      key={`${galleryOwner?.user_id || 'self'}:${folder.id}`}
+                      name={folder.name}
+                      media={folderPreviews.get(folder.id) || []}
+                      mediaCount={stats?.directMediaCount || 0}
+                      childFolderCount={stats?.directChildFolderCount || 0}
+                      cost={stats?.totalCost || 0}
+                      dropLabel={!isDropTarget ? undefined
+                        : activeDrag?.type === 'image' ? `Move ${getCountLabel(dropItemCount, 'item', 'items')} here` : 'Move here'}
+                    />
 
-                    {!isReadOnly && <div className="pr-folder-actions absolute right-3 top-3 z-20 flex gap-1">
+                    {!isReadOnly && <button type="button" className="pr-tile-button pr-folder-more" aria-label={`Show actions for ${folder.name}`}
+                      onClick={event => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); }}>
+                      <MoreHorizontal className="h-5 w-5" />
+                    </button>}
+                    {!isReadOnly && <div className="pr-folder-actions">
                       {!isLocalWorkspace() && <button onClick={event => { event.stopPropagation(); setSharingFolder(folder); }} title="Share folder with URL" aria-label={`Share ${folder.name} with URL`}
                         className="pr-tile-button"><ShareLink className="h-4 w-4" /></button>}
                       <button

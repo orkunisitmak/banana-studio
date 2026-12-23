@@ -30,17 +30,9 @@
 }
 .pr-gallery-body .pr-empty-art::after { background: linear-gradient(140deg, #4968a6, #172748); transform: rotate(9deg); }
 
-.pr-gallery-folders {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 252px), 1fr));
-  gap: var(--pr-gap);
-  margin-bottom: var(--pr-gap);
-}
-.pr-gallery-folders:empty { display: none; }
-.pr-gallery-folder { min-height: 158px; }
-.pr-gallery-folder[role="button"], .pr-tile[role="button"] { cursor: pointer; }
-.pr-gallery-folder, .pr-tile { scroll-margin-block: calc(var(--pr-head) + 12px) 24px; }
-.pr-gallery-folder:focus-visible, .pr-tile:focus-visible { outline: 3px solid var(--pr-focus); outline-offset: 2px; }
+.pr-tile[role="button"] { cursor: pointer; }
+.pr-tile { scroll-margin-block: calc(var(--pr-head) + 12px) 24px; }
+.pr-tile:focus-visible { outline: 3px solid var(--pr-focus); outline-offset: 2px; }
 
 /* Ten cells per composition. Auto-placement follows DOM order, including
    pending jobs and partial pages. Row sizes do not depend on image metadata. */
@@ -228,12 +220,10 @@
 
 @media (hover: hover) and (pointer: fine) {
   .pr-tile-more { display: none; }
-  .pr-tile:not(:hover, :focus-within) .pr-tile-heart[aria-pressed="false"],
-  .pr-gallery-folder:not(:hover, :focus-within) .pr-folder-actions { opacity: 0; pointer-events: none; }
+  .pr-tile:not(:hover, :focus-within) .pr-tile-heart[aria-pressed="false"] { opacity: 0; pointer-events: none; }
   .pr-tile:hover .pr-tile-tray { visibility: visible; opacity: 1; }
   .pr-tile:hover .pr-tile-actions button { pointer-events: auto; }
   .pr-tile:hover:has(> .pr-tile-tray) .pr-tile-caption { opacity: 0; }
-  .pr-gallery-folder[role="button"]:hover { border-color: var(--pr-focus); }
 }
 @media (hover: none), (pointer: coarse) {
   .pr-tile:not([data-hero]):has(> .pr-tile-more) .pr-tile-caption { padding-right: 48px; padding-bottom: 14px; }

@@ -1,8 +1,6 @@
 export interface GalleryFolderStats {
   directMediaCount: number;
   directChildFolderCount: number;
-  /** The existing badge counts direct media and direct subfolders. */
-  itemCount: number;
   /** Direct media costs plus every descendant folder's media costs. */
   totalCost: number;
 }
@@ -21,16 +19,16 @@ export function buildGalleryFolderStats<Media extends { folderId?: string | null
   const byId = new Map(folders.map(folder => [folder.id, folder]));
   const stats = new Map<string, GalleryFolderStats>();
   for (const id of byId.keys()) stats.set(id, {
-    directMediaCount: 0, directChildFolderCount: 0, itemCount: 0, totalCost: 0,
+    directMediaCount: 0, directChildFolderCount: 0, totalCost: 0,
   });
   for (const folder of byId.values()) {
     const parent = folder.parentId ? stats.get(folder.parentId) : undefined;
-    if (parent) { parent.directChildFolderCount++; parent.itemCount++; }
+    if (parent) parent.directChildFolderCount++;
   }
   for (const item of media) {
     const target = item.folderId ? stats.get(item.folderId) : undefined;
     if (!target) continue;
-    target.directMediaCount++; target.itemCount++;
+    target.directMediaCount++;
     target.totalCost += costPerMedia(item);
   }
 

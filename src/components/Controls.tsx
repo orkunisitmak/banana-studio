@@ -407,8 +407,8 @@ const keepComposerMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
 };
 
 const openTileOnKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-  // Ctrl/Cmd combinations belong to the composer shortcuts, which skip events that were already handled.
-  if ((event.key !== 'Enter' && event.key !== ' ') || event.metaKey || event.ctrlKey) return;
+  // Ctrl/Cmd+Enter belongs to the composer, whose shortcuts skip events that were already handled.
+  if ((event.key !== 'Enter' && event.key !== ' ') || event.altKey || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   if (!event.repeat) event.currentTarget.click();
 };

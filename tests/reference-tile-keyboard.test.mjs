@@ -96,13 +96,13 @@ test('Enter and Space on a focused tile open its actions; a held key and other k
   }
 });
 
-test('Ctrl/Cmd+Enter on a focused tile is left to the composer, which generates', () => {
+test('a focused tile leaves combinations with Ctrl, Cmd or Alt alone, so the composer can generate on Ctrl/Cmd+Enter', () => {
   // The composer's own handler skips events that are already prevented.
-  for (const [config, title, kind] of tiles) for (const modifier of ['ctrlKey', 'metaKey']) {
+  for (const [config, title, kind] of tiles) for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) for (const key of ['Enter', ' ']) {
     const { updates, tile } = render(config);
-    const event = keydown('Enter', { [modifier]: true, currentTarget: { click: () => assert.fail(`${kind} tile opened its actions`) } });
+    const event = keydown(key, { [modifier]: true, currentTarget: { click: () => assert.fail(`${kind} tile opened its actions`) } });
     tile(title).onKeyDown(event);
-    assert.equal(event.defaultPrevented, false, `${kind} tile took ${modifier} + Enter`);
+    assert.equal(event.defaultPrevented, false, `${kind} tile took ${modifier} + ${JSON.stringify(key)}`);
     assert.deepEqual(updates, []);
   }
 });

@@ -43,6 +43,8 @@ Saved **People** entries group identity photos of the same person. Multiple phot
 
 For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the prompt box. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
 
+Under **How to generate**, **1 image first** (the default) generates only the first requested image and waits for your approval in the gallery before sending the rest. That image counts toward the total and uses the provider's normal price or plan quota. If you stop, change the prompt or settings, or reload the page, the remaining images are not sent. **Generate all** sends the whole batch at once; it is required when one **Nano Banana 3** or **Seedream 5.5** request makes several images or layers.
+
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
 For text models and provider routing, open the account menu. Hosted admins choose **Workspace admin → AI settings**. Members and desktop users choose **AI settings** directly.
@@ -160,7 +162,7 @@ Public folder links and multi-user administration belong to the hosted web works
 
 In **Workspace admin → Usage**, choose a date range to see logged spend by category. Expand a member to see requests and costs by model or open their gallery. **Unknown** means no price was logged; **partial** totals include only the known charges. **Provider billing** shows separate account totals for each provider’s own reporting period.
 
-Manage sign-in under **Access**. **Settings → Usage history** clears app logs for all dates, not just the selected period. It does not reset provider billing.
+Manage sign-in under **Access**; you cannot remove your own access there. **Settings → Usage history** clears app logs for all dates, not just the selected period. This also resets this month's spending for every limit, so accounts stopped by their limit can generate again. It does not reset provider billing.
 
 ## Set a monthly spending limit
 
@@ -172,6 +174,6 @@ fal.ai publishes a request's charge after the result, so its images and Seedance
 
 A generation has no recorded cost while that lookup is pending, or when its provider reports none (Nano Banana 3 displays resolution-based token cost previews and uses a $0.50 fallback reserve when billing is omitted). Its usage log keeps an empty cost, but the monthly spending total counts each one at a conservative per-model reserve (erring on the high side, with a $1.00 fallback for unlisted models) rather than treating it as free or pausing immediately. The spending meter and the limit-reached message note how many generations were counted at an estimate, so the limit may be reached slightly early and raising it resumes new requests.
 
-The limit is a guardrail for normal use, not a hard billing cap. It is checked on the server before every paid request, but it adds up Banana Studio's own usage records. For OpenAI image, H3 and text requests the server writes that record. For fal.ai images, EvoLink, Seedance and Gemini the app writes it after the generation, so a modified client could leave it out. Your provider bills separately, and its invoice can differ from these estimates.
+The limit is a guardrail for normal use, not a hard billing cap. It is checked on the server before every paid request, but it adds up Banana Studio's own usage records. The server writes the record for accepted images and videos and for text requests. The app in the browser records only what remains: text sent directly to Google Gemini, including YouTube footage analysis, and a video whose server record could not be saved. A modified client could leave those out. Your provider bills separately, and its invoice can differ from these estimates.
 
 Next: [Desktop](desktop.md) · [Keys](models.md) · [Web deployment](deploy.md) · [Development](development.md) · [Security](../../SECURITY.md)

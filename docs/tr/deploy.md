@@ -1,6 +1,6 @@
 # Kendi web çalışma alanını kur
 
-[Ana sayfa](../../README.md#self-hosting) · [English](../en/deploy.md) · [Anahtarlar](models.md) · [Geliştirici rehberi](development.md)
+[Ana sayfa](README.md#web-kurulumu) · [English](../en/deploy.md) · [Anahtarlar](models.md) · [Geliştirici rehberi](development.md)
 
 Bu rehber, kendi web adresinde **yeni ve boş bir Banana Studio** kurar. Windows, Mac, telefon ve tabletten kullanılabilir. Proje sahibinin galerisine bağlanmaz; başka birinin hesabını, medyasını veya API anahtarını kopyalamaz.
 
@@ -72,7 +72,7 @@ Ortam değişkeni, Vercel'in uygulamaya verdiği isimli bir ayardır. Kurulum ek
 | `OPENAI_API_KEY` | OpenAI anahtarı | Sunburst görselleri, GPT-6.3 Astra ve GPT-6.2 Sol için doğrudan rota |
 | `OPENROUTER_API_KEY` | OpenRouter anahtarı | Desteklenen görsel, yaratıcı metin ve Seedance modları için alternatif |
 | `ANTHROPIC_API_KEY` | Anthropic anahtarı | Claude Opus 5.5 için doğrudan rota |
-| `GEMINI_API_KEY` | Google Gemini anahtarı | YouTube görüntülerini okumak için gerekli; Nano görselleri ve Gemini 4 Hydrogen için doğrudan rota |
+| `GEMINI_API_KEY` | Google Gemini anahtarı | YouTube görüntülerini okumak için gerekli; Nano görselleri, Gemini 4 Hydrogen ve Gemini 4 Neon için doğrudan rota |
 | `YOUTUBE_API_KEY` | YouTube Data API v3 etkin Google Cloud projesinin anahtarı | YouTube araması için |
 
 Supabase Connect penceresi ve **Settings → API Keys** bölümünden bilgileri al. Server secret/service-role anahtarı yalnızca sunucuda kalır. Uygulama arayüze yalnızca proje adresi ve publishable anahtarını verir. [Supabase anahtar türleri](https://supabase.com/docs/guides/getting-started/api-keys).

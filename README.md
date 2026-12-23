@@ -26,7 +26,7 @@ The app is free under the [MIT license](LICENSE). AI providers bill their API us
 
 Turn one brief into **multiple distinct concepts**, then generate multiple images per concept. Choose **Simple** for general ideas or **YouTube** for cover concepts. Idea count and images per idea are separate controls: five ideas × four images produces twenty results.
 
-**Önce 1 görsel** generates the first requested image and waits for approval in the gallery before submitting the rest. That image counts toward the total and uses the selected provider's normal fee or plan quota; Brainstorm text usage is separate. Stop or change the prompt/settings to discard the unsubmitted remainder. Reloading also discards that pending approval. Choose **Hepsini üret** to submit the whole batch as before. Multi-image or layer/vector outputs on Nano Banana 3 and Seedream require that full-batch mode; single-output requests can use the approval step.
+**1 image first** generates the first requested image and waits for approval in the gallery before submitting the rest. That image counts toward the total and uses the selected provider's normal fee or plan quota; Brainstorm text usage is separate. Stop or change the prompt/settings to discard the unsubmitted remainder. Reloading also discards that pending approval. Choose **Generate all** to submit the whole batch at once. Multi-image or layer/vector outputs on Nano Banana 3 and Seedream require that full-batch mode; single-output requests can use the approval step.
 
 Brainstorm uses your brief, selected People and the roles of your references. For YouTube covers it directs the model to use readable composition, camera-facing people and different wardrobe plans across ideas, unless your brief specifies a fixed outfit. Your own creative instructions remain part of the request.
 
@@ -107,9 +107,9 @@ H3 Max on fal.ai adds Extend, Lip Sync and Recast to text/image/reference genera
 
 | Your device | Available today | Start here |
 | --- | --- | --- |
-| Mac with Apple Silicon | Standalone app, macOS 13.5+ | [Download](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-macos-arm64.zip) · [Installation guide](docs/en/desktop.md) |
-| Mac with Intel | Standalone app, macOS 13.5+ | [Download](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-macos-x64.zip) · [Installation guide](docs/en/desktop.md) |
-| Windows 10/11, 64-bit Intel/AMD | Standalone portable app | [Download](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-windows-x64.zip) · [Installation guide](docs/en/desktop.md#windows-download-and-open) |
+| Mac with Apple Silicon | Standalone app, macOS 13.5+ | [Latest release](https://github.com/orkunisitmak/banana-studio/releases/latest), file ending in `macos-arm64.zip` · [Installation guide](docs/en/desktop.md) |
+| Mac with Intel | Standalone app, macOS 13.5+ | [Latest release](https://github.com/orkunisitmak/banana-studio/releases/latest), file ending in `macos-x64.zip` · [Installation guide](docs/en/desktop.md) |
+| Windows 10/11, 64-bit Intel/AMD | Standalone portable app | [Latest release](https://github.com/orkunisitmak/banana-studio/releases/latest), file ending in `windows-x64.zip` · [Installation guide](docs/en/desktop.md#windows-download-and-open) |
 | Other computers, phones and tablets | Web version in a browser | Open a deployed workspace; its owner manages access and provider keys. |
 
 **Desktop quick start:** download → unzip → open (Mac: move to Applications first) → **Provider keys** → add the key for your model → generate. Both standalone apps need **no Supabase, Vercel, Google sign-in or separate Node installation**. The gallery stays on your computer. API keys stay in macOS Keychain or Windows Credential Manager. Keep the app open while jobs run; minimizing is fine. [First-open permissions, updates and backups →](docs/en/desktop.md)

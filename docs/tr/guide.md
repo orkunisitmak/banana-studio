@@ -43,6 +43,8 @@ Referans eklemek **yeni görsel üretimi** başlatır. Korumalı alan düzenleme
 
 Görsel üretiminde **Brainstorm** içinde genel fikirler için **Simple**, kapaklar için **YouTube** seç. Fikir sayısı, prompt kutusundaki görsel sayısından ayrıdır. Örneğin beş fikir ve fikir başına dört görsel, yirmi sonuç üretir. Referans rolü özeti kimlik fotoğraflarını gruplar; aynı kişiye ait altı fotoğraf hâlâ tek kişiyi temsil eder. [Muse Video 2](#muse-video-2) ise toplu video üretmek yerine seçmen için üç metin fikri sunar.
 
+**How to generate** bölümündeki varsayılan **1 image first** seçeneği yalnızca istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; sağlayıcının normal ücretine veya plan kotasına tabidir. Durdurursan, promptu veya ayarları değiştirirsen ya da sayfayı yenilersen kalan görseller gönderilmez. **Generate all** bütün partiyi tek seferde gönderir. Tek bir **Nano Banana 3** veya **Seedream 5.5** isteği birden fazla görsel ya da katman üretecekse bu seçenek gerekir.
+
 Farklı konseptlerden oluşan bir seri yerine mevcut fikrini geliştirmek istediğinde **Enhance** kullan. Seçili üretim modeline uygun talimat hazırlar; göndermeden önce metni kontrol edip düzenleyebilirsin. **Revert**, hazırlama öncesindeki taslağı geri getirir.
 
 Metin modeli ve sağlayıcı ayarları için hesap menüsünü aç. Web sürümünde yöneticiysen **Workspace admin → AI settings** yolunu izle. Üyeysen veya masaüstü uygulamasını kullanıyorsan doğrudan **AI settings** seçeneğine tıkla.
@@ -160,7 +162,7 @@ Herkese açık klasör bağlantıları ve çok kullanıcılı yönetim web sür�
 
 **Workspace admin → Usage** bölümünde tarih aralığı seçerek kayıtlı harcamayı kategori bazında görebilirsin. Üye satırını açarak her modelin istek sayısını ve maliyetini inceleyebilir veya üyenin galerisine gidebilirsin. **Unknown** fiyatın kaydedilmediğini, **partial** ise yalnızca bilinen tutarların toplandığını gösterir. **Provider billing** her sağlayıcının kendi rapor dönemine ait hesap toplamlarını ayrı gösterir.
 
-Giriş izinlerini **Access** bölümünden yönetebilirsin. **Settings → Usage history** üzerinden kayıtları silersen yalnızca seçtiğin dönemin değil, tüm tarihlerin kullanım kayıtları silinir. Sağlayıcının fatura geçmişi değişmez.
+Giriş izinlerini **Access** bölümünden yönetebilirsin; kendi erişimini buradan kaldıramazsın. **Settings → Usage history** üzerinden kayıtları silersen yalnızca seçtiğin dönemin değil, tüm tarihlerin kullanım kayıtları silinir. Bu işlem bütün limitler için bu ayın harcamasını da sıfırlar; limiti dolduğu için duran hesaplar yeniden üretim yapabilir. Sağlayıcının fatura geçmişi değişmez.
 
 ## Aylık harcama limiti koy
 
@@ -168,12 +170,10 @@ Giriş izinlerini **Access** bölümünden yönetebilirsin. **Settings → Usage
 
 Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kabul edilmiş işler yine tamamlanır; bu yüzden son istek harcamayı limitin biraz üzerine çıkarabilir.
 
-Birlikte çalıştığında **Önce 1 görsel**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. **Nano Banana 3** çoklu görsel/katman çıktılarında ve **Seedream 5.5**'in çoklu görsel veya Layerize çıktılarında doğrudan **Hepsini üret** gerekir; tek görsel çıktılı isteklerde onay adımı kullanılabilir.
-
 fal.ai bir isteğin ücretini sonuçtan sonra yayımlar; bu yüzden fal görselleri ve Seedance videoları önce maliyetsiz görünür. Sunucu gerçek ücreti birkaç dakika sonra fal faturasından okur, bulamazsa yaklaşık dört gün boyunca aralıklarla yeniden dener. Bunun için fal anahtarının fatura okuma izni olmalıdır: web kurulumunda `FAL_ADMIN_KEY` değişkenine fal'ın **BILLING** ön ayarıyla oluşturulmuş bir anahtar tanımla. Bu izin yoksa maliyetler bilinmiyor olarak kalır.
 
 Bu sorgu sonuçlanana kadar ya da sağlayıcı ücret bildirmediğinde kullanım günlüğündeki maliyet boş kalır (Nano Banana 3 çözünürlüğe bağlı token tabanlı maliyet önizlemesi gösterir ve ihtiyat tutarı 0,50 $'dır). Buna rağmen aylık harcama toplamı bunları ücretsiz saymak ya da üretimi hemen durdurmak yerine modele göre yüksek tarafta tutulan sabit bir ihtiyat tutarıyla (listede olmayan modeller için 1,00 $ varsayılanla) hesaba katar. Harcama göstergesi ve limit mesajı kaç üretimin tahmini olarak sayıldığını belirtir; bu nedenle limite biraz erken ulaşılabilir ve limiti yükseltmek yeni istekleri yeniden açar.
 
-Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. OpenAI görsel, H3 ve metin isteklerinde bu kaydı sunucu yazar. fal.ai görsel, EvoLink, Seedance ve Gemini isteklerinde ise kaydı uygulama üretimden sonra yazar; değiştirilmiş bir istemci bu kaydı atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
+Limit, olağan kullanım için bir korumadır; kesin bir fatura tavanı değildir. Her ücretli istekten önce sunucuda denetlenir, ancak Banana Studio'nun kendi kullanım kayıtlarını toplar. Kabul edilen görsel ve videoların, ayrıca metin isteklerinin kaydını sunucu yazar. Tarayıcıdaki uygulama yalnızca geri kalanları kaydeder: YouTube video analizi dahil doğrudan Google Gemini'ye gönderilen metin istekleri ve sunucunun kaydedemediği videolar. Değiştirilmiş bir istemci bunları atlayabilir. Sağlayıcın ayrıca faturalandırır ve faturası bu tahminlerden farklı olabilir.
 
 Devam et: [Masaüstü](desktop.md) · [Anahtarlar](models.md) · [Web kurulumu](deploy.md) · [Geliştirme](development.md) · [Güvenlik](../../SECURITY.md)

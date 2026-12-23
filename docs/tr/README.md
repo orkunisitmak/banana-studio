@@ -24,7 +24,7 @@ Uygulama [MIT lisansıyla](../../LICENSE) ücretsizdir. Yapay zekâ servisleri A
 
 Tek brief'ten **birbirinden farklı fikirler**, her fikir için de birden fazla görsel oluştur. Genel fikirler için **Simple**, kapak konseptleri için **YouTube** modunu seç. Fikir sayısı ve fikir başına görsel sayısı ayrıdır: beş fikir × dört görsel, yirmi sonuç üretir.
 
-**Önce 1 görsel**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; seçili sağlayıcının normal ücretine veya plan kotasına tabidir. Brainstorm metin kullanımı ayrıca ücretlendirilir. Durdurmak, prompt/ayar değiştirmek veya sayfayı yenilemek henüz gönderilmemiş kalanları iptal eder. Önceki gibi bütün partiyi göndermek için **Hepsini üret** seçeneğini kullan. Nano Banana 3 veya Seedream’ın çoklu görsel ya da katman çıktıları bu toplu modu gerektirir; tek çıktılı isteklerde onay adımı kullanılabilir.
+**1 image first**, istenen ilk görseli üretir ve kalanları göndermeden önce galeride onayını bekler. Bu görsel toplam adede dahildir; seçili sağlayıcının normal ücretine veya plan kotasına tabidir. Brainstorm metin kullanımı ayrıca ücretlendirilir. Durdurmak, prompt/ayar değiştirmek veya sayfayı yenilemek henüz gönderilmemiş kalanları iptal eder. Bütün partiyi tek seferde göndermek için **Generate all** seçeneğini kullan. Nano Banana 3 veya Seedream’ın çoklu görsel ya da katman çıktıları bu toplu modu gerektirir; tek çıktılı isteklerde onay adımı kullanılabilir.
 
 Brainstorm; brief'ini, seçtiğin People kayıtlarını ve referansların rollerini kullanır. YouTube kapaklarında okunabilir kompozisyon, kameraya bakan kişiler ve brief'te sabit kıyafet istemediysen fikirler arasında farklı kombinler için talimat verir. Kendi yaratıcı yönlendirmelerin de isteğin parçasıdır.
 
@@ -105,9 +105,9 @@ fal.ai üzerindeki H3 Max, metin/görsel/referanstan üretimin yanında Extend, 
 
 | Cihazın | Bugün sunulan sürüm | Buradan başla |
 | --- | --- | --- |
-| Apple Silicon işlemcili Mac | Bağımsız uygulama, macOS 13.5+ | [İndir](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-macos-arm64.zip) · [Kurulum rehberi](desktop.md) |
-| Intel işlemcili Mac | Bağımsız uygulama, macOS 13.5+ | [İndir](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-macos-x64.zip) · [Kurulum rehberi](desktop.md) |
-| Windows 10/11, 64-bit Intel/AMD | Bağımsız taşınabilir uygulama | [İndir](https://github.com/orkunisitmak/banana-studio/releases/download/v0.1.2/Banana-Studio-0.1.2-windows-x64.zip) · [Kurulum rehberi](desktop.md#windows-indir-ve-aç) |
+| Apple Silicon işlemcili Mac | Bağımsız uygulama, macOS 13.5+ | [Son sürüm](https://github.com/orkunisitmak/banana-studio/releases/latest), adı `macos-arm64.zip` ile biten dosya · [Kurulum rehberi](desktop.md) |
+| Intel işlemcili Mac | Bağımsız uygulama, macOS 13.5+ | [Son sürüm](https://github.com/orkunisitmak/banana-studio/releases/latest), adı `macos-x64.zip` ile biten dosya · [Kurulum rehberi](desktop.md) |
+| Windows 10/11, 64-bit Intel/AMD | Bağımsız taşınabilir uygulama | [Son sürüm](https://github.com/orkunisitmak/banana-studio/releases/latest), adı `windows-x64.zip` ile biten dosya · [Kurulum rehberi](desktop.md#windows-indir-ve-aç) |
 | Diğer bilgisayarlar, telefon ve tablet | Tarayıcı üzerinden web sürümü | Kurulmuş web adresini aç; erişimi ve servis anahtarlarını web alanının sahibi yönetir. |
 
 **Masaüstünde hızlı başlangıç:** indir → zip'i ayıkla → aç (Mac'te önce Uygulamalar'a taşı) → **Provider keys** → modelin anahtarını gir → üret. Bağımsız uygulamada **Supabase, Vercel, Google ile giriş veya ayrıca Node kurulumu gerekmez**. Galeri bilgisayarında; anahtarlar Mac'te Anahtar Zinciri'nde, Windows'ta Credential Manager'da tutulur. Üretim sürerken uygulamayı açık tut; pencereyi küçültebilirsin. [İlk açılış izinleri, güncelleme ve yedekleme →](desktop.md)
@@ -124,7 +124,7 @@ YouTube araması `YOUTUBE_API_KEY` gerektirir. Görüntüleri okumak için yarat
 
 Ortak arayüz **React + TypeScript + Vite** ile hazırlanır. Mac kabuğu **AppKit + WKWebView** kullanır; kendi **Node.js** sunucusunu taşır, verileri **SQLite + yerel dosyalara**, anahtarları **Anahtar Zinciri'ne** kaydeder, **Sparkle** ile güncellenir. Windows kabuğu **WinForms + WebView2**, aynı Node/SQLite çalışma alanı ve **Windows Credential Manager** kullanır. Web sürümü **Vercel Functions / Queues / Cron** ve **Supabase Postgres / Auth / özel Storage** kullanır; Google ile giriş yapılır.
 
-İşlemde kullanılan prompt ve referanslar ilgili sağlayıcıya gönderilir. Masaüstü ve web galerileri ayrıdır; Masaüstü uygulamaları otomatik bulut senkronizasyonu yapmaz. [Veri sınırları](../../SECURITY.md) · [Mimari ve geliştirici kurulumu](development.md) · [Yayın prosedürü](../RELEASING.md)
+İşlemde kullanılan prompt ve referanslar ilgili sağlayıcıya gönderilir. Masaüstü ve web galerileri ayrıdır; masaüstü uygulamaları otomatik bulut senkronizasyonu yapmaz. [Veri sınırları](../../SECURITY.md) · [Mimari ve geliştirici kurulumu](development.md) · [Yayın prosedürü](../RELEASING.md)
 
 <a id="web-kurulumu"></a>
 

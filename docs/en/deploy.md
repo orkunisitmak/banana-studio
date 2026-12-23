@@ -72,7 +72,7 @@ An environment variable is a named setting supplied to the application by Vercel
 | `OPENAI_API_KEY` | OpenAI key | Direct route for Sunburst images, GPT-6.3 Astra and GPT-6.2 Sol |
 | `OPENROUTER_API_KEY` | OpenRouter key | Alternative for supported images, creative text and Seedance modes |
 | `ANTHROPIC_API_KEY` | Anthropic key | Direct route for Claude Opus 5.5 |
-| `GEMINI_API_KEY` | Google Gemini key | Required for YouTube footage; direct route for Nano images and Gemini 4 Hydrogen |
+| `GEMINI_API_KEY` | Google Gemini key | Required for YouTube footage; direct route for Nano images, Gemini 4 Hydrogen and Gemini 4 Neon |
 | `YOUTUBE_API_KEY` | Key from a Google Cloud project with YouTube Data API v3 enabled | For YouTube lookup |
 
 The Supabase Connect dialog and **Settings → API Keys** provide the project credentials. Keep the backend secret/service-role credential server-only. The app deliberately returns only the project origin and publishable key to its frontend. See [Supabase key types](https://supabase.com/docs/guides/getting-started/api-keys).

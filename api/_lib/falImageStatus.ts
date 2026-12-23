@@ -3,6 +3,7 @@ import { isSeedreamEndpoint, type SeedreamResult } from '../../src/lib/images/se
 import { archiveSeedreamResult, readArchivedSeedreamResult, SeedreamArchiveRejected } from './seedreamResultStorage.js';
 import { isNanoBanana3Endpoint, type NanoBanana3Result } from '../../src/lib/images/nanoBanana3.js';
 import { archiveNanoBanana3Result, NanoBanana3ArchiveRejected, readArchivedNanoBanana3Result } from './nanoBanana3ResultStorage.js';
+import { clearFailedTaskCost } from './taskUsage.js';
 
 const FAL_QUEUE_BASE = 'https://queue.fal.run';
 /**
@@ -73,6 +74,11 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
   const isSeedream = isSeedreamEndpoint(endpoint);
   const isNb3 = isNanoBanana3Endpoint(endpoint);
   const archiveDb = (isSeedream || isNb3) ? db : null;
+  // Only for an outcome fal itself reports. A finished result we could not keep (`rejected`) stays billed.
+  const failed = async (cancelled: boolean, error: string) => {
+    if (archiveDb) await clearFailedTaskCost(archiveDb, owner, 'fal:' + requestId);
+    return report(200, { status: cancelled ? 'CANCELLED' : 'FAILED', error, progress: 0 });
+  };
   if (archiveDb) {
     if (isSeedream) {
       const archived = await readArchivedSeedreamResult(archiveDb,owner,requestId,endpoint);
@@ -114,10 +120,7 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
   // fal status values observed: IN_QUEUE | IN_PROGRESS | COMPLETED | ERROR
   if (falStatus === 'COMPLETED') {
     if (statusData?.error || statusData?.error_type) {
-      return report(200, {
-        status: statusData.error_type === 'client_cancelled' ? 'CANCELLED' : 'FAILED',
-        error: extractFalErrorMessage(statusData.error || statusData.error_type), progress: 0,
-      });
+      return failed(statusData.error_type === 'client_cancelled', extractFalErrorMessage(statusData.error || statusData.error_type));
     }
     const resultRes = await fetch(
     `${FAL_QUEUE_BASE}/${queueBase}/requests/${encodeURIComponent(requestId)}`,
@@ -137,7 +140,7 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
       // Legacy image tasks treated missing handles as terminal. An archived
       // lookup failure isn't evidence of the outcome of its accepted job.
       if (resultRes.status === 422 || resultRes.status === 499 || (!archiveDb && [400,404].includes(resultRes.status))) {
-        return report(200, { status: resultRes.status === 499 ? 'CANCELLED' : 'FAILED', error: msg, progress: 0 });
+        return failed(resultRes.status === 499, msg);
       }
       return report(resultRes.status, { error: msg });
     }
@@ -170,9 +173,7 @@ export async function readFalImageStatus(endpoint:string, requestId:string, apiK
     statusData?.error_message ?? statusData?.detail ?? statusData?.message ?? statusData,
     falStatus === 'CANCELLED' ? 'Generation was cancelled' : 'Generation failed',
     );
-    return report(200, {
-      status: falStatus === 'CANCELLED' ? 'CANCELLED' : 'FAILED', error: errMsg, progress: 0,
-    });
+    return failed(falStatus === 'CANCELLED', errMsg);
   }
 
   if (falStatus !== 'IN_QUEUE' && falStatus !== 'IN_PROGRESS') {

@@ -5,6 +5,7 @@ import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
 import { GeneratedMedia, Template, Folder, SavedReferenceImage, SavedPerson, SavedPersonSummary, ReferenceVideo, ReferenceAudio, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, HAPPY_WAN_MODEL, VideoModelId, VideoOperation, VideoQuality, estimateVideoCost, normalizeYouTubeSource } from '../types';
 import { isAuthSessionMissingError } from '@supabase/supabase-js';
 import { supabase, getCurrentUserId, SUPABASE_URL } from './authService';
+import { encodeCanvasImage } from './imageCompression';
 import { retryTransientRead } from '../lib/shared/transientRead';
 import { signMediaUrl } from '../lib/references/mediaAccess';
 import { Upload } from 'tus-js-client';
@@ -53,11 +54,21 @@ const cacheConnections = new Set<IDBDatabase>();
 // One shared connection per account database. Opening a new connection for every
 // read left each one open until sign-out, so batch reads piled up connections.
 const sharedConnections = new WeakMap<IDBFactory, Map<string, Promise<IDBDatabase>>>();
-const localMediaObjectUrls = new Set<string>();
-const createLocalMediaObjectUrl = (blob: Blob): string => {
-  const url = URL.createObjectURL(blob);
-  localMediaObjectUrls.add(url);
-  return url;
+// An item's pixels never change under its ID, so every gallery refresh reuses one object URL.
+const localMediaObjectUrls = new Map<string, string>();
+const getLocalMediaUrl = async (key: string, source: string): Promise<string> => {
+  if (!source.startsWith('data:')) return source;
+  const version = mediaSessionVersion;
+  if (!localMediaObjectUrls.has(key)) {
+    try {
+      const blob = await (await fetch(source)).blob();
+      if (version !== mediaSessionVersion) return source;
+      if (!localMediaObjectUrls.has(key)) localMediaObjectUrls.set(key, URL.createObjectURL(blob));
+    } catch (error) {
+      console.error('Failed to convert base64 to blob url', error);
+    }
+  }
+  return localMediaObjectUrls.get(key) ?? source;
 };
 
 const getStorageReferenceUrl = (path: string): string =>
@@ -78,7 +89,7 @@ const resetMediaSession = (userId: string | null) => {
   pendingGalleryLinks.clear();
   pendingProviderLinks.clear();
   completedVideoTransfers.clear();
-  for (const url of localMediaObjectUrls) URL.revokeObjectURL(url);
+  for (const url of localMediaObjectUrls.values()) URL.revokeObjectURL(url);
   localMediaObjectUrls.clear();
 };
 
@@ -521,6 +532,7 @@ export const refreshMediaAccessUrl = async (url: string, forProvider = true): Pr
 
 interface GalleryMediaRow {
   id?: string;
+  created_at?: number;
   type?: string;
   url?: string | null;
   storage_path?: string | null;
@@ -790,9 +802,8 @@ export const compressImage = (dataUrl: string, maxWidth = 1024, quality = 0.85):
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      // Return as JPEG for smaller size
-      const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-      resolve(compressedDataUrl);
+      const { data, mimeType } = encodeCanvasImage(canvas, quality);
+      resolve(`data:${mimeType};base64,${data}`);
     };
     img.onerror = (e) => reject(e);
     img.src = dataUrl;
@@ -813,6 +824,10 @@ const openDB = async (expectedUserId?: string | null, expectedVersion?: number):
   if (supabase && !userId) throw new Error('Not authenticated');
   if ((expectedUserId !== undefined && userId !== expectedUserId)
     || (expectedVersion !== undefined && expectedVersion !== mediaSessionVersion)) throw new Error('Media session changed');
+  return openUserDatabase(userId);
+};
+
+const openUserDatabase = (userId: string | null): Promise<IDBDatabase> => {
   const scopedName = `${DB_NAME}:${userId || 'offline'}`;
   const factory = indexedDB;
   let shared = sharedConnections.get(factory);
@@ -1025,63 +1040,36 @@ const hydrateLocalMedia = async (media: GeneratedMedia, viewer: string | null) =
   media.referenceAudios = media.referenceAudios?.map(ref => ({ ...ref, url: resolveMediaReference(ref.url) || '' }));
 };
 
+const readStoredKeys = (db: IDBDatabase): Promise<string[]> => new Promise((resolve, reject) => {
+  const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
+  req.onsuccess = () => resolve(req.result as string[]);
+  req.onerror = () => reject(req.error);
+});
+
+const readStoredMedia = (db: IDBDatabase, key: string): Promise<GeneratedMedia | undefined> => new Promise((resolve, reject) => {
+  const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+  req.onsuccess = () => resolve(req.result as GeneratedMedia | undefined);
+  req.onerror = () => reject(req.error);
+});
+
 const readImagesFromIndexedDb = async (viewer: string | null): Promise<GeneratedMedia[]> => {
   const version = mediaSessionVersion;
   try {
     const db = await openDB(viewer, version);
-    const keys = await new Promise<string[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAllKeys();
-      req.onsuccess = () => resolve(req.result as string[]);
-      req.onerror = () => reject(req.error);
-    });
-
     const images: GeneratedMedia[] = [];
-    for (const key of keys) {
-      const media = await new Promise<GeneratedMedia | null>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(key);
-        req.onsuccess = () => resolve(req.result as GeneratedMedia);
-        req.onerror = () => reject(req.error);
-      });
-      
+    for (const key of await readStoredKeys(db)) {
+      const media = await readStoredMedia(db, key);
       if (version !== mediaSessionVersion) return [];
       if (media && isLocalOnlyMedia(media)) {
         await hydrateLocalMedia(media, viewer);
         if (version !== mediaSessionVersion) return [];
         // Convert large base64 URLs to Blob URLs to save massive amounts of JS heap memory
-        if (media.url && media.url.startsWith('data:')) {
-          try {
-            const res = await fetch(media.url);
-            const blob = await res.blob();
-            if (version !== mediaSessionVersion) return [];
-            media.url = createLocalMediaObjectUrl(blob);
-          } catch (e) {
-            console.error("Failed to convert base64 to blob url", e);
-          }
+        media.url = await getLocalMediaUrl(`${media.id}/original`, media.url);
+        if (media.thumbnailUrl) media.thumbnailUrl = await getLocalMediaUrl(`${media.id}/thumbnail`, media.thumbnailUrl);
+        for (const [index, ref] of (media.referenceImages || []).entries()) {
+          if (ref.data) ref.data = await getLocalMediaUrl(`${media.id}/reference/${index}`, ref.data);
         }
-        if (media.thumbnailUrl && media.thumbnailUrl.startsWith('data:')) {
-          try {
-            const res = await fetch(media.thumbnailUrl);
-            const blob = await res.blob();
-            if (version !== mediaSessionVersion) return [];
-            media.thumbnailUrl = createLocalMediaObjectUrl(blob);
-          } catch (e) {
-            console.error("Failed to convert base64 to blob url", e);
-          }
-        }
-        if (media.referenceImages) {
-          for (const ref of media.referenceImages) {
-            if (ref.data && ref.data.startsWith('data:')) {
-               try {
-                 const res = await fetch(ref.data);
-                 const blob = await res.blob();
-                 if (version !== mediaSessionVersion) return [];
-                 ref.data = createLocalMediaObjectUrl(blob);
-               } catch (e) {}
-            }
-          }
-        }
+        if (version !== mediaSessionVersion) return [];
         if (media.videoModel === HAPPY_WAN_MODEL) {
           const tier = resolveHappyWanTier(media.happyWanOptions, media.falEndpoint);
           if (media.happyWanOptions?.tier != null || tier === 'prime') {
@@ -1156,21 +1144,22 @@ const clearImagesFromIndexedDb = async (viewer: string | null, version: number):
 
 type GenerationRowsProgressHandler = (page: GalleryMediaRow[], allRows: GalleryMediaRow[]) => Promise<void>;
 
+// The API reads commas, dots and parentheses in an unquoted value as filter syntax.
+const quoteFilterValue = (value: string): string => `"${value.replace(/[\\"]/g, '\\$&')}"`;
+
 const selectPagedGenerationRows = async (
   userId: string | null,
   columns: string,
   onProgress?: GenerationRowsProgressHandler,
 ): Promise<{ data: any[] | null; error: any }> => {
   const rows: GalleryMediaRow[] = [];
-  let from = 0;
+  let last: GalleryMediaRow | undefined;
 
   while (true) {
     // Match the gallery's initial 48-card window so first paint does not wait
     // for the user's entire generation history. Subsequent pages stay large to
     // finish the background hydration with fewer Supabase round trips.
-    const pageSize = from === 0
-      ? INITIAL_GENERATIONS_PAGE_SIZE
-      : BACKGROUND_GENERATIONS_PAGE_SIZE;
+    const pageSize = last ? BACKGROUND_GENERATIONS_PAGE_SIZE : INITIAL_GENERATIONS_PAGE_SIZE;
     let query = supabase
       .from('generations')
       .select<string, GalleryMediaRow>(columns)
@@ -1178,22 +1167,29 @@ const selectPagedGenerationRows = async (
       // Stable page boundaries when a batch shares the same creation time.
       // Gallery applies the brainstorm's numeric slot order after filtering.
       .order('id', { ascending: true })
-      .range(from, from + pageSize - 1);
+      .limit(pageSize);
 
     if (userId) {
       query = query.eq('user_id', userId);
     }
+    // Continue below the last row read. An offset would skip one older row for
+    // every row deleted since the previous page.
+    if (last) {
+      query = query.lte('created_at', last.created_at)
+        .or(`created_at.lt.${last.created_at},id.gt.${quoteFilterValue(last.id!)}`);
+    }
 
     const { data, error } = await query;
     if (error) return { data: null, error };
+    // Data API max_rows may be lower than our requested page size.
+    // Only an empty page proves exhaustion.
     if (!data || data.length === 0) break;
 
+    const next = data[data.length - 1];
+    if (next.id === last?.id) return { data: null, error: new Error('Gallery pages could not be fully loaded.') };
+    last = next;
     rows.push(...data);
     await onProgress?.(data, rows);
-
-    // Data API max_rows may be lower than our requested page size.
-    // Only an empty page proves exhaustion; advance by rows actually received.
-    from += data.length;
   }
 
   return { data: rows, error: null };
@@ -1361,13 +1357,25 @@ export const saveImage = async (media: GeneratedMedia, expectedUserId?: string):
       // already inserted a pending row via createPendingImage update the
       // existing row instead of failing on PK conflict.
       await assertSameUser();
+      const completedRow = {
+        ...generationInsertWithPaths,
+        image_model: media.imageModel || DEFAULT_IMAGE_MODEL,
+        status: 'completed',
+      };
       let { error: dbError } = await supabase
         .from('generations')
-        .upsert({
-          ...generationInsertWithPaths,
-          image_model: media.imageModel || DEFAULT_IMAGE_MODEL,
-          status: 'completed',
-        } as any, { onConflict: 'id' });
+        .upsert(completedRow as any, { onConflict: 'id' });
+
+      // The folder can be deleted in another tab before this save lands. Keep
+      // the image at the top level instead of stranding it in this browser.
+      if (dbError?.code === '23503' && media.folderId) {
+        media = { ...media, folderId: null };
+        await assertSameUser();
+        const unfiled = await supabase
+          .from('generations')
+          .upsert({ ...completedRow, folder_id: null } as any, { onConflict: 'id' });
+        dbError = unfiled.error;
+      }
 
       if (dbError && dbError.code === '42703') {
         const fallback = await supabase
@@ -2367,23 +2375,12 @@ export const syncLocalImages = async (): Promise<void> => {
   try {
     const operationUserId = await bindMediaSession();
     if (!operationUserId) return;
-    const db = await openDB(operationUserId);
-    const keys = await new Promise<string[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAllKeys();
-      req.onsuccess = () => resolve(req.result as string[]);
-      req.onerror = () => reject(req.error);
-    });
-
-    for (const key of keys) {
-      const media = await new Promise<GeneratedMedia | null>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(key);
-        req.onsuccess = () => resolve(req.result as GeneratedMedia);
-        req.onerror = () => reject(req.error);
-      });
-      
-      if (media && media.syncStatus === 'local-only') {
+    const version = mediaSessionVersion;
+    const db = await openDB(operationUserId, version);
+    for (const key of await readStoredKeys(db)) {
+      const media = await readStoredMedia(db, key);
+      if (version !== mediaSessionVersion) return;
+      if (media && media.syncStatus === 'local-only' && !getPendingDeletions(operationUserId).has(media.id)) {
         console.log(`Syncing local-only image ${media.id} to Supabase...`);
         try {
           await saveImage(media, operationUserId);
@@ -2396,6 +2393,20 @@ export const syncLocalImages = async (): Promise<void> => {
   } catch (e) {
     console.error("Error during background sync:", e);
   }
+};
+
+/** How many images exist only in this browser. The session lookup needs the
+ * network, so the caller names the signed-in user and this also works offline. */
+export const countLocalOnlyImages = async (userId: string): Promise<number> => {
+  const db = await openUserDatabase(userId);
+  const deleted = getPendingDeletions(userId);
+  let count = 0;
+  for (const key of await readStoredKeys(db)) {
+    if (deleted.has(key)) continue;
+    const media = await readStoredMedia(db, key);
+    if (media && isLocalOnlyMedia(media)) count++;
+  }
+  return count;
 };
 
 // --- Folder Methods ---
@@ -2477,6 +2488,24 @@ export interface DeleteFolderResult {
   mediaIds: string[];
 }
 
+// The API cuts a long answer at its row cap without an error, so follow the IDs until a page is empty.
+const readAllById = async <T extends { id: string }>(
+  readPage: (after: string | null) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  failure: string,
+): Promise<T[]> => {
+  const rows: T[] = [];
+  let after: string | null = null;
+  while (true) {
+    const { data, error } = await readPage(after);
+    if (error) throw new Error(`${failure}: ${error.message}`);
+    if (!data?.length) return rows;
+    const next = data[data.length - 1].id;
+    if (next === after) throw new Error(`${failure}: the list is incomplete.`);
+    rows.push(...data);
+    after = next;
+  }
+};
+
 /** Folder media rows that a failed delete left in place; they still exist. */
 export class FolderDeleteError extends Error {
   constructor(message: string, readonly keptMediaIds: string[]) { super(message); }
@@ -2515,15 +2544,11 @@ export const deleteFolder = async (folderId: string, onMediaIds?: (ids: string[]
   }
 
   if (supabase && userId) {
-    const { data: cloudFolders, error: folderReadError } = await supabase
-      .from('folders')
-      .select('id, parent_id')
-      .eq('user_id', userId);
-    if (folderReadError) throw new Error(`Folder tree could not be read: ${folderReadError.message}`);
-    folderRelations.push(...(cloudFolders || []).map((folder: any) => ({
-      id: folder.id,
-      parentId: folder.parent_id || null,
-    })));
+    const cloudFolders = await readAllById(after => {
+      const query = supabase.from('folders').select('id, parent_id').eq('user_id', userId).order('id', { ascending: true }).limit(500);
+      return after ? query.gt('id', after) : query;
+    }, 'Folder tree could not be read');
+    folderRelations.push(...cloudFolders.map(folder => ({ id: folder.id, parentId: folder.parent_id || null })));
   }
 
   const folderIds = new Set<string>([folderId]);
@@ -2555,14 +2580,14 @@ export const deleteFolder = async (folderId: string, onMediaIds?: (ids: string[]
 
   if (supabase && userId) {
     for (const ids of chunk(Array.from(folderIds))) {
-      const { data: rows, error: mediaReadError } = await supabase
-        .from('generations')
-        .select('id, type, url, storage_path, thumbnail_path, thumbnail_url, metadata')
-        .eq('user_id', userId)
-        .in('folder_id', ids);
-      if (mediaReadError) throw new Error(`Folder contents could not be read: ${mediaReadError.message}`);
+      const rows = await readAllById(after => {
+        const query = supabase.from('generations')
+          .select('id, type, url, storage_path, thumbnail_path, thumbnail_url, metadata')
+          .eq('user_id', userId).in('folder_id', ids).order('id', { ascending: true }).limit(500);
+        return after ? query.gt('id', after) : query;
+      }, 'Folder contents could not be read');
 
-      for (const row of rows || []) {
+      for (const row of rows) {
         mediaIds.add(row.id);
         const originalPath = row.storage_path
           || extractStoragePathFromUrl(row.url)
@@ -3107,14 +3132,20 @@ export const getSavedPeopleCovers = (people: SavedPersonSummary[], signal?: Abor
       if (cached?.updatedAt === person.updatedAt) covers[person.id] = cached.cover;
       else missing.push(person.id);
     }
-    if (!missing.length) return covers;
-    const data = await readSavedLibraryPages<any>(offset => supabase.from('saved_people').select('id,updated_at,cover:photos->0')
-      .or(`user_id.eq.${userId},is_shared.eq.true`).is('deleted_at', null).in('id', missing)
-      .order('id', { ascending: true }).range(offset, offset + 249).abortSignal(deadline), userId, 'Saved people photos could not be loaded.', deadline);
-    for (const row of (data || []) as any[]) {
-      if (typeof row.cover?.data !== 'string') continue;
-      savedPersonCovers.set(`${userId}:${row.id}`, { updatedAt: row.updated_at, cover: row.cover.data });
-      covers[row.id] = row.cover.data;
+    // Keep each ID filter within the request URL limit, and cache nothing until every group is read.
+    type CoverRow = { id: string; updated_at: number; cover: unknown };
+    const rows: CoverRow[] = [];
+    for (let start = 0; start < missing.length; start += 100) {
+      const ids = missing.slice(start, start + 100);
+      rows.push(...await readSavedLibraryPages<CoverRow>(offset => supabase.from('saved_people').select('id,updated_at,cover:photos->0')
+        .or(`user_id.eq.${userId},is_shared.eq.true`).is('deleted_at', null).in('id', ids)
+        .order('id', { ascending: true }).range(offset, offset + 249).abortSignal(deadline), userId, 'Saved people photos could not be loaded.', deadline));
+    }
+    for (const row of rows) {
+      const cover = row.cover && typeof row.cover === 'object' && 'data' in row.cover ? row.cover.data : undefined;
+      if (typeof cover !== 'string') continue;
+      savedPersonCovers.set(`${userId}:${row.id}`, { updatedAt: row.updated_at, cover });
+      covers[row.id] = cover;
     }
     return covers;
   });
@@ -3167,6 +3198,11 @@ export const savePerson = async (person: SavedPerson, isNew = false): Promise<Sa
     ? supabase.from('saved_people').insert({ ...row, id: person.id, user_id: userId, created_at: person.createdAt })
     : supabase.from('saved_people').update(row).eq('id', person.id).eq('user_id', userId).eq('updated_at', person.updatedAt);
   const { data, error } = await query.select('*').single();
+  if (isNew && error?.code === '23505') {
+    // An earlier try reached the server but its answer was lost. Finish it as an edit of that row.
+    const { data: existing } = await supabase.from('saved_people').select('updated_at').eq('id', person.id).eq('user_id', userId).maybeSingle();
+    if (existing) return savePerson({ ...person, photos, updatedAt: existing.updated_at });
+  }
   if (error || !data) throw new Error(isNew ? 'Person could not be saved. Your changes are still here; please retry.' : 'Person could not be updated. Reopen it to check for changes from another tab.');
   await requirePeopleSession(userId);
   const saved = savedPersonFromRow(data, userId);

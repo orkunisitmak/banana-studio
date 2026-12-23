@@ -16,7 +16,7 @@ import { getImageOutputRatio, getImageResolutionLabel, hasImageSizeMismatch, REC
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import JSZip from 'jszip';
 import { isMobilePhotoDevice, preparePhotosForSharing, sharePreparedPhotos } from '../services/photoShareService';
-import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, LayoutGrid, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
+import { Link as ShareLink, Camera, Download, X, ZoomIn, ImagePlus, Grid3X3, Sparkles, Info, Copy, Check, Trash2, Image as ImageIcon, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, RefreshCw, FolderPlus, Folder as FolderIcon, FolderOpen, ArrowLeft, MoreVertical, MousePointer2, Scan, Ratio, Layers, Pencil, Heart, MoreHorizontal, AlertCircle, Shuffle, Bell, CheckCircle, AlertTriangle, Loader2, Play, Pause, Video, Film, Clock, Volume2, VolumeX, CircleQuestionMark, ShieldCheck, Maximize2, Rewind, FastForward, Minus, Plus, Search, PanelRightClose, PanelRightOpen, Settings, KeyRound, LogOut } from 'lucide-react';
 import { SpendingMeter } from './SpendingLimitSettings';
 import type { SpendingStatus } from '../services/spendingService';
 import { postNativeAction } from '../../desktop/shared/nativeBridge';
@@ -30,6 +30,7 @@ import { useSavedImageEditSource } from './useSavedImageEditSource';
 import { ImageEditDetails, PromptPreparationDetails } from './GenerationDetails';
 import { getRecordedEditSourceReference, getRecordedGenerationTime } from './recordedGenerationDetails';
 import { useGalleryMediaDetails } from './useGalleryMediaDetails';
+import { useSteadyLink } from './useSteadyLink';
 import { DetailImage } from './GalleryDetailImage';
 import { DetailPrompt, MediaTones } from './GalleryDetailParts';
 import { readReferencePrompt } from '../lib/references/dynamicReferences';
@@ -44,7 +45,7 @@ import { getGenerationsInProgressLabel } from '../lib/gallery/generationLabel';
 import { collectBatchDownload, describeBatchDownloadFailure } from '../lib/gallery/batchDownload';
 import { buildBatchManifest, loadManifestMedia } from '../lib/gallery/batchManifest';
 import { useMountedRef } from './useMountedRef';
-import { FolderPreview } from './FolderPreview';
+import { FolderCard } from './FolderCard';
 import { buildFolderPreviewIndex } from './folderPreviews';
 import { describeBatchDelete } from '../lib/gallery/deleteConfirmation';
 import { groupBrainstormImages } from './galleryOrdering';
@@ -97,8 +98,8 @@ const formatPlaybackTime = (seconds: number): string => {
 };
 
 interface GalleryProps {
-  studioView?: 'gallery' | 'create';
-  onStudioViewChange?: (view: 'gallery' | 'create') => void;
+  onOpenComposer?: () => void;
+  onViewerOpenChange?: (open: boolean) => void;
   images: GeneratedMedia[];
   currentFolderId: string | null;
   onFolderSelect: (id: string | null) => void;
@@ -153,18 +154,13 @@ interface LazyImageProps {
 
 const LazyImage: React.FC<LazyImageProps> = ({ src, thumbSrc, alt, fit, onError, onLoadedDimensions }) => {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [hasError, setHasError] = useState(false);
-  const [currentSrc, setCurrentSrc] = useState(thumbSrc || src);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const link = useSteadyLink(thumbSrc && !thumbFailed ? thumbSrc : src, isVisible);
   // A new original URL must not hide a thumbnail the browser will not load again.
-  const isLoaded = loadedSrc === currentSrc;
+  const isLoaded = loadedSrc === link.url;
   const imgRef = useRef<HTMLDivElement>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
-  const [isVisible, setIsVisible] = useState(false);
-
-  useEffect(() => {
-    setCurrentSrc(thumbSrc || src);
-    setHasError(false);
-  }, [src, thumbSrc]);
 
   useEffect(() => {
     if (!imgRef.current) return;
@@ -189,22 +185,11 @@ const LazyImage: React.FC<LazyImageProps> = ({ src, thumbSrc, alt, fit, onError,
   }, []);
 
   const handleError = () => {
-    if (currentSrc !== src && thumbSrc) {
-      // If thumbnail failed, try original
-      setCurrentSrc(src);
-    } else {
-      setHasError(true);
-      onError?.();
-    }
+    if (link.replaceFailed()) return;
+    // If thumbnail failed, try original
+    if (thumbSrc && thumbSrc !== src && !thumbFailed) setThumbFailed(true);
+    else onError?.();
   };
-
-  if (hasError) {
-    return (
-      <div ref={imgRef} className="absolute inset-0 grid place-items-center">
-        <AlertCircle className="h-8 w-8 text-royal-300" />
-      </div>
-    );
-  }
 
   return (
     <div ref={imgRef} className="absolute inset-0">
@@ -213,12 +198,12 @@ const LazyImage: React.FC<LazyImageProps> = ({ src, thumbSrc, alt, fit, onError,
       )}
       {isVisible && (
         <img
-          src={currentSrc}
+          src={link.url}
           alt={alt}
           draggable={false}
           className={`h-full w-full motion-safe:transition-opacity ${fit === 'cover' ? 'object-cover' : 'object-contain'} ${isLoaded ? 'opacity-100' : 'opacity-0'}`}
           onLoad={(event) => {
-            setLoadedSrc(currentSrc);
+            setLoadedSrc(link.url);
             onLoadedDimensions?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
           }}
           onError={handleError}
@@ -244,27 +229,26 @@ const LazyVideoPreview: React.FC<{
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [shouldLoad, setShouldLoad] = useState(false);
+  const videoLink = useSteadyLink(src, shouldLoad);
+  const posterLink = useSteadyLink(poster || '', shouldLoad);
   const [posterState, setPosterState] = useState<'missing' | 'loading' | 'ready' | 'failed'>(
     poster ? 'loading' : 'missing'
   );
   const [videoFrameReady, setVideoFrameReady] = useState(false);
 
-  useEffect(() => {
-    setPosterState(poster ? 'loading' : 'missing');
-    setVideoFrameReady(false);
-    setMeasuredDuration(undefined);
-  }, [poster, src]);
+  useEffect(() => { setPosterState(posterLink.url ? 'loading' : 'missing'); }, [posterLink.url]);
+  useEffect(() => { setMeasuredDuration(undefined); }, [videoLink.url]);
+  useEffect(() => { setVideoFrameReady(false); }, [videoLink.url, shouldLoad]);
 
   useEffect(() => {
     const element = containerRef.current;
-    if (!element || shouldLoad) return;
+    if (!element) return;
 
+    // Release the file only well past the point where it loads, so a small scroll back does not download it again.
+    // Margins apply to the scrolling element itself; the page around it never scrolls.
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        setShouldLoad(true);
-        observer.disconnect();
-      }
-    }, { rootMargin: '350px' });
+      if (entries[entries.length - 1].isIntersecting !== shouldLoad) setShouldLoad(!shouldLoad);
+    }, { root: element.closest('.pr-gallery-scroll'), rootMargin: shouldLoad ? '1400px' : '350px' });
 
     observer.observe(element);
     return () => observer.disconnect();
@@ -319,7 +303,7 @@ const LazyVideoPreview: React.FC<{
       video.removeEventListener('loadeddata', prepareFirstFrame);
       if (seekHandler) video.removeEventListener('seeked', seekHandler);
     };
-  }, [shouldLoad, src]);
+  }, [shouldLoad, videoLink.url]);
 
   return (
     <div ref={containerRef} className="absolute inset-0">
@@ -331,7 +315,7 @@ const LazyVideoPreview: React.FC<{
         <>
           <video
             ref={videoRef}
-            src={getVideoPreviewSrc(src)}
+            src={getVideoPreviewSrc(videoLink.url)}
             draggable={false}
             muted
             preload="auto"
@@ -341,11 +325,11 @@ const LazyVideoPreview: React.FC<{
               if (Number.isFinite(video.duration) && video.duration > 0) setMeasuredDuration(video.duration);
               onLoadedMetadata?.(video);
             }}
-            onError={onError}
+            onError={() => { if (!videoLink.replaceFailed()) onError?.(); }}
           />
-          {poster && posterState !== 'failed' && (
+          {posterLink.url && posterState !== 'failed' && (
             <img
-              src={poster}
+              src={posterLink.url}
               alt=""
               draggable={false}
               className={`absolute inset-0 h-full w-full ${objectFit} motion-safe:transition-opacity duration-200 ${
@@ -354,7 +338,7 @@ const LazyVideoPreview: React.FC<{
               loading="lazy"
               decoding="async"
               onLoad={() => setPosterState('ready')}
-              onError={() => setPosterState('failed')}
+              onError={() => { if (!posterLink.replaceFailed()) setPosterState('failed'); }}
             />
           )}
           {!videoFrameReady && posterState !== 'ready' && (
@@ -388,6 +372,8 @@ const CustomVideoPlayer: React.FC<{
   const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const controlsHideTimerRef = useRef<number | null>(null);
   const captureOperationRef = useRef(0);
+  const link = useSteadyLink(src);
+  const resumeRef = useRef<{ time: number; playing: boolean } | null>(null);
 
   useEffect(() => {
     captureOperationRef.current += 1;
@@ -399,7 +385,7 @@ const CustomVideoPlayer: React.FC<{
     setIsCapturingFrame(false);
     setCaptureError(null);
     setCaptureNotice(null);
-  }, [src]);
+  }, [link.url]);
 
   const clearControlsHideTimer = () => {
     if (controlsHideTimerRef.current !== null) {
@@ -507,12 +493,12 @@ const CustomVideoPlayer: React.FC<{
       try {
         frame = captureVideoFrame(video);
       } catch (failure) {
-        const source = video.currentSrc || video.src;
-        if (!(failure instanceof FrameCaptureError) || failure.code !== 'tainted-video' || !source) throw failure;
+        if (!(failure instanceof FrameCaptureError) || failure.code !== 'tainted-video') throw failure;
         // Cross-origin media taints the visible player's canvas even when the
         // server allows CORS. Retry on a separate CORS-annotated element so
-        // the visible player keeps its non-CORS fetch mode.
-        frame = await captureFrameFromUrl(source, video.currentTime);
+        // the visible player keeps its non-CORS fetch mode. The player may
+        // still use an older link, so this read takes the newest one.
+        frame = await captureFrameFromUrl(src, video.currentTime);
       }
       const filename = buildFrameFilename(sourceVideoId, frame.timestamp);
       await onCaptureFrame({ ...frame, filename, sourceVideoId, folderId });
@@ -575,7 +561,7 @@ const CustomVideoPlayer: React.FC<{
     const handlePlayerKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches('input, textarea, select, button, [role="button"], [contenteditable="true"]')) return;
-      if (target?.closest('[role="dialog"]')) return;
+      if (target?.closest('[role="dialog"]') || containerRef.current?.closest('[inert]')) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
 
       const key = event.key.toLowerCase();
@@ -635,7 +621,7 @@ const CustomVideoPlayer: React.FC<{
     >
       <video
         ref={videoRef}
-        src={getVideoPreviewSrc(src)}
+        src={getVideoPreviewSrc(link.url)}
         controls={useNativeControls}
         playsInline
         preload="auto"
@@ -644,9 +630,15 @@ const CustomVideoPlayer: React.FC<{
           if (!useNativeControls) void togglePlayback();
         }}
         aria-label="Video"
-        onLoadedMetadata={(event) => {
-          setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0);
-          setCurrentTime(event.currentTarget.currentTime);
+        onLoadedMetadata={({ currentTarget: video }) => {
+          const resume = resumeRef.current;
+          resumeRef.current = null;
+          if (resume) {
+            video.currentTime = resume.time;
+            if (resume.playing) void togglePlayback();
+          }
+          setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+          setCurrentTime(video.currentTime);
         }}
         onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
@@ -654,7 +646,12 @@ const CustomVideoPlayer: React.FC<{
         onPause={() => setIsPlaying(false)}
         onEnded={() => setIsPlaying(false)}
         onVolumeChange={(event) => setIsMuted(event.currentTarget.muted || event.currentTarget.volume === 0)}
-        onError={onError}
+        onError={({ currentTarget: video }) => {
+          // Changing the source pauses and rewinds the player, so remember where it stopped first.
+          const position = resumeRef.current ?? { time: video.currentTime, playing: !video.paused };
+          if (link.replaceFailed()) resumeRef.current = position;
+          else onError?.();
+        }}
       />
 
       {!useNativeControls && (
@@ -759,9 +756,15 @@ function LastFramePreview({ source }: { source: string }) {
   </figure>;
 }
 
+const FilmstripThumbnail: React.FC<{ src: string }> = ({ src }) => {
+  const link = useSteadyLink(src);
+  return <img key={link.url} src={link.url} alt="" loading="lazy" decoding="async"
+    onError={event => { if (!link.replaceFailed()) event.currentTarget.hidden = true; }} />;
+};
+
 export const Gallery: React.FC<GalleryProps> = ({
-  studioView = 'gallery',
-  onStudioViewChange,
+  onOpenComposer,
+  onViewerOpenChange,
   onToggleHistory,
   isHistoryOpen,
   images,
@@ -878,6 +881,9 @@ export const Gallery: React.FC<GalleryProps> = ({
   const [folderCreateError, setFolderCreateError] = useState<string | null>(null);
   const [folderRenameError, setFolderRenameError] = useState<string | null>(null);
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const renamingFolderIdRef = useRef(renamingFolderId);
+  renamingFolderIdRef.current = renamingFolderId;
+  const [savingFolderNameId, setSavingFolderNameId] = useState<string | null>(null);
   const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
   const newFolderInputRef = useRef<HTMLInputElement>(null);
   const createFolderDialogRef = useRef<HTMLDivElement>(null);
@@ -890,7 +896,11 @@ export const Gallery: React.FC<GalleryProps> = ({
   const galleryAccountRef = useRef('');
   const galleryMountedRef = useMountedRef();
   galleryAccountRef.current = `${userProfile?.id ?? ''}|${galleryOwner?.user_id ?? ''}`;
-  useEffect(() => { if (!isSelectionMode) setBatchDownloadError(null); }, [isSelectionMode]);
+  useEffect(() => {
+    if (isSelectionMode) return;
+    setBatchDownloadError(null);
+    setLastSelectedId(null);
+  }, [isSelectionMode]);
   const moveMenuRef = useRef<HTMLDivElement>(null);
   const moveButtonRef = useRef<HTMLButtonElement>(null);
   const isPhotoDevice = isMobilePhotoDevice();
@@ -925,8 +935,8 @@ export const Gallery: React.FC<GalleryProps> = ({
   const gridMenuRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  // Broken Image Tracking
-  const [brokenImageIds, setBrokenImageIds] = useState<Set<string>>(new Set());
+  // Links that failed to load, with the media they belong to. A renewed link is a new chance.
+  const [brokenLinks, setBrokenLinks] = useState<ReadonlyMap<string, string>>(new Map());
   const [detectedVideoAspectRatios, setDetectedVideoAspectRatios] = useState<Record<string, number>>({});
   const [detectedImageAspectRatios, setDetectedImageAspectRatios] = useState<Record<string, number>>({});
   const viewerSwipeRef = useRef<GallerySwipeStart | null>(null);
@@ -981,10 +991,9 @@ export const Gallery: React.FC<GalleryProps> = ({
     setIsUserMenuOpen(false);
     setMoveMenuOpen(false);
   }, []);
-  const switchStudioView = (view: 'gallery' | 'create') => {
+  const showGallery = () => {
     closeToolbarMenus();
     if (selectedImageId) onImageSelect(null);
-    onStudioViewChange?.(view);
   };
   const openUserAction = (action: () => void) => {
     userMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -998,12 +1007,12 @@ export const Gallery: React.FC<GalleryProps> = ({
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const selectSearchResult = useCallback((entry: GallerySearchEntry) => {
     setIsSearchOpen(false);
-    onStudioViewChange?.('gallery');
     setShowFavoritesOnly(false);
     setMediaFilter('all');
     setIsSelectionMode(false);
     setSelectedIds(previous => previous.size ? new Set() : previous);
     setLastSelectedId(null);
+    setEditingMediaId(current => current === entry.id ? current : null);
     if (entry.type === 'folder') {
       setSearchRevealId(null);
       onImageSelect(null);
@@ -1014,7 +1023,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       onImageSelect(entry.status === 'completed' && entry.media?.url ? entry.id : null);
       setSearchRevealId(entry.id);
     }
-  }, [onFolderSelect, onImageSelect, onStudioViewChange]);
+  }, [onFolderSelect, onImageSelect]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1130,8 +1139,12 @@ export const Gallery: React.FC<GalleryProps> = ({
 
   const hasMoreImages = displayCount < allVisibleImages.length;
 
-  const { selectedMedia } = useGalleryMediaDetails(images, selectedMediaId, galleryOwner?.user_id, userProfile?.id);
+  const { selectedMedia, loadingDetails, detailsUnavailable, retryDetails } = useGalleryMediaDetails(images, selectedMediaId, galleryOwner?.user_id, userProfile?.id);
   const isViewerOpen = Boolean(selectedMedia && !selectedMedia.isLoading && !isSelectionMode);
+  React.useLayoutEffect(() => {
+    onViewerOpenChange?.(isViewerOpen);
+    return () => onViewerOpenChange?.(false);
+  }, [isViewerOpen, onViewerOpenChange]);
   isOverlayOpenRef.current = Boolean(isViewerOpen || comparisonIds || isSearchOpen || isYouTubePreviewOpen || isHelpCenterOpen || previewRefImage || sharingFolder);
   const museMode = getGalleryMuseMode(selectedMedia);
   const selectedProvider = selectedMedia?.generationProvider ?? (museMode ? 'fal' : undefined);
@@ -1139,6 +1152,7 @@ export const Gallery: React.FC<GalleryProps> = ({
     ? estimateMuseVideo2Cost({ museVideo2Mode: museMode, videoDuration: selectedMedia.videoDuration ?? 5, referenceVideos: selectedMedia.referenceVideos || [] })
     : null);
   const imageGenerationPrompt = selectedMedia?.mediaType !== 'video' ? selectedMedia?.imageGenerationPrompt : undefined;
+  const selectedPrompt = imageGenerationPrompt || readReferencePrompt(selectedMedia?.prompt || '', selectedMedia?.referenceImages);
   const selectedEditSourceReference = selectedMedia && !museMode ? getRecordedEditSourceReference(selectedMedia) : undefined;
   // Muse prompt numbers refer to submitted slots, including any missing previews.
   const selectedReferenceImages = museMode && selectedMedia ? getVideoReferenceImages(selectedMedia)
@@ -1146,7 +1160,8 @@ export const Gallery: React.FC<GalleryProps> = ({
       reference.data && (selectedMedia?.mediaType !== 'image' || reference !== selectedEditSourceReference)
     );
   const selectedGenerationTime = selectedMedia ? getRecordedGenerationTime(selectedMedia) : undefined;
-  const canEditSelectedMedia = Boolean(onEditGenerate && !isReadOnly && selectedMedia && isComparableImage(selectedMedia) && !brokenImageIds.has(selectedMedia.id));
+  // An open editor reports and retries its own source; a card that fails behind it must not close it.
+  const canEditSelectedMedia = Boolean(onEditGenerate && !isReadOnly && selectedMedia && isComparableImage(selectedMedia) && (editingMediaId === selectedMediaId || !brokenLinks.has(selectedMedia.url)));
   const isEditingSelectedMedia = canEditSelectedMedia && editingMediaId === selectedMediaId;
   const savedEditSource = useSavedImageEditSource(!isEditingSelectedMedia ? selectedMedia : null, images, galleryOwner?.user_id, userProfile?.id);
   // A stacked mobile details pane must scroll below the complete image instead
@@ -1155,17 +1170,25 @@ export const Gallery: React.FC<GalleryProps> = ({
     ? 'flex-none md:flex-1 overflow-visible md:overflow-y-auto min-h-0'
     : `${savedEditSource.source || (isDetailsVisible && selectedMedia?.mediaType === 'image') ? 'flex-none md:flex-1' : 'flex-1'} justify-center overflow-hidden ${selectedMedia?.mediaType === 'video' ? 'min-h-[40vh]' : 'min-h-0'}`;
   const normalDetailImage = selectedMedia?.mediaType === 'image' && !isEditingSelectedMedia ? (
-    <DetailImage key={selectedMedia.id} src={selectedMedia.url} fallbackSrc={selectedMedia.thumbnailUrl} alt={selectedMedia.prompt}
+    <DetailImage key={selectedMedia.id} src={selectedMedia.url} fallbackSrc={selectedMedia.thumbnailUrl} alt={readReferencePrompt(selectedMedia.prompt || '', selectedMedia.referenceImages)}
       className={`pr-detail-original h-auto w-auto shrink-0 max-w-full object-contain md:max-h-full ${isDetailsVisible ? 'max-h-[52dvh]' : 'max-h-full'}`}
       onClick={event => event.stopPropagation()} />
   ) : null;
   useEffect(() => {
     if (!selectedMedia || !isComparableImage(selectedMedia)) setIsYouTubePreviewOpen(false);
   }, [selectedMedia]);
-  const navigableImages = useMemo(() => getNavigableGalleryMedia(allVisibleImages), [allVisibleImages]);
-  const previewImages = useMemo(() => allVisibleImages.filter(isComparableImage), [allVisibleImages]);
+  const lastPositionRef = useRef<{ id: string; index: number } | null>(null);
+  const navigableImages = useMemo(() => {
+    const items = getNavigableGalleryMedia(allVisibleImages);
+    const last = lastPositionRef.current;
+    if (!last || last.id !== selectedMediaId || items.some(item => item.id === last.id)) return items;
+    // Un-favoriting the open item takes it out of Favorites, not out of the row being browsed.
+    return [...items.slice(0, last.index), ...getNavigableGalleryMedia(images.filter(item => item.id === last.id)), ...items.slice(last.index)];
+  }, [allVisibleImages, images, selectedMediaId]);
+  const previewImages = useMemo(() => navigableImages.filter(isComparableImage), [navigableImages]);
   const previewIndex = previewImages.findIndex(img => img.id === selectedMediaId);
   const selectedIndex = navigableImages.findIndex(img => img.id === selectedMediaId);
+  if (selectedMediaId && selectedIndex >= 0) lastPositionRef.current = { id: selectedMediaId, index: selectedIndex };
   const selectedPersonGroups = useMemo(() => museMode ? [] : getPersonGroups(selectedMedia?.referenceImages || []), [museMode, selectedMedia?.referenceImages]);
   const selectedReferenceVideos = useMemo(() => {
     const videos = selectedMedia?.referenceVideos || [];
@@ -1320,33 +1343,31 @@ export const Gallery: React.FC<GalleryProps> = ({
     }
   }, [images, lastSelectedId, selectedIds]);
 
-  // Track broken images and clean up stale entries
-  const handleImageBroken = useCallback((id: string) => {
-    setBrokenImageIds(prev => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
+  // Track broken links and clean up stale entries
+  const handleMediaBroken = useCallback((media: GeneratedMedia) => {
+    setBrokenLinks(prev => prev.has(media.url) ? prev : new Map(prev).set(media.url, media.id));
   }, []);
 
   const handleRecoverBrokenVideo = useCallback((media: GeneratedMedia) => {
-    setBrokenImageIds(prev => {
-      const next = new Set(prev);
-      next.delete(media.id);
-      return next;
-    });
+    setBrokenLinks(prev => new Map([...prev].filter(([, id]) => id !== media.id)));
     onRecoverVideo?.(media);
   }, [onRecoverVideo]);
 
+  // Broken only means that this link failed; the file itself can be fine.
+  const handleRemoveBroken = (media: GeneratedMedia): boolean => {
+    if (!confirm(describeBatchDelete([media.id], images))) return false;
+    onDelete(media);
+    return true;
+  };
+
   useEffect(() => {
-    if (brokenImageIds.size === 0) return;
+    if (brokenLinks.size === 0) return;
     const currentIds = new Set(images.map(img => img.id));
-    const nextBroken = new Set([...brokenImageIds].filter(id => currentIds.has(id)));
-    if (nextBroken.size !== brokenImageIds.size) {
-      setBrokenImageIds(nextBroken);
+    const nextBroken = new Map([...brokenLinks].filter(([, id]) => currentIds.has(id)));
+    if (nextBroken.size !== brokenLinks.size) {
+      setBrokenLinks(nextBroken);
     }
-  }, [images, brokenImageIds]);
+  }, [images, brokenLinks]);
 
   // --- Navigation Logic ---
   const handleNavigate = useCallback((direction: number, stillsOnly = false) => {
@@ -1385,7 +1406,16 @@ export const Gallery: React.FC<GalleryProps> = ({
     };
     viewer.addEventListener('touchmove', preventPullScroll, { passive: false });
     return () => { viewer.removeEventListener('touchmove', preventPullScroll); viewerSwipeRef.current = null; };
-  }, [selectedMedia?.id, selectedMedia?.isLoading, selectedMedia?.mediaType, isEditingSelectedMedia, comparisonIds, isSearchOpen, isSelectionMode]);
+  }, [selectedMedia?.id, selectedMedia?.isLoading, selectedMedia?.mediaType, isEditingSelectedMedia, comparisonIds, isSelectionMode]);
+
+  // Search covers the viewer without closing it, so an edit, a zoom and a playback position are still there afterwards.
+  useEffect(() => {
+    const viewer = viewerRef.current?.closest<HTMLElement>('.pr-detail');
+    if (!viewer) return;
+    if (isSearchOpen) viewer.querySelectorAll<HTMLMediaElement>('video, audio').forEach(media => media.pause());
+    // Choosing a result can remove the control that had focus before Search opened.
+    else if (document.activeElement === document.body) viewer.focus({ preventScroll: true });
+  }, [isSearchOpen]);
 
   const handleViewerTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     resetViewerPull();
@@ -1468,7 +1498,10 @@ export const Gallery: React.FC<GalleryProps> = ({
       const isInteractiveTarget = isTextTarget || target?.closest('[data-gallery-image-editor], [role="slider"], [data-image-edit-comparison] .cmp-stage')
         || (target?.closest('button') && !target.closest('[data-gallery-viewer-toolbar], [data-image-edit-comparison] [role="switch"]'));
       if (isInteractiveTarget && e.key !== 'Escape') return;
-      if (e.key === 'ArrowLeft' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (isEditingSelectedMedia) {
+        // Leaving this image would discard the edit; Escape only leaves the editor, as it does inside it.
+        if (e.key === 'Escape') setEditingMediaId(null);
+      } else if (e.key === 'ArrowLeft' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         handleNavigate(-1);
       } else if (e.key === 'ArrowRight' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
         handleNavigate(1);
@@ -1479,7 +1512,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedMedia?.id, selectedMedia?.isLoading, handleNavigate, isSelectionMode, comparisonIds, isSearchOpen, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, previewRefImage, sharingFolder, isReadOnly]);
+  }, [selectedMedia?.id, selectedMedia?.isLoading, isEditingSelectedMedia, handleNavigate, isSelectionMode, comparisonIds, isSearchOpen, isYouTubePreviewOpen, isCreatingFolder, isHelpCenterOpen, previewRefImage, sharingFolder, isReadOnly]);
 
   useEffect(() => {
     if (!previewRefImage) return;
@@ -1555,21 +1588,31 @@ export const Gallery: React.FC<GalleryProps> = ({
     }
   };
 
-  const handleRenameFolder = async () => {
-    if (isReadOnly) return;
-    if (!renamingFolderId || !newFolderName.trim()) return;
-    setFolderRenameError(null);
-    try {
-      await renameFolder(renamingFolderId, newFolderName);
-    } catch (error: any) {
-      // Keep the form open with the typed name; the old name is still saved.
-      setFolderRenameError(error?.message || 'The folder could not be renamed. Please try again.');
-      return;
-    }
-    setFolders(prev => prev.map(f => f.id === renamingFolderId ? { ...f, name: newFolderName } : f));
+  const closeRenameFolder = () => {
     setRenamingFolderId(null);
-    setNewFolderName("");
+    setFolderRenameError(null);
   };
+
+  const handleRenameFolder = async () => {
+    const id = renamingFolderId, name = newFolderName.trim();
+    if (isReadOnly || !id || !name || savingFolderNameId === id) return;
+    setSavingFolderNameId(id);
+    setFolderRenameError(null);
+    // The form may already show another folder when this one is saved.
+    try {
+      await renameFolder(id, name);
+      setFolders(prev => prev.map(f => f.id === id ? { ...f, name } : f));
+      if (renamingFolderIdRef.current === id) closeRenameFolder();
+    } catch (error) {
+      // Keep the form open with the typed name; the old name is still saved.
+      if (renamingFolderIdRef.current === id) setFolderRenameError(error instanceof Error && error.message || 'The folder could not be renamed. Please try again.');
+    } finally {
+      setSavingFolderNameId(current => current === id ? null : current);
+    }
+  };
+
+  // Until everything is loaded, a folder can hold more than its count shows.
+  const areFolderCountsKnown = !isGalleryIndexLoading && !galleryLoadError && !folderLoadError;
 
   const handleDeleteFolder = async (folder: Folder) => {
     if (isReadOnly || deletingFolderId) return;
@@ -1588,7 +1631,7 @@ export const Gallery: React.FC<GalleryProps> = ({
 
     const mediaCount = images.filter(media => media.folderId && subtreeIds.has(media.folderId)).length;
     const childFolderCount = Math.max(0, subtreeIds.size - 1);
-    const details = [
+    const details = !areFolderCountsKnown || isFoldersLoading ? 'everything inside it' : [
       mediaCount > 0 ? `${mediaCount} item${mediaCount === 1 ? '' : 's'}` : null,
       childFolderCount > 0 ? `${childFolderCount} subfolder${childFolderCount === 1 ? '' : 's'}` : null,
     ].filter(Boolean).join(' and ');
@@ -1689,6 +1732,16 @@ export const Gallery: React.FC<GalleryProps> = ({
     setDragOverTarget(null);
   };
 
+  /** Deselect only what an action finished with; the selection may have changed while it ran. */
+  const finishSelection = (ids: string[]) => {
+    const remaining = new Set<string>(selectedIdsRef.current);
+    ids.forEach(id => remaining.delete(id));
+    if (remaining.size === selectedIdsRef.current.size) return;
+    setSelectedIds(remaining);
+    if (remaining.size === 0) setIsSelectionMode(false);
+    setLastSelectedId(previous => previous && ids.includes(previous) ? null : previous);
+  };
+
   const moveMedia = async (requestedIds: string[], targetFolderId: string | null) => {
     if (isReadOnly || moveInFlightRef.current) return;
     if (targetFolderId && !folders.some(folder => folder.id === targetFolderId)) return;
@@ -1702,12 +1755,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       await onMove(ids, targetFolderId);
       // Only clear the media that actually moved, after persistence succeeds.
       // Cancelled/no-op/failed drags leave the current selection untouched.
-      const movedIds = new Set(ids);
-      const remainingSelection = new Set<string>(selectedIdsRef.current);
-      ids.forEach(id => remainingSelection.delete(id));
-      setSelectedIds(remainingSelection);
-      if (remainingSelection.size === 0) setIsSelectionMode(false);
-      setLastSelectedId(previous => previous && movedIds.has(previous) ? null : previous);
+      finishSelection(ids);
       setMoveMenuOpen(false);
     } catch (error) {
       console.error('Gallery move failed:', error);
@@ -1753,8 +1801,9 @@ export const Gallery: React.FC<GalleryProps> = ({
     const newSet = new Set(selectedIds);
 
     if (multiSelect && lastSelectedId) {
-      // Shift+click: select all images between lastSelectedId and current id
-      const allIds = visibleImages.map(img => img.id);
+      // Shift+click: select all images between lastSelectedId and current id.
+      // A running generation cannot be selected, or deselected, by hand.
+      const allIds = visibleImages.filter(img => !img.isLoading).map(img => img.id);
       const lastIndex = allIds.indexOf(lastSelectedId);
       const currentIndex = allIds.indexOf(id);
 
@@ -1856,8 +1905,7 @@ export const Gallery: React.FC<GalleryProps> = ({
       link.click();
       window.URL.revokeObjectURL(url);
       if (failed) return;
-      setIsSelectionMode(false);
-      setSelectedIds(new Set());
+      finishSelection(ids);
     } catch (e) {
       console.error("Batch download failed", e);
       setBatchDownloadError('The ZIP could not be created. Try again.');
@@ -1875,7 +1923,7 @@ export const Gallery: React.FC<GalleryProps> = ({
     if (selectedIds.size === 0) return;
     if (!confirm(describeBatchDelete(selectedIds, images))) return;
 
-    const ids = Array.from(selectedIds);
+    const ids = Array.from<string>(selectedIds);
     if (onDeleteMultiple) {
       await onDeleteMultiple(ids);
     } else {
@@ -1885,8 +1933,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         onDelete(img);
       }
     }
-    setIsSelectionMode(false);
-    setSelectedIds(new Set());
+    finishSelection(ids);
   };
 
   // Download menu state - tracks which image has download options open
@@ -1998,7 +2045,6 @@ export const Gallery: React.FC<GalleryProps> = ({
   // --- Render ---
 
   const isEmpty = visibleImages.length === 0 && visibleFolders.length === 0;
-  const galleryCovered = studioView === 'create' || isViewerOpen;
   const galleryTitle = showFavoritesOnly ? 'Favorites' : currentFolderId ? currentFolder?.name || 'Folder' : 'Gallery';
   const galleryOwnerName = galleryOwner?.display_name || galleryOwner?.email || 'User';
   const adminGalleryBanner = galleryOwner ? (
@@ -2073,7 +2119,7 @@ export const Gallery: React.FC<GalleryProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      data-covered={galleryCovered}
+      data-covered={isViewerOpen}
       className={`pr-gallery-scroll flex-1 overflow-y-auto overflow-x-clip relative min-h-0 custom-scrollbar ${emptyRoot ? 'flex flex-col' : ''} ${isReadOnly ? 'pb-8' : ''} ${dragOverTarget === 'current-folder' ? 'ring-2 ring-inset ring-royal-400/60' : ''}`}
       style={isReadOnly ? undefined : { paddingBottom: 'var(--generation-bar-safe-area, 16rem)' }}
       onDragOver={isReadOnly ? undefined : (e) => handleFolderDragOver(e, currentFolderId, 'current-folder')}
@@ -2190,42 +2236,12 @@ export const Gallery: React.FC<GalleryProps> = ({
         closeToolbarMenus();
       }}>
         <div className="pr-head">
-          <button type="button" className="pr-brand" aria-label="Banana Studio" onClick={() => switchStudioView('gallery')}>
+          <button type="button" className="pr-brand" aria-label="Banana Studio" onClick={showGallery}>
             <svg width="30" height="30" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
               <path fillRule="evenodd" d="M23.9 1.35a1.35 1.35 0 0 1 1.86.43l1.65 2.69c.45.74.56 1.8.68 2.82 1.14 9.92-5.71 20.46-16.41 21.46-3.26.31-6.7-.5-8.63-2.41l-1.4-1.53c-.54-.59-.41-1.71.46-1.95l2.49-.64c9.02-2.11 14.63-7.29 16.86-15.6.23-.85.42-1.48.98-2.03l-.55-1.1c-.28-.54-.08-1.14.47-1.41l1.54-.73Zm.18 7.57c-1.92 7.65-7.3 13.36-16.3 15.93 8.88.13 16.24-6.98 16.3-15.93Z" />
             </svg>
             <span>Banana</span>
           </button>
-          <nav className="pr-dock" aria-label="Studio">
-            <button type="button" aria-label="Gallery" aria-current={studioView === 'gallery' ? 'page' : undefined}
-              onClick={() => switchStudioView('gallery')}>
-              <LayoutGrid size={17} aria-hidden="true" /> Gallery
-            </button>
-            <button type="button" aria-label="Create" aria-current={studioView === 'create' ? 'page' : undefined}
-              disabled={isReadOnly || !onStudioViewChange} title={isReadOnly ? 'Read only' : undefined}
-              onDragEnter={event => {
-                if (isReadOnly || studioView === 'create' || !event.dataTransfer.types.includes('application/nanogen-media')) return;
-                event.stopPropagation();
-                switchStudioView('create');
-              }}
-              onDragOver={event => {
-                if (isReadOnly || activeDrag?.type !== 'image') return;
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              onDrop={event => {
-                if (isReadOnly || activeDrag?.type !== 'image') return;
-                event.preventDefault();
-                event.stopPropagation();
-                const id = event.dataTransfer.getData(GALLERY_DRAG_ID);
-                const media = images.find(item => item.id === id);
-                clearDragState();
-                if (media?.url) onUseAsReference(media);
-              }}
-              onClick={() => switchStudioView('create')}>
-              <Sparkles size={17} aria-hidden="true" /> Create
-            </button>
-          </nav>
           <div className="pr-head-tools">
             <button ref={searchButtonRef} onClick={openSearch} aria-label="Search gallery" aria-haspopup="dialog" aria-expanded={isSearchOpen}
               aria-keyshortcuts="Meta+K Control+K /" title="Search gallery (⌘K / Ctrl+K or /)" className="pr-nav-button pr-nav-search">
@@ -2414,7 +2430,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         </div>
       </header>
 
-      <div className="pr-gallery-band" inert={galleryCovered}>
+      <div className="pr-gallery-band" inert={isViewerOpen}>
         {adminGalleryBanner}
         <div className="pr-gallery-top">
           <div className="pr-gallery-heading">
@@ -2514,7 +2530,7 @@ export const Gallery: React.FC<GalleryProps> = ({
           >
             {isMoving ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0" />}
             <span>{moveError || (isMoving ? 'Moving to folder...' : activeDrag?.type === 'image'
-              ? `Dragging ${activeDrag.ids.length} item${activeDrag.ids.length === 1 ? '' : 's'}. Drop on a folder${currentFolderId ? ' or the back arrow' : ''}.`
+              ? `Dragging ${activeDrag.ids.length} item${activeDrag.ids.length === 1 ? '' : 's'}. Drop on a folder${currentFolderId ? ' or the back arrow' : ''}${activeDrag.ids.length === 1 ? ', or on the prompt box to use it as a reference' : ''}.`
               : 'Drop the folder on another folder or the back arrow.')}</span>
             {moveError && <button type="button" onClick={() => setMoveError(null)} aria-label="Dismiss move error" className="ml-auto p-1"><X className="h-3.5 w-3.5" /></button>}
           </div>
@@ -2523,7 +2539,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         {comparisonNotice && <p role="status" className="mt-3 text-sm text-amber-200">{comparisonNotice}</p>}
       </div>
 
-      <div className="pr-selection-wrap" inert={galleryCovered}>
+      <div className="pr-selection-wrap" inert={isViewerOpen}>
         {isSelectionMode && selectedIds.size > 0 && (
           <div className="pr-selection-bar">
             <div className="flex min-h-10 flex-wrap items-center justify-between gap-2">
@@ -2538,7 +2554,7 @@ export const Gallery: React.FC<GalleryProps> = ({
               </div>
 
               <div className="order-3 flex w-full flex-wrap items-center gap-1.5 sm:order-none sm:ml-auto sm:w-auto sm:gap-2">
-              <button ref={compareButtonRef} type="button" aria-label="Compare selected images" aria-keyshortcuts="C" disabled={galleryCovered || comparableSelection.length < 2 || isMoving}
+              <button ref={compareButtonRef} type="button" aria-label="Compare selected images" aria-keyshortcuts="C" disabled={isViewerOpen || comparableSelection.length < 2 || isMoving}
                 onClick={() => { setComparisonNotice(null); setComparisonIds(comparableSelection.map(media => media.id)); setMoveMenuOpen(false); }}
                 className="pr-primary flex min-h-10 flex-1 items-center justify-center gap-2 px-3 text-xs sm:flex-none"
                 title={comparableSelection.length < 2 ? 'Select at least two available images' : 'Compare selected images (C)'}>
@@ -2672,7 +2688,7 @@ export const Gallery: React.FC<GalleryProps> = ({
         )}
       </div>
 
-      <div className="pr-gallery-body" inert={studioView === 'create'} aria-hidden={studioView === 'create'}>
+      <div className="pr-gallery-body" inert={isViewerOpen}>
         {brainstormReview}
         {!isEmpty && !galleryOwner && !isGalleryLoading && !isFoldersLoading && (galleryLoadError || folderLoadError) && (
           <div role="alert" className="pr-panel mb-4 flex flex-wrap items-center gap-3 p-4 text-sm text-red-300">
@@ -2703,7 +2719,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 <p>{galleryOwner ? 'This user has no saved image or video generations.' : 'Create your first masterpiece.'}</p>
                 {!isReadOnly && (
                   <div className="flex flex-wrap justify-center gap-2">
-                    {onStudioViewChange && <button onClick={() => onStudioViewChange('create')} className="pr-primary inline-flex min-h-11 items-center gap-2 px-5">
+                    {onOpenComposer && <button onClick={onOpenComposer} className="pr-primary inline-flex min-h-11 items-center gap-2 px-5">
                       <Sparkles className="h-4 w-4" /> Create image or video
                     </button>}
                     <button onClick={openCreateFolderModal} className="pr-secondary inline-flex min-h-11 items-center gap-2 px-5">
@@ -2736,8 +2752,7 @@ export const Gallery: React.FC<GalleryProps> = ({
             const dropItemCount = isDropTarget && activeDrag?.type === 'image'
               ? getMediaIdsForMove(activeDrag.ids, folder.id, images).length
               : 0;
-            const childFolderCount = folderStats.get(folder.id)?.directChildFolderCount || 0;
-            const folderItemCount = folderStats.get(folder.id)?.itemCount || 0;
+            const stats = folderStats.get(folder.id);
             return (
               <div
                 key={folder.id}
@@ -2752,50 +2767,52 @@ export const Gallery: React.FC<GalleryProps> = ({
                 tabIndex={isRenaming ? undefined : 0}
                 aria-label={isRenaming ? undefined : `Open folder ${folder.name}`}
                 onKeyDown={isRenaming ? undefined : e => handleCardActivationKey(e, () => onFolderSelect(folder.id))}
-                className={`pr-panel pr-gallery-folder group relative min-w-0 overflow-hidden ${isDropTarget ? 'ring-2 ring-royal-300' : ''}`}
+                data-drop={isDropTarget || undefined}
+                className="pr-panel pr-gallery-folder"
               >
-                {isDropTarget && (
-                  <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-royal-950/90 p-3 text-center text-sm font-medium text-royal-100">
-                    {activeDrag?.type === 'image' ? `Move ${dropItemCount} item${dropItemCount === 1 ? '' : 's'} here` : 'Move here'}
-                  </div>
-                )}
-                <FolderPreview key={`${galleryOwner?.user_id || 'self'}:${folder.id}`} media={folderPreviews.get(folder.id) || []} />
                 {isRenaming ? (
-                  <div className="relative z-30 flex h-full flex-col justify-center gap-2 bg-[var(--pr-panel)] p-4" onClick={e => e.stopPropagation()}>
+                  <div className="flex h-full flex-col justify-center gap-2 p-4" onClick={e => e.stopPropagation()}>
                     <div className="flex items-center gap-2 text-sm font-medium text-royal-200"><Pencil className="h-4 w-4" />Rename folder</div>
                     <input
                       autoFocus
                       aria-label="Folder name"
                       className="pr-field h-11 w-full px-3 text-base"
                       value={newFolderName}
+                      readOnly={savingFolderNameId === folder.id}
                       onChange={e => setNewFolderName(e.target.value)}
-                      onKeyDown={submitOnEnter(handleRenameFolder)}
+                      onKeyDown={e => {
+                        if (e.key !== 'Escape' || e.nativeEvent.isComposing) { submitOnEnter(handleRenameFolder)(e); return; }
+                        e.preventDefault();
+                        closeRenameFolder();
+                      }}
                       aria-invalid={!!folderRenameError}
                       aria-describedby={folderRenameError ? 'rename-folder-error' : undefined}
                     />
                     {folderRenameError && <p id="rename-folder-error" role="alert" className="break-words text-xs text-red-300">{folderRenameError}</p>}
                     <div className="flex gap-2 text-sm">
-                      <button onClick={() => { setRenamingFolderId(null); setFolderRenameError(null); }} className="pr-secondary min-h-10 flex-1">Cancel</button>
-                      <button onClick={handleRenameFolder} disabled={!newFolderName.trim()} className="pr-primary min-h-10 flex-1 disabled:opacity-40">Save</button>
+                      <button onClick={closeRenameFolder} className="pr-secondary min-h-10 flex-1">Cancel</button>
+                      <button onClick={handleRenameFolder} disabled={!newFolderName.trim() || savingFolderNameId === folder.id} className="pr-primary min-h-10 flex-1 disabled:opacity-40">Save</button>
                     </div>
                   </div>
                 ) : (
                   <>
-                    <div className="relative z-10 flex h-full flex-col justify-between gap-5 p-4 sm:p-5">
-                      <FolderIcon className="h-8 w-8 fill-royal-500/25 text-royal-300" />
-                      <div className="min-w-0">
-                        <span title={folder.name} className="pr-title block truncate text-lg text-white">{folder.name}</span>
-                        <div className={`mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium ${folderPreviews.get(folder.id)?.length ? 'pr-[44%]' : ''}`}>
-                          <span className="pr-chip px-2 py-1">{folderItemCount} item{folderItemCount === 1 ? '' : 's'}</span>
-                          {childFolderCount > 0 && <span className="pr-chip px-2 py-1">{childFolderCount} folder{childFolderCount === 1 ? '' : 's'}</span>}
-                          {(folderStats.get(folder.id)?.totalCost || 0) > 0 && (
-                            <span className="rounded-full border border-emerald-400/15 bg-emerald-500/[0.08] px-2 py-0.5 text-emerald-400/90">~${(folderStats.get(folder.id)?.totalCost || 0).toFixed(2)}</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    <FolderCard
+                      key={`${galleryOwner?.user_id || 'self'}:${folder.id}`}
+                      name={folder.name}
+                      media={folderPreviews.get(folder.id) || []}
+                      mediaCount={stats?.directMediaCount || 0}
+                      childFolderCount={stats?.directChildFolderCount || 0}
+                      isIncomplete={!areFolderCountsKnown}
+                      cost={stats?.totalCost || 0}
+                      dropLabel={!isDropTarget ? undefined
+                        : activeDrag?.type === 'image' ? `Move ${getCountLabel(dropItemCount, 'item', 'items')} here` : 'Move here'}
+                    />
 
-                    {!isReadOnly && <div className="pr-folder-actions absolute right-3 top-3 z-20 flex gap-1">
+                    {!isReadOnly && <button type="button" className="pr-tile-button pr-folder-more" aria-label={`Show actions for ${folder.name}`}
+                      onClick={event => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); }}>
+                      <MoreHorizontal className="h-5 w-5" />
+                    </button>}
+                    {!isReadOnly && <div className="pr-folder-actions">
                       {!isLocalWorkspace() && <button onClick={event => { event.stopPropagation(); setSharingFolder(folder); }} title="Share folder with URL" aria-label={`Share ${folder.name} with URL`}
                         className="pr-tile-button"><ShareLink className="h-4 w-4" /></button>}
                       <button
@@ -2867,7 +2884,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                       className="w-full h-full object-contain"
                       onClick={(e) => e.stopPropagation()}
                       onLoadedMetadata={(e) => handleVideoMetadata(media.id, e.currentTarget)}
-                      onError={() => handleImageBroken(media.id)}
+                      onError={() => handleMediaBroken(media)}
                     />
                     <div className="pr-tile-time">
                       <Loader2 className="h-3 w-3 shrink-0 motion-safe:animate-spin" />
@@ -2936,7 +2953,8 @@ export const Gallery: React.FC<GalleryProps> = ({
 
             const video = media.mediaType === 'video';
             const failed = media.status === 'failed';
-            const broken = brokenImageIds.has(media.id);
+            const broken = brokenLinks.has(media.url);
+            const prompt = readReferencePrompt(media.prompt || '', media.referenceImages);
             const hero = isMosaic && mediaIndex % 10 === 0;
             const mismatch = !video && hasImageSizeMismatch(media);
             const choosing = downloadMenuId === media.id;
@@ -2968,7 +2986,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                 onDragStart={(e) => handleDragStart(e, 'image', media.id, media)}
                 role="button"
                 tabIndex={0}
-                aria-label={galleryCardLabel(media.mediaType, media.prompt, isSelectionMode, isSelected, mediaIndex + 1, visibleImages.length)}
+                aria-label={galleryCardLabel(media.mediaType, prompt, isSelectionMode, isSelected, mediaIndex + 1, visibleImages.length)}
                 aria-pressed={isSelectionMode ? isSelected : undefined}
                 onClick={(e) => activateCard(e.shiftKey)}
                 onKeyDown={(e) => handleCardActivationKey(e, activateCard)}
@@ -3038,7 +3056,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         </button>
                       )}
                       <button
-                        onClick={(e) => { e.stopPropagation(); onDelete(media); }}
+                        onClick={(e) => { e.stopPropagation(); handleRemoveBroken(media); }}
                         className="pr-tile-remove"
                         title="Delete broken media"
                       >
@@ -3054,23 +3072,23 @@ export const Gallery: React.FC<GalleryProps> = ({
                       duration={media.videoOutputDuration || media.videoDuration}
                       fit={isMosaic ? 'cover' : 'contain'}
                       onLoadedMetadata={isMosaic ? undefined : element => handleVideoMetadata(media.id, element)}
-                      onError={() => handleImageBroken(media.id)}
+                      onError={() => handleMediaBroken(media)}
                     />
                   ) : <Loader2 className="m-auto h-6 w-6 text-royal-300 motion-safe:animate-spin" />
                 ) : (
                   <LazyImage
                     src={media.url}
                     thumbSrc={media.thumbnailUrl}
-                    alt={media.prompt}
+                    alt={prompt}
                     fit={isMosaic ? 'cover' : 'contain'}
                     onLoadedDimensions={isMosaic ? undefined : (width, height) => handleImageDimensions(media.id, width, height)}
-                    onError={() => handleImageBroken(media.id)}
+                    onError={() => handleMediaBroken(media)}
                   />
                 )}
 
                 {!failed && !broken && (
                   <div className="pr-tile-caption">
-                    <strong dir="auto">{readReferencePrompt(media.prompt || '', media.referenceImages)}</strong>
+                    <strong dir="auto">{prompt}</strong>
                     {hero && (model || ratio) && <span className="pr-tile-meta">
                       {model && <span className="truncate">{model}</span>}
                       {model && ratio && <i />}
@@ -3157,8 +3175,8 @@ export const Gallery: React.FC<GalleryProps> = ({
       {/* Detail Modal */}
       {searchDialog}
 
-      {selectedMedia && !comparisonIds && !isSearchOpen && !isSelectionMode && !selectedMedia.isLoading && (
-        <section aria-label="Media details" tabIndex={-1} className={`pr-detail ${isDetailsVisible ? '' : 'pr-detail-full'} ${isEditingSelectedMedia ? 'pr-detail-edit' : ''}`}
+      {selectedMedia && !comparisonIds && !isSelectionMode && !selectedMedia.isLoading && (
+        <section aria-label="Media details" tabIndex={-1} inert={isSearchOpen} className={`pr-detail ${isDetailsVisible ? '' : 'pr-detail-full'} ${isEditingSelectedMedia ? 'pr-detail-edit' : ''} ${isSearchOpen ? 'invisible' : ''}`}
           ref={section => {
             // Focus the workspace once, not a button that consumes playback or navigation keys.
             if (!section || section.dataset.entered) return;
@@ -3244,10 +3262,10 @@ export const Gallery: React.FC<GalleryProps> = ({
                 onClickCapture={event => {
                   if (Date.now() < suppressViewerClickUntilRef.current) { event.preventDefault(); event.stopPropagation(); }
                 }}
-                onClick={() => setSelectedMediaId(null)}
+                onClick={() => { if (!isEditingSelectedMedia) setSelectedMediaId(null); }}
               >
                 {selectedMedia.mediaType === 'video' ? (
-                  brokenImageIds.has(selectedMedia.id) ? (
+                  brokenLinks.has(selectedMedia.url) ? (
                     <div className="flex max-h-full max-w-md flex-col items-center gap-3 overflow-y-auto p-4 text-center text-sm text-gray-300 [overflow-wrap:anywhere]" onClick={event => event.stopPropagation()}>
                       <AlertCircle className="h-9 w-9 shrink-0 text-red-400" />
                       <span className="font-semibold text-white">Video unavailable</span>
@@ -3259,7 +3277,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                             <RefreshCw className="h-3.5 w-3.5" /> Retry recovery
                           </button>
                         )}
-                        <button onClick={event => { event.stopPropagation(); onDelete(selectedMedia); setSelectedMediaId(null); }}
+                        <button onClick={event => { event.stopPropagation(); if (handleRemoveBroken(selectedMedia)) setSelectedMediaId(null); }}
                           className="flex min-h-11 items-center gap-1.5 rounded-full border border-red-400/40 bg-red-950/60 px-4 text-sm font-medium text-red-100 hover:bg-red-900">
                           <Trash2 className="h-3.5 w-3.5" /> Remove from gallery
                         </button>
@@ -3277,7 +3295,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         if (selectedMediaIdRef.current === sourceId) setSelectedMediaId(savedId);
                         return savedId;
                       } : undefined}
-                      onError={() => handleImageBroken(selectedMedia.id)}
+                      onError={() => handleMediaBroken(selectedMedia)}
                     />
                   )
                 ) : !isEditingSelectedMedia ? savedEditSource.source ? (
@@ -3323,15 +3341,19 @@ export const Gallery: React.FC<GalleryProps> = ({
                       className="pr-secondary"><Play className="h-4 w-4 text-red-400" /> YouTube</button>}
                   </div>
                 </div>
+                {detailsUnavailable && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="min-w-0 flex-1 text-amber-200">Full details unavailable. Showing available information.</span>
+                  <button type="button" onClick={retryDetails} disabled={loadingDetails} className="pr-secondary min-h-10 px-3 disabled:opacity-40">Retry</button>
+                </div>}
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <h3 className="pr-label">{imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</h3>
-                    <button type="button" onClick={() => handleCopyPrompt(imageGenerationPrompt || selectedMedia.prompt || '')}
-                      disabled={!imageGenerationPrompt && !selectedMedia.prompt} className="pr-detail-copy" title={promptCopied ? 'Copied' : 'Copy prompt'}>
+                    <button type="button" onClick={() => handleCopyPrompt(selectedPrompt)}
+                      disabled={!selectedPrompt} className="pr-detail-copy" title={promptCopied ? 'Copied' : 'Copy prompt'}>
                       {promptCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{promptCopied ? 'Copied' : 'Copy'}
                     </button>
                   </div>
-                  <DetailPrompt text={imageGenerationPrompt || readReferencePrompt(selectedMedia.prompt || '', selectedMedia.referenceImages)} />
+                  <DetailPrompt text={selectedPrompt} />
                 </div>
                 <PromptPreparationDetails media={selectedMedia} />
                 {!museMode && selectedMedia.providerExpandedPrompt && (
@@ -3709,8 +3731,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                     title={readReferencePrompt(item.prompt || '', item.referenceImages).slice(0, 120)} onClick={() => { if (!active) handleNavigate(position - selectedIndex); }}>
                     <span className="pr-detail-film-tile" aria-hidden="true">
                       <span className="flex items-center gap-1 text-xs">{video ? <Film className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}{position + 1}</span>
-                      {item.thumbnailUrl && item.thumbnailUrl !== item.url && <img key={item.thumbnailUrl} src={item.thumbnailUrl} alt="" loading="lazy" decoding="async"
-                        onError={event => { event.currentTarget.hidden = true; }} />}
+                      {item.thumbnailUrl && item.thumbnailUrl !== item.url && <FilmstripThumbnail src={item.thumbnailUrl} />}
                       {video && <Play className="absolute bottom-1 right-1 h-4 w-4 rounded-full bg-black/70 p-0.5 text-white" />}
                     </span>
                   </button>;

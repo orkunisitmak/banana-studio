@@ -8,7 +8,7 @@ const fixture = { user: 'owner', rows: [], cap: 2, failAt: null, calls: [], afte
 fixture.client = { from(table) {
   return new WorkspaceQuery(async plan => {
     const from = plan.range?.[0] || 0;
-    fixture.calls.push({ table, from, columns: plan.columns, order: plan.order });
+    fixture.calls.push({ table, from, columns: plan.columns, order: plan.order, ids: plan.filters.find(filter => filter.operator === 'in')?.value });
     if (fixture.failAt !== null && from >= fixture.failAt) return { error: { message: 'Page unavailable' }, data: null };
     let rows = fixture.rows.filter(row => row.table === table);
     if (plan.or) {
@@ -68,6 +68,19 @@ test('person covers load all requested cards and are cached only after a complet
   const calls = fixture.calls.length;
   assert.deepEqual(await service.getSavedPeopleCovers(people), Object.fromEntries(people.map((p,i) => [p.id, `photo-${i}`])));
   assert.equal(fixture.calls.length, calls);
+});
+test('covers for hundreds of people keep every ID filter short and cache nothing from a partial read', async t => {
+  setup(t, 'saved_people'); fixture.cap = 1000;
+  fixture.rows = Array.from({ length: 201 }, (_, i) => ({ table: 'saved_people', id: `person-${i}`, user_id: 'owner', updated_at: 1, cover: { data: `photo-${i}` } }));
+  const people = fixture.rows.map(row => ({ id: row.id, updatedAt: 1 }));
+  fixture.afterRead = () => { if (fixture.calls.length === 3) fixture.failAt = 0; };
+  await assert.rejects(service.getSavedPeopleCovers(people), /could not be loaded/i);
+  Object.assign(fixture, { failAt: null, afterRead: null, calls: [] });
+  const covers = await service.getSavedPeopleCovers(people);
+  assert.equal(Object.keys(covers).length, 201);
+  assert.equal(covers['person-200'], 'photo-200');
+  assert.ok(fixture.calls.every(call => call.ids.length <= 100));
+  assert.equal(new Set(fixture.calls.flatMap(call => call.ids)).size, 201);
 });
 test('a later-page account change invalidates the whole people result', async t => {
   setup(t, 'saved_people'); fixture.afterRead = from => { if (from === 2) fixture.user = 'other'; };

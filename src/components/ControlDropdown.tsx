@@ -13,8 +13,10 @@ interface DropdownProps {
   disabled?: boolean;
 }
 
-function menuPosition(trigger: HTMLButtonElement): React.CSSProperties {
+/** Undefined once the trigger is hidden: folding the prompt box takes its open menu along. */
+function menuPosition(trigger: HTMLButtonElement): React.CSSProperties | undefined {
   const rect = trigger.getBoundingClientRect();
+  if (!rect.width) return undefined;
   const viewport = window.visualViewport;
   const gap = 8;
   const left = (viewport?.offsetLeft ?? 0) + gap;
@@ -72,10 +74,12 @@ export const Dropdown: React.FC<DropdownProps> = ({ label, value, options, onSel
 
   useEffect(() => {
     if (!isOpen) return;
-    const reposition = (event: Event) => {
-      if (event.target === menuRef.current || !triggerRef.current) return;
+    const reposition = (event?: Event) => {
+      if (event && event.target === menuRef.current || !triggerRef.current) return;
       setMenuStyle(menuPosition(triggerRef.current));
     };
+    const observer = new ResizeObserver(() => reposition());
+    if (triggerRef.current) observer.observe(triggerRef.current);
     const frame = requestAnimationFrame(() => focusOption(activeIndex.current));
     const viewport = window.visualViewport;
     window.addEventListener('resize', reposition);
@@ -83,6 +87,7 @@ export const Dropdown: React.FC<DropdownProps> = ({ label, value, options, onSel
     viewport?.addEventListener('resize', reposition);
     viewport?.addEventListener('scroll', reposition);
     return () => {
+      observer.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', reposition);
       window.removeEventListener('scroll', reposition, true);

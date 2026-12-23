@@ -20,7 +20,7 @@ const bound = `${possessive} @REFERENCE[a] fotoğrafını ${possessive} @REFEREN
 test('Turkish possessives do not hide positional or stable image references', () => {
   assert.equal(bindImageReferences(prompt, refs), bound);
   assert.equal(resolveStableImageReferences(bound, refs), `${possessive} image 1 fotoğrafını ${possessive} image 2 fotoğrafıyla birleştir.`);
-  assert.throws(() => resolveStableImageReferences(bound, [refs[1]]), /referansı/);
+  assert.throws(() => resolveStableImageReferences(bound, [refs[1]]), /no longer attached/);
 });
 
 test('apostrophes within English and Unicode words are not quote delimiters', () => {
@@ -44,7 +44,7 @@ test('person normalization uses the same quote boundaries', () => {
 
 test('template validation cannot hide a missing reference between possessives', () => {
   const text = `${possessive} @REF_IMAGE_2; ${possessive} @REF_IMAGE_1.`;
-  assert.throws(() => mergePersonReferenceInputs([], [refs[1]], '', text), /referans bulunamadı/);
+  assert.throws(() => mergePersonReferenceInputs([], [refs[1]], '', text), /reference in the prompt was not found/);
   assert.doesNotThrow(() => mergePersonReferenceInputs([], [], '', "'@PERSON_9' and \"@REF_IMAGE_9\""));
 });
 
@@ -123,9 +123,26 @@ test('single-quote endings beside Unicode words keep the existing boundary rule'
 
 test('unmatched and multiline quotes do not hide reference validation', () => {
   for (const text of ["'don't show @PERSON_9", "'don't\nshow @PERSON_9'", '"show @PERSON_9', '“show @PERSON_9']) {
-    assert.throws(() => normalizeReferencePrompt(text, []), /kişi referansı yok/, text);
+    assert.throws(() => normalizeReferencePrompt(text, []), /No photo of Person 9 is attached/, text);
   }
   assert.equal(bindImageReferences("'don't\nshow @REF_IMAGE_1'", refs), "'don't\nshow @REFERENCE[a]'");
+});
+
+test('a suffix after a bracketed label does not open a quotation', () => {
+  for (const [apostrophe, sign] of [["'", "'₺500'"], ["'", "'%50 İNDİRİM'"], ['’', "'₺500'"]]) {
+    assert.equal(resolveStableImageReferences(`@REFERENCE[a]${apostrophe}deki kişi @REFERENCE[b] önünde dursun, tabelada ${sign} yazsın`, refs),
+      `image 1${apostrophe}deki kişi image 2 önünde dursun, tabelada ${sign} yazsın`);
+  }
+  const people = [{ ...refs[0], personId: 1, personName: 'Ayşe Nur' }, { ...refs[1], personId: 3, personName: 'Veli' }];
+  assert.equal(storeReferencePrompt("@[Ayşe Nur]'s arm around @Veli at the boys' school", people), "@MAIN_PERSON's arm around @PERSON_3 at the boys' school");
+  const literal = "'@[Reference 1]'deki @REF_IMAGE_9'";
+  assert.equal(bindImageReferences(`${literal} @REF_IMAGE_2`, refs), `${literal} @REFERENCE[b]`, 'the suffix does not end a real quotation either');
+});
+
+test('inch marks do not open a quotation, but a quotation after a number does', () => {
+  assert.equal(resolveStableImageReferences('Put image 1 on the 27" monitor and @REFERENCE[b] on the 32" monitor', refs), 'Put image 1 on the 27" monitor and image 2 on the 32" monitor');
+  assert.equal(bindImageReferences('Use @REF_IMAGE_1 "@REF_IMAGE_9" on the 27" screen, then @REF_IMAGE_2 "50".', refs), 'Use @REFERENCE[a] "@REF_IMAGE_9" on the 27" screen, then @REFERENCE[b] "50".');
+  assert.equal(storeReferencePrompt('@[Reference 1] "@[Reference 2]"', refs), '@REFERENCE[a] "@[Reference 2]"');
 });
 
 test('long quoted and unmatched text with many apostrophes keeps references consistent', () => {

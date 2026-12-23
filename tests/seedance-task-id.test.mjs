@@ -34,7 +34,7 @@ const submit = async (request, db = savedRow) => {
   const requests = [];
   globalThis.fetch = async (url, init) => { billed++; requests.push([String(url), JSON.parse(init.body)]); return respond(String(url).includes('evolink') ? { id: 'evo_1' } : { request_id: 'fal_1' }); };
   let status = 0, json; const res = { setHeader() {}, status(value) { status = value; return this; }, json(value) { json = value; return this; }, end() { return this; } };
-  try { await seedance({ method: 'POST', headers: {}, query: {}, body: request }, res); } finally { globalThis.fetch = fetchImpl; }
+  try { await seedance({ method: 'POST', headers: { 'x-usage-recorded-by': 'server' }, query: {}, body: request }, res); } finally { globalThis.fetch = fetchImpl; }
   return { status, json, billed, requests, saved: globalThis.__ops.find(op => op.table === 'generations' && op.value?.task_id),
     claim: globalThis.__ops.find(op => op.table === 'generations' && op.value?.status === 'processing'), usage: globalThis.__ops.find(op => op.table === 'usage_logs') };
 };
@@ -48,6 +48,7 @@ test('an accepted Seedance task is saved on the caller\'s gallery row by the ser
     assert.equal(result.claim.value.metadata.generationProvider, provider);
     assert.equal(result.claim.value.metadata.keep, 'mine');
     assert.deepEqual(result.claim.where, { id: 'gen-1', user_id: 'u1', type: 'video', status: 'pending', task_id: '', metadata: JSON.stringify({ keep: 'mine' }) });
+    assert.equal(result.json.usageRecorded, true, provider);
   }
   // A failed save returns 503 with the task ID, so the client keeps the paid task.
   const failed = await submit({ ...body, provider: 'fal' }, op => op.table === 'generations' && op.value?.task_id ? { data: null, error: { message: 'timeout' } } : savedRow(op));

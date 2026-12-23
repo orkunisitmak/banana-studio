@@ -48,5 +48,5 @@ test('Help Center includes Happy Wan card, prompting guide and copyable examples
   assert.match(html, /\$0\.168\/s/);
   assert.match(html, /Happy Wan prompt rehberi/);
   assert.match(html, /Extend Video 1:/);
-  assert.match(html, /aria-label="Copy Happy Wan · Text to video/);
+  assert.match(html, /aria-label="Kopyala: Happy Wan · Text to video/);
 });

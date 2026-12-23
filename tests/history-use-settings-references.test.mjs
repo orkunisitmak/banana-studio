@@ -12,7 +12,7 @@ assert.ok(start > 0 && end > start);
 const load = async (code, format) => import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const draft = await build({ entryPoints: [fileURLToPath(new URL('../src/lib/gallery/recreateDraft.ts', import.meta.url))], bundle: true, write: false, format: 'esm', logLevel: 'silent' });
 const { createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration, restoreRecreateReferences } = await load(draft.outputFiles[0].text);
-const { code } = await transform(`export const create = env => { const { config, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setConfig, setPromptLoadVersion, resolveImageModel, createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration, restoreRecreateReferences, getImageById, getSavedPerson, toast } = env;
+const { code } = await transform(`export const create = env => { const { config, recreateLoadIdRef, recreateLoadingRef, setIsRecreateLoading, setReferenceReads, setConfig, setPromptLoadVersion, resolveImageModel, createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration, restoreRecreateReferences, getImageById, getSavedPerson, toast } = env;
 ${source.slice(start, end)}
 return { cancelDraftReads, handleHistorySelect }; };`, { loader: 'ts', format: 'esm' });
 const { create } = await load(code);
@@ -26,7 +26,7 @@ const withIds = (ids, extra = {}) => ({ ...listRow, imageGenerationReferenceIds:
 // One editor session: every call goes through the same handlers, config and load counter, like the real component.
 const session = (getImageById, getSavedPerson) => {
   const state = { config: { imageModel: 'gemini-3-pro-image-preview', referenceImages: [] }, toasts: [] };
-  const handlers = create({ config: state.config, recreateLoadIdRef: { current: 0 }, recreateLoadingRef: { current: null }, setIsRecreateLoading(value) { state.loading = value; }, setPromptLoadVersion() {},
+  const handlers = create({ config: state.config, recreateLoadIdRef: { current: 0 }, recreateLoadingRef: { current: null }, setIsRecreateLoading(value) { state.loading = value; }, setReferenceReads() {}, setPromptLoadVersion() {},
     setConfig: value => { state.config = typeof value === 'function' ? value(state.config) : value; }, resolveImageModel: model => model, createRecreateConfig, mergeRecreateMedia, mergeRecreateHydration,
     getImageById, getSavedPerson, restoreRecreateReferences, toast: { info: (t) => state.toasts.push('info:' + t), error: (t) => state.toasts.push('error:' + t) } });
   return { state, select: handlers.handleHistorySelect, cancel: handlers.cancelDraftReads };

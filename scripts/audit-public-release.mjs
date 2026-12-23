@@ -5,13 +5,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const rules = [
-  ['provider-credential', /(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{30,}|sb_(?:secret|publishable)_[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,})/],
+  // Only "sk-" needs a left boundary: names such as "task-…", "disk-…" or "dark-sk-…" contain it.
+  // A fal.ai key is "<uuid>:<32 hex digits>".
+  ['provider-credential', /(?:(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{30,}|sb_(?:secret|publishable)_[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{32}(?![0-9a-f]))/],
   ['private-key', /-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/],
   ['live-project-address', /https:\/\/[a-z]{20}\.supabase\.co\b/],
-  ['machine-path', /\/(?:Users|home)\/(?!runner\b|user\b|example\b)[A-Za-z0-9_.-]+\//],
+  ['machine-path', /\/(?:Users|home)\/(?!(?:runner|user|example)\/)[A-Za-z0-9_.-]+\//],
+  // Windows profile names can hold spaces and any letter; JSON and source text double the backslash.
+  ['machine-path', /\b[a-z]:\\{1,2}users\\{1,2}(?!(?:runner|runneradmin|user|example|public)\\)[\p{L}\p{N}_. -]+\\/iu],
   ['signed-media-link', /https?:\/\/[^\s"'<>]+\/storage\/v1\/(?:object|render\/image)\/sign\/[^\s"'<>]+[?&]token=[A-Za-z0-9_.-]{25,}/],
 ];
-const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|outputs?|\.local-runtime|\.local-data|\.vercel|\.DS_Store)(?:\/|$)|\.(?:p12|pfx|p8|pem|key|csr|cer|crt|provisionprofile|sqlite(?:3)?|db|log|dmg|zip)$/i;
+const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|outputs?|\.local-runtime|\.local-data|\.vercel|\.DS_Store)(?:\/|$)|\.(?:p12|pfx|p8|pem|key|csr|cer|crt|provisionprofile|(?:sqlite3?|db)(?:-(?:wal|shm|journal))?|log|dmg|zip)$/i;
 const ignoredDirectories = new Set(['node_modules', 'dist', '.build', 'DerivedData', 'release-artifacts', 'bin', 'obj']);
 const maxBlobBytes = 20 * 1024 * 1024;
 const maxBatchObjects = 1024;

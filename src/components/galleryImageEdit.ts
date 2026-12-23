@@ -83,6 +83,10 @@ export const buildGalleryImageEditConfig = (
       resolution: image.nanoBanana3Options?.resolution || image.resolution || '2K',
       outputFormat: 'png',
       numImages: 1,
+      // Inputs of the request that made this image, which the editor does not show.
+      videoUrl: '',
+      pdfUrl: '',
+      seed: undefined,
     }),
   } : {}),
   openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), size: 'custom', width: canvas.width, height: canvas.height, outputFormat: 'png' },

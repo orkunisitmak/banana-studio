@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const fixture = {};
 globalThis.__seedreamRoutes = fixture;
 const sources = {
-  auth: `export const createUserScopedClient=()=>({}); export const applyCors=()=>{};
+  auth: `export const createUserScopedClient=()=>({}); export const createServiceRoleClient=()=>f.service; export const applyCors=()=>{};
     export async function requireUser(req,res){if(req.headers.authorization==='Bearer owner')return {id:'owner'};res.status(401).end();return null;}`,
   providerConfiguration: 'export const admitProvider=async()=>"fal";',
   openaiGuard: `export async function startPaidRequest(_req,res,user,kind,provider){f.events.push(['admit',user.id,kind,provider]);if(f.denied){res.status(429).end();return null;}return {finish:async outcome=>{f.events.push(['finish',outcome]);}};}`,
@@ -18,7 +18,7 @@ const sources = {
     export async function requireProviderTask(_req,res,provider,id){f.events.push(['owner',provider,id]);if(f.owns)return true;res.status(404).end();return false;}`,
   seedreamResultStorage: `export class SeedreamArchiveRejected extends Error {}
     export async function readArchivedSeedreamResult(){f.events.push(['cache']);return f.cached;}
-    export async function archiveSeedreamResult(_db,owner,id,endpoint,result){f.events.push(['archive',owner,id,endpoint]);f.raw=result;return f.cached=f.result;}`,
+    export async function archiveSeedreamResult(db,owner,id,endpoint,result){f.events.push(['archive',owner,id,endpoint]);f.archiveDb=db;f.raw=result;return f.cached=f.result;}`,
 };
 const bundled = await build({ stdin: { contents: `export {default as generate} from './api/fal-image-generate.ts';export {default as status} from './api/fal-status.ts';`, resolveDir: root }, bundle: true, write: false, platform: 'node', format: 'esm', plugins: [{ name: 'offline-seedream-routes', setup(b) {
   b.onResolve({ filter: /(?:^|\/)(auth|providerConfiguration|openaiGuard|providerTasks|seedreamResultStorage)\.js$/ }, ({ path }) => ({ path: path.split('/').at(-1).slice(0, -3), namespace: 'fixture' }));
@@ -32,7 +32,7 @@ const invoke = async (handler, req, authorized = true) => {
   return res;
 };
 const setup = t => {
-  Object.assign(fixture, { events: [], denied: false, owns: true, raw: null, cached: null });
+  Object.assign(fixture, { events: [], denied: false, owns: true, raw: null, cached: null, service: { role: 'service' } });
   const previous = process.env.FAL_KEY;
   process.env.FAL_KEY = 'offline-key';
   t.after(() => { if (previous === undefined) delete process.env.FAL_KEY; else process.env.FAL_KEY = previous; });
@@ -100,6 +100,7 @@ test('status archives large inline results after ownership, returns full layer r
   assert.equal(first.code, 200);
   assert.deepEqual(first.body, { ...fixture.result, output: [baseImage.url, layerImage.url], status: 'SUCCEEDED', progress: 1 });
   assert.equal(fixture.raw.images[1].url.length, inline.length);
+  assert.equal(fixture.archiveDb, fixture.service, 'only the service client can queue the cost check and write shareable files');
   assert.deepEqual(requests, ['https://queue.fal.run/bytedance/seedream/requests/paid-job/status', 'https://queue.fal.run/bytedance/seedream/requests/paid-job']);
   assert.deepEqual((await invoke(api.status, req)).body, first.body);
   assert.equal(requests.length, 2);

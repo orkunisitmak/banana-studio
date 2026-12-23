@@ -10,7 +10,7 @@ const stubs = {
   auth: `export const applyCors=()=>{};export const requireUser=async()=>({id:"u1"});export const createUserScopedClient=()=>({rpc:name=>name==='get_spending_status'?Promise.resolve(globalThis.__spending(name)):{abortSignal:async()=>name==='get_provider_preferences'?{data:globalThis.__prefs,error:null}:{error:'Unknown RPC'}}});
 export const createServiceRoleClient=()=>process.env.SUPABASE_SERVICE_ROLE_KEY?{rpc:(name,args)=>({abortSignal:async()=>globalThis.__ledger(name,args)})}:null;`,
   providerTasks: `export const prepareTaskRegistry=async()=>globalThis.__registry;export const registerProviderTask=async()=>{};export const requireProviderTask=async()=>true;export const isGenerationId=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(v);export const requireSavedVideo=async()=>true;export const saveGenerationTask=async()=>true;`,
-  h3Usage: 'export const recordH3Usage=async()=>{};',
+  h3Usage: 'export const recordH3Usage=async()=>({recorded:true});',
   falBillingCosts: 'export const fetchFalRequestCosts=async()=>null;',
   imageStorage: 'export const signedMediaUrl=async()=>"https://signed";',
 };
@@ -61,7 +61,7 @@ const post = async (route, { allowed = true, reason = 'daily', provider = accept
   globalThis.__prefs = { [route.model ?? route.body.model ?? route.body.videoModel]: choice };
   globalThis.__ledger = (name, args) => {
     ledger.push({ name, ...args });
-    return { data: name === 'start_openai_request' ? { allowed, reason, retry_after: 3600 } : null, error: null };
+    return { data: name === 'start_request_within_limit' ? { allowed, reason, retry_after: 3600 } : null, error: null };
   };
   const names = { FAL_KEY: 'k', EVOLINK_API_KEY: 'k', OPENROUTER_API_KEY: 'k', GEMINI_API_KEY: 'k', SUPABASE_SERVICE_ROLE_KEY: 'k', ...env };
   const saved = Object.fromEntries(Object.keys(names).map(name => [name, process.env[name]]));
@@ -76,7 +76,7 @@ const post = async (route, { allowed = true, reason = 'daily', provider = accept
     globalThis.fetch = savedFetch;
     for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
   }
-  return { res, calls, writes, started: ledger.filter(row => row.name === 'start_openai_request'), finished: ledger.filter(row => row.name === 'finish_openai_request') };
+  return { res, calls, writes, started: ledger.filter(row => row.name === 'start_request_within_limit'), finished: ledger.filter(row => row.name === 'finish_openai_request') };
 };
 
 for (const route of ROUTES) {
@@ -155,7 +155,7 @@ test('EvoLink cannot start paid fal video scaling with a disabled fal key', asyn
 });
 
 const savedVideo = (updates, row = { id: 'g1', user_id: 'u1', type: 'video', status: 'pending', task_id: null, metadata: {} }) => ({ from: () => ({
-  select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }) }),
+  select: () => { const chain = { eq: () => chain, maybeSingle: async () => ({ data: structuredClone(row), error: null }) }; return chain; },
   update: values => {
     const predicates = [];
     const chain = {

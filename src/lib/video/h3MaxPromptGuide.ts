@@ -1,7 +1,7 @@
 import type { ReferenceAudio, ReferenceImage, ReferenceVideo } from '../../types';
 import { isH3MaxModeAvailable, usesH3MaxTargetAudio, type H3MaxMode, type H3MaxOptions } from './h3Max';
 import { getPersonId } from '../references/personReferences';
-import { mapUnquotedPrompt } from '../references/referenceTokens';
+import { mapUnquotedPrompt, positionStableImageReferences } from '../references/referenceTokens';
 
 /** Source guide covers generation; transformation behavior follows the live
  * endpoint schemas, which now expose more inputs than the original guide. */
@@ -39,7 +39,7 @@ export const getH3MaxPromptImages = (context: H3MaxEnhancementContext, images: R
   const selected = (label: string, id?: string, data?: string) => {
     if (id) {
       const image = images.find(image => image.id === id);
-      if (!image) throw new Error(`H3 Max ${label} referansı artık ekli değil. Kareyi yeniden seç.`);
+      if (!image) throw new Error(`The H3 Max ${label} is no longer attached. Choose the frame again.`);
       result.push({ label, image });
     } else explicit(label, data);
   };
@@ -63,6 +63,10 @@ const groupPhotos = (images: ReferenceImage[], personId: number): string => {
   const matches = images.flatMap((image, index) => getPersonId(image) === personId ? [`Image ${index + 1}`] : []);
   return matches.length ? `the person shown in ${matches.join(' and ')}` : 'the described person';
 };
+
+// In an ordinary sentence the number after image/video/audio is often a length,
+// ratio or count ("video 5 saniye", "video 9:16", "the image 3 ways").
+const plainMention = (kind: string): RegExp => new RegExp(String.raw`\b${kind}\s+(\d+)\b(?!:\d|[.,]\d|\s*%|[\s-]*(?:saniye|dakika|(?:s|secs?|seconds?|sn|min|minutes?|fps|bit|ways?|times?|x)(?!\p{L})))`, 'giu');
 
 /** Editor tokens are app syntax. Only reference-to-video's documented plain
  * modality labels (and Extend's Audio N) travel into H3 prompts. */
@@ -98,19 +102,21 @@ export const normalizeH3MaxPromptLanguage = (value: string, context: H3MaxEnhanc
     ? `Audio ${index}` : references.audios.length ? 'the supplied soundtrack' : 'the requested sound';
   const person = (id: number): string => mode === 'reference_to_video' ? groupPhotos(numberedImages, id)
     : hasStart ? 'the people in the start image' : 'the described people';
-  return mapUnquotedPrompt(value, text => text.replace(/\\_/g, '_')
+  const attached = (count: number, label: (index: number) => string) => (mention: string, index: string): string =>
+    Number(index) >= 1 && Number(index) <= count ? label(Number(index)) : mention;
+  return mapUnquotedPrompt(value, text => positionStableImageReferences(text.replace(/\\_/g, '_'), references.images)
     .replace(/@FIRST[_ ]?FRAME\b/gi, hasStart ? 'the start image' : 'the opening scene')
     .replace(/@LAST[_ ]?FRAME\b/gi, hasEnd ? 'the end image' : 'the closing scene')
     .replace(/@REF[_ ]?IMAGE[_ ]?(\d+)\b/gi, (_match, index) => editorImage(Number(index)))
     .replace(/[@#]IMAGE[_ ]?(\d+)\b/gi, (_match, index) => image(Number(index)))
-    .replace(/\b(?:reference\s+)?image\s+(\d+)\b/gi, (_match, index) => image(Number(index)))
+    .replace(plainMention(String.raw`(?:reference\s+)?image`), attached(references.images.length, image))
     .replace(/@MAIN[_ ]?PERSON\b/gi, person(1))
     .replace(/@SECOND[_ ]?PERSON\b/gi, person(2))
     .replace(/@PERSON[_ ]?(\d+)\b/gi, (_match, index) => person(Number(index)))
     .replace(/[@#]VIDEO(?:[_ ]?(\d+))?\b/gi, (_match, index) => video(Number(index || 1)))
     .replace(/[@#]AUDIO(?:[_ ]?(\d+))?\b/gi, (_match, index) => audio(Number(index || 1)))
-    .replace(/\bvideo\s+(\d+)\b/gi, (_match, index) => video(Number(index)))
-    .replace(/\baudio\s+(\d+)\b/gi, (_match, index) => audio(Number(index)))
+    .replace(plainMention('video'), attached(references.videos.length, video))
+    .replace(plainMention('audio'), attached(references.audios.length, audio))
     .replace(/\[REFERENCE ROLES\]/gi, mode === 'reference_to_video' ? '[REFERENCE GUIDANCE]' : '[FRAME GUIDANCE]')
     .replace(/\[EDIT DIRECTION\]/gi, '[VIDEO DIRECTION]'));
 };

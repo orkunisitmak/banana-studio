@@ -32,26 +32,22 @@ export const validateAdminUsageRange = (range?: AdminUsageRange): void => {
   }
 };
 
+// Build every boundary from its own calendar date. Moving a Date by days keeps its wall
+// time, which is 01:00 where a clock change skips midnight (Cuba, Lebanon, Egypt).
+const startOfDay = (date: Date, dayOffset: number): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset);
+
 export const resolveAdminUsageRange = (period: AdminUsagePeriod, now = new Date()): AdminUsageRange | undefined => {
   if (period.preset === 'all') return undefined;
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
   if (period.preset === 'custom') {
     const from = parseLocalDate(period.from);
     const to = parseLocalDate(period.to);
     if (from > to) throw new Error('End date must be on or after start date.');
-    // Calendar arithmetic includes the entire final day, including DST changes.
-    to.setDate(to.getDate() + 1);
-    return { start: from.toISOString(), end: to.toISOString() };
+    // The range includes the entire final day.
+    return { start: from.toISOString(), end: startOfDay(to, 1).toISOString() };
   }
-  if (period.preset === 'yesterday') {
-    end.setTime(start.getTime());
-    start.setDate(start.getDate() - 1);
-  } else if (period.preset === '7d') start.setDate(start.getDate() - 6);
-  else if (period.preset === '30d') start.setDate(start.getDate() - 29);
-  else if (period.preset === 'month') start.setDate(1);
-  return { start: start.toISOString(), end: end.toISOString() };
+  const firstDay = { today: 0, yesterday: -1, '7d': -6, '30d': -29, month: 1 - now.getDate() }[period.preset];
+  return { start: startOfDay(now, firstDay).toISOString(), end: startOfDay(now, period.preset === 'yesterday' ? 0 : 1).toISOString() };
 };
 
 export const describeAdminUsageRange = (range?: AdminUsageRange): string => {

@@ -71,16 +71,26 @@ const SAFETY_LABELS: Record<string, string> = {
 
 export function NanoBanana3Settings({
   options,
+  draft,
   referenceCount,
   onChange,
 }: {
   options: NanoBanana3Options;
+  /** Identity of the draft that owns an upload. */
+  draft?: object;
   referenceCount: number;
   onChange: (patch: Partial<NanoBanana3Options>) => void;
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState<'video' | 'pdf' | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const uploadRef = useRef<object | null>(null);
+  // A file still uploading for a cleared or replaced draft, or another model, no longer belongs here.
+  useLayoutEffect(() => () => {
+    uploadRef.current = null;
+    setUploadingMedia(null);
+    setUploadError(null);
+  }, [draft]);
   const advancedButtonRef = useRef<HTMLButtonElement>(null);
   const advancedPanelRef = useRef<HTMLDivElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -102,6 +112,8 @@ export function NanoBanana3Settings({
     const updatePosition = (event?: Event) => {
       if (event?.target instanceof Node && panel.contains(event.target)) return;
       const rect = button.getBoundingClientRect();
+      // Folding the prompt box hides the button; its panel goes with it.
+      if (!rect.width) { setAdvancedOpen(false); return; }
       const margin = 12;
       const left = (viewport?.offsetLeft ?? 0) + margin;
       const top = (viewport?.offsetTop ?? 0) + margin;
@@ -130,6 +142,8 @@ export function NanoBanana3Settings({
     };
     updatePosition();
     panel.focus({ preventScroll: true });
+    const observer = new ResizeObserver(() => updatePosition());
+    observer.observe(button);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
     viewport?.addEventListener('resize', updatePosition);
@@ -137,6 +151,7 @@ export function NanoBanana3Settings({
     document.addEventListener('pointerdown', handleOutside, true);
     document.addEventListener('focusin', handleOutside);
     return () => {
+      observer.disconnect();
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
       viewport?.removeEventListener('resize', updatePosition);
@@ -146,24 +161,32 @@ export function NanoBanana3Settings({
     };
   }, [advancedOpen]);
 
-  const handleUploadAsset = async (kind: 'video' | 'pdf', file?: File | null) => {
+  const handleUploadAsset = async (kind: 'video' | 'pdf', input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    // Clear now, so the same file can be picked again.
+    input.value = '';
     if (!file) return;
     setUploadError(null);
     if (file.size > NANO_BANANA_3_MAX_MEDIA_BYTES) {
       setUploadError(`${kind === 'video' ? 'Video' : 'PDF'} must be at most 15 MB.`);
       return;
     }
+    const upload = {};
+    uploadRef.current = upload;
     setUploadingMedia(kind);
     try {
-      const mimeType = file.type || (kind === 'pdf' ? 'application/pdf' : 'video/mp4');
-      const uploaded = await uploadBlobToPublicUrl(file, mimeType, kind === 'pdf' ? 'nb3_pdf' : 'nb3_video', kind === 'pdf' ? 'pdf' : 'mp4');
+      const extension = kind === 'pdf' ? 'pdf' : /quicktime/i.test(file.type) || !file.type && /\.mov$/i.test(file.name) ? 'mov'
+        : /webm/i.test(file.type) || !file.type && /\.webm$/i.test(file.name) ? 'webm' : 'mp4';
+      const mimeType = file.type || { pdf: 'application/pdf', mov: 'video/quicktime', webm: 'video/webm', mp4: 'video/mp4' }[extension];
+      const uploaded = await uploadBlobToPublicUrl(file, mimeType, kind === 'pdf' ? 'nb3_pdf' : 'nb3_video', extension);
+      if (uploadRef.current !== upload) return;
       if (!uploaded) throw new Error(`Could not upload ${kind}.`);
       if (kind === 'video') onChange({ videoUrl: uploaded });
       else onChange({ pdfUrl: uploaded });
     } catch (error) {
-      setUploadError(error instanceof Error ? error.message : `Failed to upload ${kind}.`);
+      if (uploadRef.current === upload) setUploadError(error instanceof Error ? error.message : `Failed to upload ${kind}.`);
     } finally {
-      setUploadingMedia(null);
+      if (uploadRef.current === upload) setUploadingMedia(null);
     }
   };
 
@@ -302,7 +325,7 @@ export function NanoBanana3Settings({
               type="file"
               accept="video/*,.mp4,.mov,.webm"
               className="hidden"
-              onChange={e => handleUploadAsset('video', e.target.files?.[0])}
+              onChange={e => handleUploadAsset('video', e.target)}
             />
             <button
               type="button"
@@ -393,11 +416,11 @@ export function NanoBanana3Settings({
                     <input
                       type="checkbox"
                       checked={options.useMarkedSecondImage}
-                      disabled={referenceCount < 2}
+                      disabled={referenceCount < 2 && !options.useMarkedSecondImage}
                       onChange={e => onChange({ useMarkedSecondImage: e.target.checked })}
                       className={checkboxClass}
                     />
-                    <span className={referenceCount < 2 ? 'text-gray-400' : undefined}>
+                    <span className={referenceCount < 2 && !options.useMarkedSecondImage ? 'text-gray-400' : undefined}>
                       2nd reference image is visual markup (`marked_image_url`)
                     </span>
                   </label>
@@ -447,7 +470,7 @@ export function NanoBanana3Settings({
                       type="file"
                       accept="video/*,.mp4,.mov,.webm"
                       className="hidden"
-                      onChange={e => handleUploadAsset('video', e.target.files?.[0])}
+                      onChange={e => handleUploadAsset('video', e.target)}
                     />
                     <button type="button" onClick={() => videoInputRef.current?.click()} disabled={uploadingMedia !== null} className={uploadClass}>
                       <Upload aria-hidden="true" className="h-4 w-4" />
@@ -468,7 +491,7 @@ export function NanoBanana3Settings({
                       type="file"
                       accept="application/pdf,.pdf"
                       className="hidden"
-                      onChange={e => handleUploadAsset('pdf', e.target.files?.[0])}
+                      onChange={e => handleUploadAsset('pdf', e.target)}
                     />
                     <button type="button" onClick={() => pdfInputRef.current?.click()} disabled={uploadingMedia !== null} className={uploadClass}>
                       <Upload aria-hidden="true" className="h-4 w-4" />

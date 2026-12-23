@@ -252,6 +252,7 @@ internal sealed class StudioWindow : Form
             core.NavigationCompleted += (_, args) => { if (args.IsSuccess && Local(core.Source)) status.Visible = false; else if (!args.IsSuccess) ShowFailure("The workspace could not open. Reopen Banana Studio."); };
             var request = environment.CreateWebResourceRequest(new Uri(origin, "/local/bootstrap").AbsoluteUri, "GET", null, "X-Banana-Bootstrap: " + ready.Bootstrap + "\r\n");
             core.NavigateWithWebResourceRequest(request);
+            ReportUnreadableKeys();
         }
         catch (WebView2RuntimeNotFoundException) { ShowFailure("Microsoft Edge WebView2 Runtime is required. Install it from microsoft.com/edge/webview2, then reopen Banana Studio."); }
         catch { workspace.Dispose(); ShowFailure("The local workspace could not start. Reopen Banana Studio. Your saved gallery is kept on this PC."); }
@@ -284,6 +285,11 @@ internal sealed class StudioWindow : Form
         }
         finally { fullscreenTransition = false; CaptureNormalWindowBounds(); }
     }
+    private void ReportUnreadableKeys()
+    {
+        if (closed || workspace.KeysComplete) return;
+        MessageBox.Show(this, "Some provider keys could not be read. Your gallery works without them, but new generations need a key. Open File > Provider API Keys and save the missing keys again.", "Provider API Keys", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
     private bool keysOpen;
     private async Task ShowKeys()
     {
@@ -291,10 +297,12 @@ internal sealed class StudioWindow : Form
         keysOpen = true;
         try
         {
-            using var dialog = new ProviderKeysDialog(name => KeyVault.Read(name) != null);
+            using var dialog = new ProviderKeysDialog(KeyVault.All().Keys.ContainsKey);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            foreach (var (name, value) in dialog.TakeChanges()) KeyVault.Save(name, value);
-            await workspace.RefreshKeys();
+            var changes = dialog.TakeChanges();
+            foreach (var (name, value) in changes) KeyVault.Save(name, value);
+            await workspace.RefreshKeys(changes.Where(change => change.Value == null).Select(change => change.Name).ToArray());
+            ReportUnreadableKeys();
         }
         catch { if (!closed) MessageBox.Show(this, "The keys could not be saved or activated. Check Windows Credential Manager and try again.", "Provider API Keys", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         finally { keysOpen = false; }

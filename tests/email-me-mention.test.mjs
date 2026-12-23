@@ -23,7 +23,7 @@ test('a real @ME mention still resolves, including next to punctuation', () => {
     const out = normalizeReferencePrompt(prompt, [me]);
     assert.match(out, /the main person shown in image 1/, prompt);
   }
-  assert.throws(() => normalizeReferencePrompt('@ME on the left', []), /kişi referansı yok/);
+  assert.throws(() => normalizeReferencePrompt('@ME on the left', []), /No photo of Me is attached/);
 });
 
 test('merging templates leaves an @me.com email alone and still maps a real @ME', () => {
@@ -37,6 +37,13 @@ test('adding a saved person to a draft with an @me.com email still offers the Me
   const person = { id: 'p', name: 'Me', isMe: true, photos: [{ id: '1', data: 'https://x/p.png', mimeType: 'image/png' }] };
   const draft = addSavedPersonToDraft({ referenceImages: [], personGroups: [], prompt: email, originalPrompt: email }, person, 5);
   assert.equal(draft.referenceImages[0].personId, 1);
+});
+
+test('a teammate\'s shared "This is me" card does not take the Me identity', () => {
+  const card = (id, name, extra) => ({ id, name, isMe: true, photos: [{ id: `${id}-photo`, data: `https://x/${id}.png`, mimeType: 'image/png' }], ...extra });
+  const shared = addSavedPersonToDraft({ referenceImages: [], personGroups: [], prompt: '' }, card('berk', 'Berk', { isShared: true, canEdit: false }), 5);
+  const draft = addSavedPersonToDraft(shared, card('ayse', 'Ayşe', { canEdit: true }), 5);
+  assert.deepEqual(draft.referenceImages.map(ref => [ref.personName, ref.personId]), [['Berk', 3], ['Ayşe', 1]]);
 });
 
 test('emails with punctuation or non-ASCII before @me.com stay plain text in every matcher', () => {

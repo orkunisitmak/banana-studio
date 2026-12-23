@@ -8,7 +8,7 @@ const stubs = {
   guard: 'export const startPaidRequest=async()=>({finish:async()=>{}});',
   providerConfiguration: 'export const admitProvider=async(_req,_res,_model,provider)=>provider;export const providerKey=()=>"test-key";',
   providerTasks: 'export const prepareTaskRegistry=async()=>({});export const registerProviderTask=async()=>{};export const requireProviderTask=async()=>true;export const isGenerationId=()=>true;export const requireSavedVideo=async()=>true;export const saveGenerationTask=async()=>true;',
-  seedanceUsage: 'export const recordSeedanceUsage=async()=>{};export const seedanceActualCost=async()=>undefined;',
+  seedanceUsage: 'export const recordSeedanceUsage=async()=>{};export const seedanceActualCost=async()=>undefined;export const saveSeedanceCost=async()=>{};',
   videoTerminal: 'export const persistFalFailure=async()=>{};',
   evolink: 'export default async()=>{throw new Error("evolink unused");};',
   imageStorage: 'export const signedMediaUrl=async()=>"https://signed";',

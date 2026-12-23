@@ -157,6 +157,34 @@ test('a renewed link keeps a resized mask, but never reuses the old measurement 
   assert.equal(ui.canvas().region, undefined, 'a replacement file cannot inherit the old mask');
 });
 
+test('a renewed link leaves a loaded edit alone and is the one submitted; the prompt stays while a failed link reloads', async () => {
+  globalThis.window = { innerWidth: 1200 };
+  const submitted = [];
+  const ui = mount({ image: saved, isEditing: true, onGenerate: async config => { submitted.push(config); return ['job']; } });
+  ui.canvas().onCanvasLoad(square);
+  ui.update();
+  ui.control('Whole image').onClick();
+  ui.update();
+  ui.control('Edit prompt').onChange({ target: { value: 'make the jacket red' } });
+  const renewed = { ...saved, url: 'https://example.test/full.png?new' };
+  ui.update({ image: renewed });
+  assert.equal(ui.canvas().source.data, saved.url, 'the loaded picture is not loaded again');
+  assert.equal(ui.control('Generate image edit').disabled, false);
+  ui.control('Generate image edit').onClick();
+  await flush();
+  assert.equal(submitted[0].referenceImages[0].data, renewed.url);
+  ui.update();
+  ui.find(p => p.alt === saved.prompt).onError();
+  ui.update();
+  assert.equal(ui.canvas().source.data, renewed.url);
+  assert.equal(ui.find(p => p.role === 'alert'), undefined, 'a renewed link is tried before an error is shown');
+  assert.equal(ui.control('Edit prompt').value, 'make the jacket red');
+  assert.equal(ui.control('Generate image edit').disabled, true, 'the reloaded picture is measured first');
+  ui.canvas().onCanvasLoad(square);
+  ui.update();
+  assert.equal(ui.control('Generate image edit').disabled, false);
+});
+
 test('closing during expansion cancels preparation; a later error retries only the current layout', async () => {
   globalThis.window = { innerWidth: 1200 };
   let finishFirst;

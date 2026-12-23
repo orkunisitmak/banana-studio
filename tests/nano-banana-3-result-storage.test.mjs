@@ -28,6 +28,20 @@ const owner = '11111111-1111-4111-8111-111111111111';
 const task = 'nb3-task-1';
 const endpoint = mode => (mode === 'generate' ? 'google/nano-banana-3' : `google/nano-banana-3/${mode}`);
 
+// usage_logs as the server uses it: insert once per ID, then complete that row.
+const usageTable = usage => {
+  const filters = [];
+  let patch;
+  const query = {
+    async upsert(row) { if (!usage.some(saved => saved.id === row.id)) usage.push({ ...row }); return {}; },
+    update(values) { patch = values; return query; },
+    eq(key, value) { filters.push(row => row[key] === value); return query; },
+    is(key, value) { return query.eq(key, value); },
+    then(resolve) { for (const row of usage) if (filters.every(matches => matches(row))) Object.assign(row, patch); return Promise.resolve({}).then(resolve); },
+  };
+  return query;
+};
+
 function fixture(mode, extraMetadata = {}) {
   const row = {
     id: 'nb3-row',
@@ -71,16 +85,8 @@ function fixture(mode, extraMetadata = {}) {
       }),
     },
     from(table) {
-      if (table === 'usage_logs') {
-        return {
-          insert: async record => {
-            assert.equal(record.user_id, owner);
-            assert.equal(record.model, 'gemini-nano-banana-3');
-            usage.push(record);
-            return {};
-          },
-        };
-      }
+      if (table === 'usage_logs') return usageTable(usage);
+      if (table === 'usage_cost_checks') return { upsert: async () => ({}) };
       const filters = {};
       let update;
       return {
@@ -120,6 +126,9 @@ test('archives generate, layer-decomposition, segment, dense-perception, and svg
     assert.equal(row.metadata.originalPrompt, 'Keep prompt');
     assert.doesNotMatch(JSON.stringify(row), /base64|token=|\/object\/sign\//);
     assert.equal(usage.length, 1);
+    assert.equal(usage[0].user_id, owner);
+    assert.equal(usage[0].model, 'gemini-nano-banana-3');
+    assert.equal(usage[0].image_count, signed.images.length);
     assert.equal(signed.mode, mode);
     if (mode === 'svg-layering') {
       assert.ok(signed.svg?.url.includes('vector.svg'));
@@ -158,6 +167,34 @@ test('reconciles FAL_ADMIN_KEY cost into generation metadata and usage_logs', as
   await archiveNanoBanana3Result(db, owner, task, endpoint('generate'), { images: [{ url: png }] });
   assert.deepEqual(row.metadata.generationCost, { usd: 0.059, source: 'provider_actual' });
   assert.equal(usage[0].estimated_cost, 0.059);
+});
+
+test('a paid protected edit that cannot be merged ends with its reason and one usage row', async () => {
+  const { default: sharp } = await import('sharp');
+  const flat = (width, height) => sharp({ create: { width, height, channels: 3, background: '#a33' } }).png().toBuffer();
+  const path = `${owner}/source.png`, source = await flat(16, 9);
+  const protection = { mode: 'region', sourceUrl: `${url}/storage/v1/object/authenticated/media/${path}`,
+    sourceSha256: createHash('sha256').update(source).digest('hex'), region: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } };
+  for (const [output, reason] of [[await flat(8, 8), /different canvas size/], [Buffer.from('not an image'), /could not be opened/]]) {
+    const { db, row, uploads, writes, usage } = fixture('edit', { imageEditProtection: protection });
+    uploads.set(path, source);
+    const payload = { images: [{ url: 'data:image/png;base64,' + output.toString('base64') }] };
+    for (let delivery = 0; delivery < 2; delivery++) {
+      await assert.rejects(archiveNanoBanana3Result(db, owner, task, endpoint('edit'), payload),
+        error => error instanceof NanoBanana3ArchiveRejected && reason.test(error.message));
+    }
+    assert.equal(writes.length, 0);
+    assert.equal(row.status, 'processing');
+    assert.deepEqual(usage.map(entry => [entry.user_id, entry.estimated_cost]), [[owner, null]]);
+  }
+  // Storage without an answer is not a missing source: that archive can be retried.
+  for (const [reply, terminal] of [[new Response('{}', { status: 503 }), false], [new Response('{"statusCode":"404"}', { status: 400 }), true]]) {
+    const { db } = fixture('edit', { imageEditProtection: protection });
+    const bucket = db.storage.from();
+    db.storage.from = () => ({ ...bucket, download: async () => ({ data: null, error: { message: '{}', originalError: reply } }) });
+    await assert.rejects(archiveNanoBanana3Result(db, owner, task, endpoint('edit'), { images: [{ url: png }] }),
+      error => (error instanceof NanoBanana3ArchiveRejected) === terminal);
+  }
 });
 
 test('protected region edit composites pixels outside the mask from the verified source image', async () => {

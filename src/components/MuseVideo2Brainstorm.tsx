@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Lightbulb, Loader2, RotateCcw, X } from 'lucide-react';
 import { resolveTextModelPreferences, type TextModelPreferences } from '../lib/prompts/textModels';
+import { readReferencePrompt } from '../lib/references/dynamicReferences';
 import { MUSE_VIDEO_2_MODE_LABELS } from '../lib/video/museVideo2';
 import { selectProvider } from '../services/providerRouting';
 import { getTextModelLabel, type GenerationConfig } from '../types';
@@ -11,6 +12,8 @@ interface Props {
   config: GenerationConfig;
   promptLoadVersion: number;
   disabled: boolean;
+  /** Hides the dialog while Create is hidden; a running request continues. */
+  hidden?: boolean;
   onSelect: (prompt: string) => void;
 }
 
@@ -22,11 +25,11 @@ interface Panel {
   ideas?: string[];
 }
 
-export function MuseVideo2Brainstorm({ config, promptLoadVersion, disabled, onSelect }: Props) {
+export function MuseVideo2Brainstorm({ config, promptLoadVersion, disabled, hidden = false, onSelect }: Props) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const task = useRef<AbortController | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const open = panel !== null;
+  const open = panel !== null && !hidden;
 
   const invalidate = () => {
     task.current?.abort();
@@ -83,7 +86,7 @@ export function MuseVideo2Brainstorm({ config, promptLoadVersion, disabled, onSe
       className={`${PROMPT_REVERT_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}>
       <Lightbulb aria-hidden="true" className="h-4 w-4 text-royal-300" /> Brainstorm
     </button>
-    {panel && createPortal(
+    {open && panel && createPortal(
       <dialog ref={dialog} aria-modal="true" aria-labelledby="muse-brainstorm-title" aria-describedby="muse-brainstorm-description"
         onCancel={event => { event.preventDefault(); close(); }}
         onClick={event => { if (event.target === event.currentTarget) close(); }}
@@ -108,7 +111,7 @@ export function MuseVideo2Brainstorm({ config, promptLoadVersion, disabled, onSe
           </p>
           {config.prompt && <details className="rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-field)]">
             <summary className="cursor-pointer rounded-2xl px-4 py-3 font-medium text-royal-200">Prompt</summary>
-            <p dir="auto" className="whitespace-pre-wrap px-4 pb-4 leading-relaxed [overflow-wrap:anywhere]">{config.prompt}</p>
+            <p dir="auto" className="whitespace-pre-wrap px-4 pb-4 leading-relaxed [overflow-wrap:anywhere]">{readReferencePrompt(config.prompt, config.referenceImages)}</p>
           </details>}
           {panel.busy && <p role="status" className="flex items-center gap-2 rounded-2xl bg-royal-500/10 p-3 text-royal-200">
             <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />

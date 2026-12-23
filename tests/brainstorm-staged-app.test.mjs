@@ -84,7 +84,7 @@ test('App reserves only the sample, releases its busy slot while paused, and add
 
 test('App rejects repeated sample starts while one sample owns the review', async () => {
   const f = scenario(); const id = await f.api.start(f.request());
-  await assert.rejects(f.api.start(f.request()), /denemeyi/);
+  await assert.rejects(f.api.start(f.request()), /first image waiting in the gallery/);
   await tick(); assert.equal(f.calls.length, 1);
   f.api.stop(id); f.finish(0); await f.batches.current.get(id).run(); await tick();
   assert.equal(f.state().active, 0);

@@ -59,7 +59,7 @@ const drop = { preventDefault() {}, stopPropagation() {}, target: {}, dataTransf
 const settle = () => new Promise(r => setTimeout(r, 50));
 
 test('dropping a gallery image onto the prompt box renews an expired signed link first', async () => {
-  const bar = handlers.find(p => typeof p.className === 'string' && p.className.includes('fixed bottom-0'));
+  const bar = handlers.find(p => typeof p.className === 'string' && p.className === 'pr-create');
   assert.ok(bar, 'prompt bar rendered');
   fetched.length = 0; updates.length = 0;
   await bar.onDrop(drop); await settle();
@@ -79,14 +79,14 @@ test('dropping a gallery image onto the saved-references button renews an expire
 
 const dropOf = url => ({ ...drop, dataTransfer: { ...dt, getData: k => k === 'application/nanogen-media' ? JSON.stringify({ id: 'b', mediaType: 'image', url }) : '' } });
 test('prompt box drop: a failed renewal falls back to the original link and adds the reference', async () => {
-  const bar = handlers.find(p => typeof p.className === 'string' && p.className.includes('fixed bottom-0'));
+  const bar = handlers.find(p => typeof p.className === 'string' && p.className === 'pr-create');
   fetched.length = 0; updates.length = 0;
   await bar.onDrop(dropOf(norefreshOk)); await settle();
   assert.deepEqual(fetched, [norefreshOk]);
   assert.equal(updates.length, 1, 'reference added');
 });
 test('prompt box drop: when the original link also fails, no reference is added', async () => {
-  const bar = handlers.find(p => typeof p.className === 'string' && p.className.includes('fixed bottom-0'));
+  const bar = handlers.find(p => typeof p.className === 'string' && p.className === 'pr-create');
   fetched.length = 0; updates.length = 0;
   await bar.onDrop(dropOf(norefreshBad)); await settle();
   assert.deepEqual(fetched, [norefreshBad]);

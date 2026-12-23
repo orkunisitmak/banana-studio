@@ -32,7 +32,6 @@ export function ImageSettingsPopover({ label, summary, open, setOpen, children, 
     const dialog = panel.current;
     if (!open || !button || !dialog) return;
     const composer = button.closest('.pr-panel');
-    const studio = button.closest('.pr-create');
     const viewport = window.visualViewport;
     const position = () => {
       const rect = button.getBoundingClientRect();
@@ -44,7 +43,7 @@ export function ImageSettingsPopover({ label, summary, open, setOpen, children, 
       const right = Math.min(x + (viewport?.width ?? window.innerWidth) - 8, bounds?.right ?? Infinity);
       const width = Math.min(420, right - left);
       const bottom = y + (viewport?.height ?? window.innerHeight) - 8;
-      const header = studio?.getBoundingClientRect().top ?? 0;
+      const header = document.querySelector('.pr-studio-header')?.getBoundingClientRect().bottom ?? 0;
       const top = Math.max(y, Math.min(header, bottom - 200)) + 8;
       const above = Math.min(bottom, rect.top - 8) - top;
       const below = bottom - Math.max(top, rect.bottom + 8);

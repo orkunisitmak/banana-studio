@@ -59,6 +59,7 @@ const compiled = await build({
     export { workspaceStorage as storage, isEnhancedPromptStale, videoDraftError };
     export function session(config, { createVideoTask, pollVideoTask, galleryVideoDuration, initial = [] } = {}) {
       const userId = 'owner', currentFolderId = null, resolveImageModel = getActiveImageModel;
+      const generateStartingRef = { current: false }, setReferenceReads = () => {};
       const recreateLoadingRef = { current: null }, recreateLoadIdRef = { current: 0 }, deletedMediaIdsRef = { current: new Set() };
       const { createPendingVideo, savePreparedVideoReferences, updateVideoStatus, getImageById } = workspaceStorage;
       const persistCompletedVideo = item => workspaceStorage.saveVideo(item, userId);

@@ -1,42 +1,56 @@
+/* The prompt box floats over the end of the gallery, under the header, its menus and the item viewer.
+   useComposerDock reserves its height in the gallery and sets --pr-keyboard. */
 .pr-create {
-  top: var(--pr-head);
-  color: var(--pr-text);
-  background:
-    radial-gradient(ellipse 58% 72% at 19% 20%, #4578df30, transparent 85%),
-    radial-gradient(ellipse 45% 58% at 78% 88%, #2a51c32e, transparent),
-    var(--pr-air);
-  scroll-padding-block: 20px 96px;
-  scrollbar-color: var(--pr-line) transparent;
-  color-scheme: dark;
-}
-
-.pr-create[data-standalone] {
-  position: relative;
-  inset: auto;
-  overflow: visible;
-  z-index: auto;
-}
-
-.pr-create-stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) min(65%, 744px) minmax(0, 1fr);
-  grid-template-rows: 1fr 1fr;
-  gap: 24px clamp(18px, 2.5vw, 42px);
-  width: min(100%, var(--pr-width));
-  min-height: 100%;
+  position: fixed;
+  z-index: 70;
+  inset-inline: 0;
+  bottom: calc(var(--pr-bar-inset) + var(--pr-keyboard, 0px));
+  width: min(100% - 2 * var(--pr-gutter), 1120px);
   margin-inline: auto;
-  padding: clamp(20px, 4vh, 48px) var(--pr-gutter) max(28px, env(safe-area-inset-bottom));
+  color: var(--pr-text);
+  color-scheme: dark;
+  outline: none;
 }
 
 .pr-create .pr-composer {
-  grid-area: 1 / 2 / 3 / 3;
-  align-self: center;
-  min-width: 0;
-  gap: clamp(14px, 1.4vw, 22px);
-  padding: clamp(24px, 2.45vw, 38px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  max-height: calc(100dvh - var(--pr-head) - var(--pr-bar-inset) - var(--pr-keyboard, 0px) - 12px);
+  padding: 14px 18px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pr-line) transparent;
+  background: linear-gradient(138deg, #2a4474, var(--pr-panel) 47%, #122041);
+  box-shadow: inset 0 1px 3px #e1f2ff12, 0 18px 60px -12px #010719f2;
 }
+/* The prompt tools share the first row with the mode and model. */
+.pr-compose-prompt { display: contents; }
+.pr-composer .pr-prompt-line { grid-area: 1 / 1 / 2 / -1; justify-self: end; margin: 0; flex-wrap: nowrap; }
+.pr-composer .pr-prompt-line > label { display: none; }
+.pr-compose-top { grid-area: 1 / 1 / 2 / -1; }
+.pr-composer .pr-prompt-input, .pr-create-messages { grid-column: 1 / -1; }
+.pr-composer .pr-prompt-toolbar { grid-column: 1; align-self: center; }
+.pr-compose-dock { grid-column: 2; align-self: end; }
 
-.pr-drop-indicator { top: calc(var(--pr-head) + 12px); }
+.pr-compose-fold, .pr-compose-unfold { display: none; flex: none; width: 40px; height: 40px; place-items: center; }
+
+.pr-drop-indicator {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  pointer-events: none;
+  border: 2px dashed var(--pr-light);
+  border-radius: var(--pr-radius);
+  background: #091938e0;
+  font-weight: 600;
+  text-align: center;
+}
 
 .pr-compose-top,
 .pr-prompt-line,
@@ -48,9 +62,10 @@
   gap: 10px;
 }
 
-.pr-compose-top { flex-wrap: nowrap; justify-content: space-between; }
-.pr-compose-top h1 { font-size: clamp(1.375rem, 1.8vw, 1.75rem); line-height: 1.12; white-space: nowrap; }
-.pr-compose-heading { display: flex; flex: 1 0 auto; align-items: center; gap: 12px; }
+.pr-compose-top { flex-wrap: nowrap; }
+.pr-compose-top h1 { margin-right: 6px; font-size: 1.25rem; line-height: 1.12; white-space: nowrap; }
+.pr-compose-heading { display: flex; flex: none; align-items: center; gap: 12px; }
+.pr-compose-provider { flex: none; white-space: nowrap; }
 .pr-compose-mode {
   display: flex;
   flex: none;
@@ -91,7 +106,7 @@
   box-shadow: inset 0 1px 2px #fff8, inset -2px -3px 4px #0a236460, 0 0 12px #5e92ff55;
 }
 
-.pr-prompt-line { min-height: 34px; margin-bottom: 8px; }
+.pr-prompt-line { min-height: 40px; }
 .pr-prompt-text-button {
   display: inline-flex;
   align-items: center;
@@ -104,7 +119,7 @@
 }
 .pr-prompt-text-button:hover:not(:disabled) { color: var(--pr-text); }
 .pr-composer .pr-prompt-input {
-  padding: clamp(12px, 1.25vw, 18px);
+  padding: 14px 16px 12px;
   border-radius: 18px;
 }
 .pr-composer .pr-prompt-input:focus-within {
@@ -114,7 +129,10 @@
 .pr-composer #pr-prompt {
   display: block;
   padding: 0;
-  font-size: clamp(1.0625rem, 1.35vw, 1.3125rem);
+  min-height: 56px;
+  max-height: min(176px, 24dvh);
+  field-sizing: content;
+  font-size: clamp(1.0625rem, 1.2vw, 1.1875rem);
   font-weight: 400;
   line-height: 1.5;
   letter-spacing: -.018em;
@@ -124,7 +142,7 @@
 .pr-composer #pr-prompt::placeholder { color: var(--pr-muted); }
 
 /* Everything that feeds the prompt sits on its own surface: media, then the ways to add more. */
-.pr-prompt-foot { display: flex; align-items: flex-end; gap: 8px; padding-top: 12px; }
+.pr-prompt-foot { display: flex; align-items: flex-end; gap: 8px; padding-top: 10px; }
 .pr-prompt-assist { display: flex; flex: none; gap: 6px; }
 .pr-prompt-assist button { min-height: 40px; height: 40px; }
 .pr-prompt-assist .pr-enhance { width: auto; padding-inline: 13px; gap: 7px; font-size: .8125rem; font-weight: 500; }
@@ -206,7 +224,7 @@
 /* Price and Generate stay in reach while the form scrolls behind them. */
 .pr-compose-dock {
   position: sticky;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: 0;
   z-index: 5;
   display: flex;
   align-items: center;
@@ -219,20 +237,19 @@
 }
 .pr-compose-dock .pr-cost {
   display: grid;
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: min-content;
   padding-left: 16px;
   font-size: .6875rem;
   font-variant-numeric: tabular-nums;
   color: var(--pr-muted);
   line-height: 1.35;
-  overflow-wrap: anywhere;
 }
 .pr-cost strong { font-size: .9375rem; color: var(--pr-text); font-weight: 600; }
 .pr-compose-dock .pr-compose-generate {
   flex: 0 1 auto;
-  min-width: min(58%, 240px);
-  min-height: 50px;
+  min-width: 8rem;
+  min-height: 48px;
   padding-inline: 20px;
 }
 .pr-compose-dock .pr-compose-generate:only-child { flex: 1; }
@@ -251,134 +268,88 @@
   color: var(--pr-text);
 }
 
-.pr-samples { display: contents; }
-.pr-samples h2 { display: none; }
-.pr-sample {
-  position: relative;
-  display: block;
-  width: 95%;
-  min-width: 0;
-  max-width: 268px;
-  overflow: hidden;
-  border: 1px solid rgb(199 222 255 / 25%);
-  border-radius: var(--pr-radius);
-  background: var(--pr-panel);
-  color: white;
-  box-shadow: 0 20px 42px -16px rgb(1 7 24 / 78%);
-  transform: rotate(var(--tilt));
-}
-.pr-sample:nth-of-type(1) {
-  --tilt: -8deg;
-  grid-area: 1 / 1;
-  place-self: end center;
-  width: 79%;
-  aspect-ratio: .76;
-}
-.pr-sample:nth-of-type(2) {
-  --tilt: 8deg;
-  grid-area: 1 / 3;
-  place-self: end start;
-  margin-bottom: 12%;
-  aspect-ratio: 1.13;
-}
-.pr-sample:nth-of-type(3) {
-  --tilt: 6deg;
-  grid-area: 2 / 1;
-  place-self: start end;
-  margin-top: 13%;
-  aspect-ratio: 1.35;
-}
-.pr-sample:nth-of-type(4) {
-  --tilt: -7deg;
-  grid-area: 2 / 3;
-  place-self: start center;
-  width: 78%;
-  aspect-ratio: .8;
-}
-.pr-sample img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.pr-sample span {
-  position: absolute;
-  top: 9px;
-  right: 9px;
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid rgb(226 240 255 / 38%);
-  background-color: rgb(6 15 33 / 65%);
-}
-.pr-sample strong {
-  position: absolute;
-  inset: auto 0 0;
-  padding: 40px 14px 14px;
-  background: linear-gradient(transparent, #030a1ed9);
-  text-align: left;
-  font-size: .875rem;
-  font-weight: 500;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.pr-sample:disabled { opacity: .55; cursor: not-allowed; }
-.pr-sample:focus-visible { outline: 3px solid var(--pr-focus); outline-offset: 3px; }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .pr-sample { transition: transform .22s ease-out; }
-  .pr-sample:hover:not(:disabled) { transform: rotate(0) translateY(-4px); }
+.pr-cost .pr-cost-detail { font-size: .6875rem; font-weight: 500; color: var(--pr-muted); }
+@media (min-width: 941px) {
+  .pr-cost { max-width: 264px; }
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 1180px) {
+  .pr-compose-top h1, .pr-compose-provider { display: none; }
+}
+
+@media (max-width: 940px) {
+  .pr-create .pr-composer { display: flex; }
+  .pr-compose-dock, .pr-composer .pr-prompt-toolbar, .pr-composer .pr-prompt-line { align-self: stretch; }
+  /* A share works only here: beside the settings, the dock takes its width from its contents. */
+  .pr-compose-dock .pr-compose-generate { min-width: min(58%, 210px); }
   .pr-compose-top { flex-wrap: wrap; }
-  .pr-compose-model { flex: 1 1 100%; }
+  .pr-compose-model { flex: 1 1 0; }
   .pr-compose-model > button { width: 100%; }
 }
 
-@media (max-width: 860px) {
-  .pr-create-stage { display: block; max-width: 740px; padding-top: 16px; }
-  .pr-samples {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin: 24px 4px 0;
+/* Small screens fold the box to the prompt and Generate (useComposerDock has the same limit). */
+@media (max-width: 660px), (max-height: 620px) {
+  .pr-create .pr-composer { display: flex; }
+  .pr-compose-dock { align-self: stretch; }
+  .pr-compose-fold { display: grid; }
+  .pr-create[data-expanded="false"] {
+    .pr-compose-unfold { display: grid; }
+    .pr-compose-top, .pr-prompt-line, .pr-prompt-foot, .pr-prompt-toolbar, [role="slider"] { display: none; }
+    .pr-prompt-input { padding-block: 10px; }
+    textarea { height: 1.5em !important; min-height: 0 !important; overflow: hidden; white-space: nowrap; }
   }
-  .pr-samples h2 { display: block; grid-column: 1 / -1; }
-  .pr-samples .pr-sample:nth-of-type(n) {
-    --tilt: -3deg;
-    grid-area: auto;
-    margin: 0;
-    width: 100%;
-    aspect-ratio: .85;
-    border-radius: 16px;
-  }
-  .pr-samples .pr-sample:nth-of-type(even) { --tilt: 4deg; }
 }
 
-@media (max-width: 540px) {
-  .pr-create-stage { padding: 10px max(12px, 4vw) max(28px, env(safe-area-inset-bottom)); }
-  .pr-create .pr-composer { padding: clamp(13px, 4.25vw, 18px); gap: 14px; }
-  .pr-compose-top { gap: 10px 8px; }
-  .pr-compose-top h1 { font-size: 1.125rem; }
-  .pr-compose-heading { gap: 8px; }
-  .pr-compose-mode button { padding-inline: 10px; }
-  .pr-composer .pr-prompt-settings > button { padding-inline: 10px; }
-  .pr-prompt-line { margin-bottom: 6px; gap: 6px; }
-  .pr-composer .pr-prompt-input { border-radius: 18px; }
-  .pr-prompt-assist .pr-enhance { width: 40px; padding: 0; }
-  .pr-enhance span { display: none; }
-  .pr-refs .pr-add { padding-inline: 10px; }
-  .pr-compose-dock { margin-inline: -6px; gap: 8px; }
-  .pr-compose-dock .pr-cost { padding-left: 12px; }
-  .pr-samples { margin-top: 20px; gap: 9px; }
-  .pr-sample strong { display: none; }
-  .pr-sample span { top: 5px; right: 5px; width: 27px; height: 27px; }
-}
+@media (max-width: 660px) {
+  /* One wrapping row flow: mode and tools, prompt, model and settings, price and Generate. */
+  .pr-create { width: calc(100% - 2 * max(8px, 2.6vw)); }
+  .pr-create .pr-composer { flex-flow: row wrap; align-items: center; align-content: flex-start; padding: 10px; gap: 8px 6px; }
+  .pr-composer :is(.pr-compose-top, .pr-prompt-toolbar, .pr-prompt-settings) { display: contents; }
+  .pr-composer .pr-prompt-line { order: 1; margin-left: auto; gap: 4px; }
+  .pr-composer .pr-prompt-input { order: 2; flex: 1 0 100%; padding: 12px 12px 10px; }
+  .pr-create-messages { order: 3; flex: 1 0 100%; }
+  .pr-compose-model, .pr-prompt-settings > [aria-label="Image count"] { order: 4; }
+  .pr-compose-model { flex: 10 1 50%; }
+  .pr-prompt-settings > * { order: 5; }
+  .pr-compose-dock { order: 6; flex: 1 0 100%; gap: 8px; padding: 6px; }
 
-@media (max-width: 380px) {
+  .pr-compose-fold, .pr-compose-unfold, .pr-prompt-line > .pr-icon, .pr-prompt-text-button { width: 44px; height: 44px; }
+  .pr-prompt-text-button { justify-content: center; padding: 0; }
+  .pr-prompt-text-button svg { width: 18px; height: 18px; }
+  .pr-compose-mode { padding: 0; }
+  .pr-compose-mode button { justify-content: center; min-width: 44px; min-height: 44px; padding-inline: 12px; }
   .pr-compose-mode svg { display: none; }
+  .pr-compose-model > button, .pr-prompt-settings > button { padding-inline: 9px; gap: 3px; }
+  .pr-compose-model > button { padding-inline: 11px 9px; }
+  .pr-compose-model > button span { font-size: .8125rem; }
+  .pr-prompt-settings > button > span > svg, .pr-prompt-settings > button > svg:first-child { display: none; }
+  .pr-prompt-settings > [aria-label="Image count"] { flex: 1 0 auto; justify-content: space-between; padding: 0; }
+  .pr-prompt-settings > [aria-label="Image count"] button { width: 44px; height: 44px; margin-block: -1px; }
+  .pr-composer .pr-prompt-input textarea { min-height: 48px; }
+  .pr-composer .pr-prompt-foot { padding-top: 8px; }
+  .pr-composer .pr-prompt-assist button { min-width: 44px; height: 44px; }
+  .pr-composer .pr-prompt-assist .pr-enhance { width: 44px; padding: 0; }
+  .pr-enhance span { display: none; }
+  .pr-refs .pr-add { min-width: 44px; height: 44px; padding-inline: 11px; }
+  /* Video adds two more buttons; without icons they still share one row. */
+  .pr-refs:has([aria-label="Add audio input"]) { gap: 4px; }
+  .pr-refs:has([aria-label="Add audio input"]) .pr-add { padding-inline: 8px; }
+  .pr-refs:has([aria-label="Add audio input"]) .pr-add svg { display: none; }
+  .pr-compose-dock .pr-cost { flex: 1 1 0; padding-left: 10px; line-height: 1.3; }
+  .pr-cost > :first-child { display: none; }
+  .pr-compose-dock .pr-compose-generate { flex: 0 0 auto; min-width: 0; max-width: 62%; padding-inline: 16px; }
+  .pr-compose-dock .pr-compose-generate svg:last-child:not(.animate-spin) { display: none; }
+  .pr-create[data-expanded="false"] .pr-cost-note { display: none; }
 }
 
-@media (max-height: 550px) {
-  .pr-create-stage { padding-top: 12px; }
-  .pr-create .pr-composer { gap: 12px; }
-  .pr-compose-dock { position: static; }
+@media (max-width: 374px) {
+  .pr-composer .pr-prompt-line, .pr-create .pr-composer { column-gap: 3px; }
+  .pr-compose-mode button { width: 44px; padding: 0; font-size: 0; }
+  .pr-compose-mode svg { display: block; }
+  .pr-refs .pr-add svg { display: none; }
+  .pr-compose-dock .pr-compose-generate { padding-inline: 14px; }
+}
+
+@media (max-width: 345px) {
+  .pr-compose-model { flex-basis: 100%; }
 }

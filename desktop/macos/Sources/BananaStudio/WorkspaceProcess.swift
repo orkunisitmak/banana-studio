@@ -9,10 +9,12 @@ final class WorkspaceProcess {
     private var started = false
     private var shuttingDown = false
     private var startup: WorkspaceStartup?
+    private lazy var keys = KeyDelivery { [weak self] in self?.activate($0) }
     private(set) var origin: URL?
     private(set) var bootstrap = ""
     var ready: ((URL, String) -> Void)?
     var failed: (() -> Void)?
+    var keysUnreadable: (() -> Void)?
     static var dataDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Banana Studio", isDirectory: true)
     }
@@ -41,7 +43,8 @@ final class WorkspaceProcess {
         process = task; input = stdin; output = stdout
         try task.run()
         startup = WorkspaceStartup { [weak self] in self?.finishFailure() }
-        try send(["dataDirectory": Self.dataDirectory.path, "webRoot": resources.appendingPathComponent("workspace/web").path, "bootstrap": bootstrap, "keys": try KeyVault.all()])
+        try send(["dataDirectory": Self.dataDirectory.path, "webRoot": resources.appendingPathComponent("workspace/web").path, "bootstrap": bootstrap, "keysPending": true])
+        refreshKeys()
     }
     private func receive(_ data: Data) {
         guard !data.isEmpty else { return }; buffer.append(data)
@@ -50,7 +53,7 @@ final class WorkspaceProcess {
             let line = buffer.subdata(in: 0..<range.lowerBound); buffer.removeSubrange(0..<range.upperBound)
             guard !started, let value = try? JSONSerialization.jsonObject(with: line) as? [String: Any], value["event"] as? String == "ready", let raw = value["origin"] as? String, let url = URL(string: raw), url.scheme == "http", url.host == "127.0.0.1", url.port != nil else { continue }
             guard startup?.ready() == true else { continue }
-            started = true; origin = url; ready?(url, bootstrap)
+            started = true; origin = url; keys.workspaceReady(); ready?(url, bootstrap)
         }
     }
     private func send(_ value: [String: Any]) throws {
@@ -58,7 +61,13 @@ final class WorkspaceProcess {
         guard let handle = input?.fileHandleForWriting else { throw LaunchError.missingRuntime }
         try handle.write(contentsOf: data)
     }
-    func refreshKeys() throws { try send(["action": "keys", "keys": try KeyVault.all()]) }
+    func refreshKeys(removed: [ProviderKey] = []) { keys.refresh(removed: removed) }
+    private func activate(_ contents: KeyVault.Contents) {
+        guard !shuttingDown else { return }
+        // A closed pipe means the workspace ended, which is reported separately.
+        try? send(["action": "keys", "keys": contents.keys, "incomplete": !contents.complete, "removed": contents.removed])
+        if !contents.complete { keysUnreadable?() }
+    }
     private func failOnce() {
         guard !shuttingDown, startup?.fail() == true else { return }
         finishFailure()

@@ -34,6 +34,27 @@ test('a donor list before "to image N" binds every donor and keeps the destinati
   assert.equal(prepareEditableImagePrompt('from image 2 to image 1', refs), `from ${T('b')} to ${T('a')}`);
 });
 
+test('a count or measure after one image is not another reference', () => {
+  for (const rest of [', 3 people walk', ' and 2 dogs on the sofa', ', 3 kişi yürüsün', ', 3 inşaat işçisi', ', 2-3 people', ' - 2 women talking', ', 3-person band', ', 2.5 meters tall', ' to 50% opacity', ', 2,5 metre uzunluğunda', ' and 2,5 cm wide']) {
+    assert.equal(prepareEditableImagePrompt(`Use image 1${rest}`, refs), `Use ${T('a')}${rest}`);
+  }
+  assert.equal(prepareEditableImagePrompt('Use image 1, 2, 3 people', refs), `Use ${T('a')} and ${T('b')}, 3 people`);
+});
+
+test('a singular list still binds its numbers', () => {
+  assert.equal(prepareEditableImagePrompt('combine image 1 and 2 into one', refs), `combine ${T('a')} and ${T('b')} into one`);
+  assert.equal(prepareEditableImagePrompt('blend image 1, 2 and 3.', refs), `blend ${T('a')} and ${T('b')} and ${T('c')}.`);
+  assert.equal(prepareEditableImagePrompt('image 1, image 2 and image 3', refs), `${T('a')} and ${T('b')} and ${T('c')}`);
+  for (const list of ['image 1,2,3', 'image 1, 2,3', 'image 1, 2, 3']) for (const rest of ['', ' kullan', ' in one scene']) {
+    assert.equal(prepareEditableImagePrompt(list + rest, refs), `${T('a')} and ${T('b')} and ${T('c')}${rest}`);
+  }
+  for (const rest of [' have the same light', ' both face left', ' look alike', ' are twins', ' kullan', ' birlikte dursun', ' birleştir']) {
+    assert.equal(prepareEditableImagePrompt(`image 1 and 2${rest}`, refs), `${T('a')} and ${T('b')}${rest}`);
+    assert.equal(prepareEditableImagePrompt(`image 1, 2${rest}`, refs), `${T('a')} and ${T('b')}${rest}`);
+  }
+  assert.equal(prepareEditableImagePrompt('image 1,2,3 people', refs), `${T('a')} and ${T('b')},3 people`);
+});
+
 test('bound lists follow their images after a reference is inserted', () => {
   const stored = prepareEditableImagePrompt('Combine images 1, 2, and 3', refs);
   assert.equal(resolveStableImageReferences(stored, [{ id: 'z' }, ...refs]), 'Combine image 2 and image 3 and image 4');

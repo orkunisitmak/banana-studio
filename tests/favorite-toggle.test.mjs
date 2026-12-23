@@ -8,14 +8,14 @@ const source=fs.readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
 const start=source.indexOf('  const handleToggleFavorite = async');
 const end=source.indexOf('  const handleMoveImages = async',start);
 assert.ok(start>0&&end>start);
-const {code}=await transform(`export const createHandler=(toggleFavorite,setGeneratedMedia,favoriteTogglesRef,console)=>{${source.slice(start,end)}return handleToggleFavorite;};`,{loader:'ts',format:'esm'});
+const {code}=await transform(`export const createHandler=(toggleFavorite,setGeneratedMedia,favoriteTogglesRef,console,toast)=>{${source.slice(start,end)}return handleToggleFavorite;};`,{loader:'ts',format:'esm'});
 const {createHandler}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const fixture=()=>{
   let rows=[{id:'a',isFavorite:false},{id:'b',isFavorite:false}];
-  const calls=[],pending=new Set();
-  const handler=createHandler((id,value)=>{const task=deferred();calls.push({id,value,...task});return task.promise;},update=>{rows=update(rows);},{current:pending},{error(){}});
-  return {handler,calls,pending,get rows(){return rows;}};
+  const calls=[],pending=new Set(),errors=[];
+  const handler=createHandler((id,value)=>{const task=deferred();calls.push({id,value,...task});return task.promise;},update=>{rows=update(rows);},{current:pending},{error(){}},{error:title=>errors.push(title)});
+  return {handler,calls,pending,errors,get rows(){return rows;}};
 };
 
 test('overlapping favorite clicks cannot overwrite rollback; failure releases the media lock',async()=>{
@@ -28,6 +28,7 @@ test('overlapping favorite clicks cannot overwrite rollback; failure releases th
   f.calls[0].reject(new Error('synthetic save failure'));
   await first;await overlapping;
   assert.equal(f.rows[0].isFavorite,false);
+  assert.deepEqual(f.errors,['Favorite Not Saved']);
   assert.equal(f.pending.size,0);
   const next=f.handler({...f.rows[0]});
   assert.equal(f.calls.length,2);

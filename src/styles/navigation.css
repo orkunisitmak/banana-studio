@@ -1,10 +1,13 @@
-/* The composer overrides this inset only when it has a visible bottom bar. */
-:root { --generation-bar-safe-area: max(16px, env(safe-area-inset-bottom)); }
+/* useComposerDock replaces the safe area with the docked prompt box's height. */
+:root {
+  --pr-bar-inset: max(16px, env(safe-area-inset-bottom));
+  --generation-bar-safe-area: var(--pr-bar-inset);
+}
 
 .pr-gallery-scroll {
   --nav-control: 40px;
   scroll-padding-top: calc(var(--pr-head) + 12px);
-  scroll-padding-bottom: max(16px, env(safe-area-inset-bottom));
+  scroll-padding-bottom: var(--generation-bar-safe-area);
 }
 
 .pr-gallery-scroll[data-covered="true"] { overflow-y: hidden; }
@@ -42,13 +45,13 @@
 
 .pr-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   height: 100%;
 }
 
-.pr-brand, .pr-dock button, .pr-nav-button, .pr-filters button {
+.pr-brand, .pr-nav-button, .pr-filters button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -67,31 +70,6 @@
 }
 
 .pr-brand svg { color: #ebf4ff; filter: drop-shadow(0 0 10px #76b5ff70); }
-
-.pr-dock {
-  display: flex;
-  padding: 5px;
-  border-radius: 999px;
-  border: 1px solid #b6d4ff4a;
-  border-top-color: #eff8ffb8;
-  background: linear-gradient(158deg, #e9f6ff26, #0a143853 55%, #578ff52c), #0a173b85;
-  box-shadow: inset 0 2px 6px #dfedff26, inset 0 -2px 7px #050f274d, 0 9px 24px #030a233d;
-}
-
-.pr-dock button {
-  height: 42px;
-  min-width: 115px;
-  padding-inline: 21px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -.015em;
-}
-
-.pr-dock [aria-current="page"] {
-  background: linear-gradient(115deg, #4479ff, var(--pr-accent) 65%, #285de8);
-  box-shadow: 0 4px 13px #06174673, inset 0 1px 1px #e3eeff93, inset 0 -2px 5px #163eaf70;
-  color: white;
-}
 
 .pr-head-tools, .pr-gallery-actions {
   display: flex;
@@ -258,7 +236,6 @@
 }
 
 @media (hover: hover) {
-  .pr-dock button:not([aria-current]):enabled:hover,
   .pr-nav-button:enabled:hover, .pr-menu-line:enabled:hover,
   .pr-filters button[aria-pressed="false"]:hover, .pr-layout-option[aria-pressed="false"]:hover {
     background-color: #b2d4ff22;
@@ -300,8 +277,6 @@
   .pr-head { display: flex; justify-content: space-between; gap: 5px; }
   .pr-brand { font-size: 20px; gap: 3px; }
   .pr-brand svg { width: 24px; height: 24px; }
-  .pr-dock { padding: 4px; }
-  .pr-dock button { height: 39px; min-width: 0; padding-inline: 12px; gap: 5px; font-size: 13px; }
   .pr-head-tools, .pr-gallery-actions { gap: 5px; }
   .pr-gallery-band { padding-block: 10px 15px; }
   .pr-gallery-heading, .pr-gallery-heading h1 { gap: 7px; }
@@ -323,9 +298,6 @@
 @media (max-width: 470px) {
   .pr-gallery-scroll { --nav-control: 36px; }
   .pr-head-tools, .pr-gallery-actions { gap: 3px; }
-  .pr-dock { padding: 3px; }
-  .pr-dock button { padding-inline: 8px; gap: 4px; }
-  .pr-dock button svg { width: 15px; }
   .pr-gallery-top { gap: 10px 6px; }
   .pr-gallery-heading:has(button) { grid-column: 1 / -1; }
   .pr-gallery-heading:has(button) ~ .pr-gallery-actions { grid-area: 3 / 1 / 4 / -1; justify-self: start; }
@@ -333,19 +305,12 @@
 
 @media (max-width: 410px) {
   .pr-brand { font-size: 18px; gap: 2px; }
-  .pr-dock button { padding-inline: 6px; }
   .pr-filters button { padding-inline: 6px; gap: 4px; font-size: 13px; }
-}
-
-@media (max-width: 384px) {
-  .pr-dock button { padding-inline: 9px; }
-  .pr-dock button svg { display: none; }
 }
 
 @media (max-width: 370px) {
   .pr-brand { min-width: 32px; }
   .pr-brand span { display: none; }
-  .pr-dock button { padding-inline: 8px; }
   .pr-head-tools { gap: 2px; }
   .pr-filters button { padding-inline: 5px; font-size: 12px; }
   .pr-gallery-heading h1 { font-size: 27px; }

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const fixture = {};
 globalThis.__nb3Routes = fixture;
 const sources = {
-  auth: `export const createUserScopedClient=()=>({}); export const applyCors=()=>{};
+  auth: `export const createUserScopedClient=()=>({}); export const createServiceRoleClient=()=>({}); export const applyCors=()=>{};
     export async function requireUser(req,res){if(req.headers.authorization==='Bearer owner')return {id:'owner'};res.status(401).end();return null;}`,
   providerConfiguration: 'export const admitProvider=async()=>"fal";',
   openaiGuard: `export async function startPaidRequest(_req,res,user,kind,provider){f.events.push(['admit',user.id,kind,provider]);if(f.denied){res.status(429).end();return null;}return {finish:async outcome=>{f.events.push(['finish',outcome]);}};}`,

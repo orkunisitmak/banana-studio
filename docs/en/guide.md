@@ -10,24 +10,24 @@ For personal work on a Mac or Windows PC, use the [standalone download](desktop.
 
 For a shared browser workspace, use a [self-hosted web deployment](deploy.md). Its owner manages Google sign-in, access and server API keys. Desktop and web galleries are separate; there is no automatic transfer between them.
 
-## Move between Gallery and Create
+## Write prompts from the gallery
 
-The header has two views. **Gallery** holds your results, folders and search. **Create** holds the prompt, references, model, settings and cost estimate. Switching views keeps your draft and your place in the gallery, and never starts a generation. The header also stays visible while an item is open; choosing either view closes that item. Create is not available in a read-only gallery.
+The gallery and the prompt box share one screen. Your results, folders and search fill the page; the box at the bottom holds the prompt, references, model, settings and cost estimate, and stays in place as you browse. On phones and very short windows it folds to the prompt and the generate button: tap the prompt or the arrow to open every setting, and tap the gallery to fold it again. While an item is open the box steps aside and keeps your draft. A read-only gallery has no prompt box.
 
 ## Make your first image
 
 1. Open **Provider keys** in the desktop app, or ask your web workspace owner to configure a provider.
 2. Add the key for your intended route. For example, add a fal.ai key to use the default image routes.
-3. Open **Create**, then select image generation and your model. If using an alternative such as direct OpenAI for Sunburst, select that provider in **AI settings → Provider routing**.
+3. In the prompt box at the bottom of the gallery, select image generation and your model. If using an alternative such as direct OpenAI for Sunburst, select that provider in **AI settings → Provider routing**.
 4. Describe your idea: “A warm editorial illustration of a mountain cabin at sunrise, simple shapes, wide composition.”
 5. Choose aspect ratio, size, quality and image count where supported. The cost estimate is a guide, not a fixed price.
-6. Select **Generate image**. Follow the job in **Gallery**, then open or download the result.
+6. Select **Generate image**. Follow the job in the gallery above, then open or download the result.
 
 You can write the prompt yourself. Enhance and Brainstorm are optional and may need a different provider key.
 
 ## Use references without accidentally editing them
 
-In **Create**, add images with **REF / Add reference images** or from the reference library. For a quick start, select one of the gallery thumbnails shown beside the composer (in a strip on phones); up to four suitable images appear. To use any other result, choose **Use as Reference** on its gallery card or **Reference** in its details. Use the `@` menu to identify their roles: an object, a person, a color palette or a style example.
+In the prompt box, add images with **Image / Add reference images** or from the reference library. You can also drop files anywhere on the gallery. To use an existing result, drag its card onto the prompt box, or choose **Use as Reference** on its gallery card or **Reference** in its details. Use the `@` menu to identify their roles: an object, a person, a color palette or a style example.
 
 For example: “Create a new split-screen scene. Use the person from `@[Reference 1]` on the left and the person from `@[Reference 2]` on the right.” Use the actual labels offered by the editor.
 
@@ -41,7 +41,9 @@ Saved **People** entries group identity photos of the same person. Multiple phot
 
 ![The real Brainstorm panel over existing generated covers](../assets/brainstorm-real.jpg)
 
-For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the **Create** settings. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
+For images, open **Brainstorm** and choose **Simple** for general visual concepts or **YouTube** for cover concepts. Set the idea count independently from the image count in the prompt box. For example, five ideas and four images per idea create twenty outputs. The reference-role summary groups identity photos so six photos of one person still count as one person. [Muse Video 2](#muse-video-2) offers a separate choice of three text ideas, not a batch of videos.
+
+Under **How to generate**, **1 image first** (the default) generates only the first requested image and waits for your approval in the gallery before sending the rest. That image counts toward the total and uses the provider's normal price or plan quota. If you stop, change the prompt or settings, or reload the page, the remaining images are not sent. **Generate all** sends the whole batch at once; it is required when one **Nano Banana 3** or **Seedream 5.5** request makes several images or layers.
 
 Use **Enhance** when you want to develop the current idea rather than request a batch of different concepts. It prepares instructions for your selected generation model; review or edit the text before submitting. **Revert** restores the draft from before preparation.
 
@@ -93,7 +95,7 @@ Footage analysis accepts published videos with a known duration up to 2.5 hours;
 
 ## Generate video
 
-In **Create**, switch to video and choose a model first: supported modes, durations, sizes and inputs differ.
+In the prompt box, switch to video and choose a model first: supported modes, durations, sizes and inputs differ.
 
 | Family | Workflow |
 | --- | --- |
@@ -150,9 +152,9 @@ The gallery opens in **Mosaic**, a composed layout that may crop the edges of a 
 
 Open an image to see it uncropped. Scroll/pinch to zoom, drag to pan and double-click to fit. The filmstrip shows nearby items; select one to jump to it, or use the left/right arrows outside text fields. Use the Details toggle or **Shift+B** to hide the details panel. On mobile, swipe left/right to navigate and down on the image to dismiss the viewer. Editing gestures stay dedicated to drawing the selection.
 
-To reuse an open result, choose **Re-create** to restore its prompt and settings in **Create**, or **Reference** to add it to your current draft. Neither starts a generation. Variations explore alternatives and do submit a new request.
+To reuse an open result, choose **Re-create** to restore its prompt and settings in the prompt box, or **Reference** to add it to your current draft. Neither starts a generation. Variations explore alternatives and do submit a new request.
 
-Use multi-select to move or download work together, and filter by images, videos or favorites. The image comparison dialog can compare selected images; an edited image also has its own **Comparison** switch for the source/result slider. Search with the header search control (**⌘K / Ctrl+K**); choosing a result from Create returns you to Gallery. Save templates to reuse prompts and settings, and keep identity collections in People separately from general references.
+Use multi-select to move or download work together, and filter by images, videos or favorites. The image comparison dialog can compare selected images; an edited image also has its own **Comparison** switch for the source/result slider. Search with the header search control (**⌘K / Ctrl+K**). Save templates to reuse prompts and settings, and keep identity collections in People separately from general references.
 
 Public folder links and multi-user administration belong to the hosted web workspace. Local Mac folders do not get public URLs.
 
@@ -160,18 +162,20 @@ Public folder links and multi-user administration belong to the hosted web works
 
 In **Workspace admin → Usage**, choose a date range to see logged spend by category. Expand a member to see requests and costs by model or open their gallery. **Unknown** means no price was logged; **partial** totals include only the known charges. **Provider billing** shows separate account totals for each provider’s own reporting period.
 
-Manage sign-in under **Access**. **Settings → Usage history** clears app logs for all dates, not just the selected period. It does not reset provider billing.
+Manage sign-in under **Access**; you cannot remove your own access there. **Settings → Usage history** clears app logs for all dates, not just the selected period. This also resets this month's spending for every limit, so accounts stopped by their limit can generate again. It does not reset provider billing.
 
 ## Set a monthly spending limit
 
 Members and desktop users can see this month's estimated spend (calendar month, UTC) in **AI settings**. On desktop you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins see their spend and set a default for members under **Workspace admin → Settings → Monthly spending**. They can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.
 
-When the limit is reached, new generations, edits, videos, Enhance and Brainstorm requests stop with a *Spending Limit Reached* message. Jobs that were already accepted still finish, so the last request can take spend slightly past the limit.
+When the limit is reached, new generations, edits, videos, Enhance and Brainstorm requests stop with a *Spending Limit Reached* message. Queued and running images and videos count from the moment they are accepted, at the price shown in the composer, so several requests sent together cannot pass the limit between them. When one finishes, its recorded cost replaces the held amount; a failed or cancelled one gives it back. If a generation costs more than what is left, it is refused with the amounts in the message.
+
+Some models have no fixed price in advance (GPT Image and token-billed Nano Banana models, and videos whose clip length is unknown). They start while the total is below the limit and are held at the per-model reserve described below, so only the last one can finish slightly past the limit. Enhance and Brainstorm hold nothing; their actual cost is added when they finish.
 
 fal.ai publishes a request's charge after the result, so its images and Seedance videos first appear without a cost. The server reads the actual charge from fal billing a few minutes later and retries for up to about four days. The fal key must be allowed to read billing: on a hosted workspace, set `FAL_ADMIN_KEY` to a key with fal's **BILLING** preset. Without that access these costs stay unknown.
 
 A generation has no recorded cost while that lookup is pending, or when its provider reports none (Nano Banana 3 displays resolution-based token cost previews and uses a $0.50 fallback reserve when billing is omitted). Its usage log keeps an empty cost, but the monthly spending total counts each one at a conservative per-model reserve (erring on the high side, with a $1.00 fallback for unlisted models) rather than treating it as free or pausing immediately. The spending meter and the limit-reached message note how many generations were counted at an estimate, so the limit may be reached slightly early and raising it resumes new requests.
 
-The limit is a guardrail for normal use, not a hard billing cap. It is checked on the server before every paid request, but it adds up Banana Studio's own usage records. For OpenAI image, H3 and text requests the server writes that record. For fal.ai images, EvoLink, Seedance and Gemini the app writes it after the generation, so a modified client could leave it out. Your provider bills separately, and its invoice can differ from these estimates.
+The limit is a guardrail for normal use, not a hard billing cap. It is checked on the server before every paid request, but it adds up Banana Studio's own usage records. The server writes the record for accepted images and videos and for text requests. The app in the browser records only what remains: text sent directly to Google Gemini, including YouTube footage analysis, and a video whose server record could not be saved. A modified client could leave those out. Your provider bills separately, and its invoice can differ from these estimates.
 
 Next: [Desktop](desktop.md) · [Keys](models.md) · [Web deployment](deploy.md) · [Development](development.md) · [Security](../../SECURITY.md)

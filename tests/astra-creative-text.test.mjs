@@ -16,7 +16,7 @@ const adapters = {
     export const logUsage = async (action, model) => account.usage.push([action, model]);`,
   runtimeConfig: 'export const isLocalWorkspace = () => true;',
   storageService: 'export const refreshMediaAccessUrl = async url => url;',
-  imageCompression: 'export const compressBase64Image = async data => ({ data });',
+  imageCompression: 'export const compressBase64Image = async data => ({ data, mimeType: "image/jpeg" });',
   openaiImageService: 'export function generateOpenAIImage() { throw Error("Unexpected image request"); }',
 };
 const bundle = await build({

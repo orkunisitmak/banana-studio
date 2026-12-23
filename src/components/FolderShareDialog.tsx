@@ -3,6 +3,9 @@ import { AlertCircle, Check, Clock, Copy, ExternalLink, Link, Loader2, X } from 
 import type { Folder } from '../types';
 import { manageFolderShare, type FolderShareStatus } from '../services/folderShareService';
 
+/** A change goes on after its window closes. The next window waits for it, or it would read the state before it. */
+const runningChanges = new Map<string, Promise<unknown>>();
+
 export const FolderShareDialog: React.FC<{ folder: Folder; onClose: () => void }> = ({ folder, onClose }) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<FolderShareStatus | null>(null);
@@ -13,14 +16,16 @@ export const FolderShareDialog: React.FC<{ folder: Folder; onClose: () => void }
   useEffect(() => {
     dialog.current?.showModal();
     let cancelled = false;
-    manageFolderShare(folder.id, 'status').then(value => { if (!cancelled) setStatus(value); })
+    Promise.resolve(runningChanges.get(folder.id)).then(() => manageFolderShare(folder.id, 'status')).then(value => { if (!cancelled) setStatus(value); })
       .catch(error => { if (!cancelled) setError(error.message); })
       .finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
   }, [folder.id]);
   const update = async (action: 'status' | 'create' | 'revoke') => {
     setBusy(true); setError(''); setCopyState('idle');
-    try { setStatus(await manageFolderShare(folder.id, action)); }
+    const request = manageFolderShare(folder.id, action);
+    if (action !== 'status') runningChanges.set(folder.id, request.catch(() => {}).finally(() => { runningChanges.delete(folder.id); }));
+    try { setStatus(await request); }
     catch (error) { setError(error instanceof Error ? error.message : 'Sharing could not be updated.'); }
     finally { setBusy(false); }
   };
@@ -28,7 +33,7 @@ export const FolderShareDialog: React.FC<{ folder: Folder; onClose: () => void }
     try { await navigator.clipboard.writeText(url); setCopyState('copied'); }
     catch { setCopyState('blocked'); }
   };
-  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
+  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}
     aria-labelledby="folder-share-title" aria-describedby="folder-share-scope folder-share-limits"
     className="pr-popover m-auto max-h-[calc(100dvh_-_2rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto overscroll-contain p-4 text-[color:var(--pr-text)] backdrop:bg-[#030916]/80 sm:p-6">
     <header className="flex items-start gap-3">
@@ -39,7 +44,7 @@ export const FolderShareDialog: React.FC<{ folder: Folder; onClose: () => void }
         <h2 id="folder-share-title" className="pr-title text-xl">Share folder</h2>
         <p className="mt-0.5 text-sm text-royal-300 [overflow-wrap:anywhere]">{folder.name}</p>
       </div>
-      <button aria-label="Close sharing" onClick={onClose} disabled={busy} className="pr-icon grid h-11 w-11 shrink-0 place-items-center disabled:opacity-40">
+      <button aria-label="Close sharing" onClick={onClose} className="pr-icon grid h-11 w-11 shrink-0 place-items-center">
         <X aria-hidden="true" className="h-5 w-5" />
       </button>
     </header>

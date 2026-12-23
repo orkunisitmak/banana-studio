@@ -8,7 +8,7 @@ const start = source.indexOf('  const handleUseAsReference = async');
 const end = source.indexOf('  // --- Template Handlers ---', start);
 assert.ok(start >= 0 && end > start);
 const compiled = transformSync(`module.exports = env => {
-  const { flushSync, setConfig, toast, getReferenceImageLimit, FileReader, console, workspaceStorage, recreateLoadIdRef, galleryVideoDuration } = env;
+  const { flushSync, setConfig, setReferenceReads, toast, getReferenceImageLimit, FileReader, console, workspaceStorage, recreateLoadIdRef, galleryVideoDuration } = env;
   ${source.slice(start, end)}
   return handleUseAsReference;
 };`, { loader: 'ts', format: 'cjs' }).code;
@@ -18,6 +18,7 @@ const stale = `${base}?token=expired`, fresh = `${base}?token=renewed`;
 
 const createHandler = (t, { failRefresh = false, onRead, galleryVideoDuration } = {}) => {
   const fetched = [], toasts = [], added = [];
+  let reads = 0;
   const recreateLoadIdRef = { current: 0 };
   t.mock.method(globalThis, 'fetch', async url => {
     fetched.push(String(url));
@@ -36,7 +37,7 @@ const createHandler = (t, { failRefresh = false, onRead, galleryVideoDuration } 
   new Function('module', compiled)(module);
   const handler = module.exports({
     recreateLoadIdRef, galleryVideoDuration,
-    flushSync: fn => fn(),
+    flushSync: fn => fn(), setReferenceReads: update => { reads = update(reads); },
     setConfig: update => {
       const next = update({ referenceImages: [], mode: 'image' });
       added.push(...next.referenceImages, ...(next.referenceVideos || []));
@@ -56,8 +57,24 @@ const createHandler = (t, { failRefresh = false, onRead, galleryVideoDuration } 
       },
     },
   });
-  return { handler, fetched, toasts, added, recreateLoadIdRef };
+  return { handler, fetched, toasts, added, recreateLoadIdRef, reads: () => reads };
 };
+const until = async ready => { while (!ready()) await new Promise(resolve => setImmediate(resolve)); };
+
+test('Generate stays on hold until the reference is in the draft, and a failed read releases it', async t => {
+  let pending;
+  const { handler, added, reads } = createHandler(t, { onRead: reader => { pending = reader; } });
+  const adding = handler({ id: 'a', mediaType: 'image', url: stale });
+  await until(() => pending);
+  assert.deepEqual([reads(), added.length], [1, 0]);
+  pending.onloadend();
+  await adding;
+  assert.deepEqual([reads(), added.length], [0, 1]);
+
+  const failed = createHandler(t, { failRefresh: true });
+  await failed.handler({ id: 'a', mediaType: 'image', url: stale });
+  assert.equal(failed.reads(), 0);
+});
 
 test('Use as reference renews an expired signed link before downloading it', async t => {
   const { handler, fetched, toasts, added } = createHandler(t);
@@ -70,9 +87,11 @@ test('Use as reference renews an expired signed link before downloading it', asy
 test('a cleared or replaced draft ignores a late gallery image decode', async t => {
   let pending;
   const { handler, recreateLoadIdRef, added, toasts } = createHandler(t, { onRead: reader => { pending = reader; } });
-  await handler({ id: 'a', mediaType: 'image', url: stale });
+  const adding = handler({ id: 'a', mediaType: 'image', url: stale });
+  await until(() => pending);
   recreateLoadIdRef.current++;
   pending.onloadend();
+  await adding;
   assert.deepEqual(added, []);
   assert.deepEqual(toasts, []);
 });

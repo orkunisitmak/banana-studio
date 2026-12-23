@@ -46,7 +46,7 @@ for (const model of ['gpt-6.2-sol', 'gemini-4-hydrogen']) {
       assert.equal(res.code, status);
       assert.ok(res.body?.error, 'an error is returned');
       assert.doesNotMatch(res.body.error, /Opus/, res.body.error);
-      assert.match(res.body.error, /Metin modeli/, res.body.error);
+      assert.match(res.body.error, /text model/, res.body.error);
     });
   }
 }

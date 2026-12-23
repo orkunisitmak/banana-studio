@@ -13,6 +13,19 @@ delete process.env.FAL_ADMIN_KEY; // This suite never contacts billing services.
 const owner = '11111111-1111-4111-8111-111111111111';
 const task = 'accepted-once';
 const endpoint = mode => `bytedance/seedream/v5.5/${mode}`;
+// usage_logs as the server uses it: insert once per ID, then complete that row.
+const usageTable = usage => {
+  const filters = [];
+  let patch;
+  const query = {
+    async upsert(row) { if (!usage.some(saved => saved.id === row.id)) usage.push({ ...row }); return {}; },
+    update(values) { patch = values; return query; },
+    eq(key, value) { filters.push(row => row[key] === value); return query; },
+    is(key, value) { return query.eq(key, value); },
+    then(resolve) { for (const row of usage) if (filters.every(matches => matches(row))) Object.assign(row, patch); return Promise.resolve({}).then(resolve); },
+  };
+  return query;
+};
 function fixture(mode, race) {
   const row = { id: 'existing-row', user_id: owner, task_id: task, image_model: 'seedream-5.5', created_at: 1, status: 'processing',
     metadata: { falEndpoint: endpoint(mode), falRequestId: task, seedreamOptions: { mode }, originalPrompt: 'Retain me' } };
@@ -27,7 +40,8 @@ function fixture(mode, race) {
       async createSignedUrls(paths) { ++signatures; return { data: paths.map(path => ({ path, signedUrl: `${url}/storage/v1/object/sign/media/${path}?token=${signatures}` })) }; },
     }) },
     from(table) {
-      if (table === 'usage_logs') return {insert:async record => { assert.equal(record.user_id,owner); assert.equal(record.image_count,row.metadata.seedreamResult.images.length); usage.push(record); return {}; }};
+      if (table === 'usage_logs') return usageTable(usage);
+      if (table === 'usage_cost_checks') return {upsert:async () => ({})};
       const filters = {};
       let update;
       return {
@@ -58,7 +72,7 @@ function fixture(mode, race) {
 }
 
 for (const mode of ['text-to-image', 'edit', 'layerize']) test(`archives the entire ${mode} result before publishing it; reconnect only signs saved files`, async () => {
-  const { db, row, writes, uploads } = fixture(mode);
+  const { db, row, writes, uploads, usage } = fixture(mode);
   const images = [0, 1, 2].map(i => ({ url: png, file_name: `piece-${i}.png`, width: 1, height: 1, file_size: 70, content_type: 'image/png' }));
   const box = { absolute: [0, 0, 1, 1], normalized: [0, 0, 1000, 1000] };
   const ocr = { text: 'Hello', lines: [{ bounding_box: box, runs: [{ text: 'Hello', style: { bold: true, italic: true, similar_font_family: 'Arial', foreground_color: '#FFFFFF' } }] }] };
@@ -69,6 +83,7 @@ for (const mode of ['text-to-image', 'edit', 'layerize']) test(`archives the ent
   assert.equal(uploads.size, 3, 'archive once per output, not twice for the flattened layer list');
   assert.equal(writes.length, 1); assert.equal(row.status, 'completed'); assert.equal(row.metadata.originalPrompt, 'Retain me');
   assert.equal(row.metadata.seedreamResult.images.length, 3);
+  assert.deepEqual(usage.map(entry => [entry.user_id, entry.image_count, entry.estimated_cost]), [[owner, 3, row.metadata.generationCost?.usd ?? null]]);
   assert.doesNotMatch(JSON.stringify(row), /base64|token=|\/object\/sign\//);
   const resumed = await readArchivedSeedreamResult(db, owner, task, endpoint(mode));
   assert.equal(writes.length, 1); assert.notEqual(resumed.images[0].url, response.images[0].url);
@@ -121,7 +136,7 @@ test('hosted PNGs are fetched from the CDN without credentials; interrupted arch
 
 test('archive accounting accepts only the charged request and endpoint, including a real zero',async t=>{
   process.env.FAL_ADMIN_KEY='synthetic-billing';t.after(()=>{delete process.env.FAL_ADMIN_KEY;});
-  const route=endpoint('text-to-image'),{db,row}=fixture('text-to-image');
+  const route=endpoint('text-to-image'),{db,row,usage}=fixture('text-to-image');
   const billing=t.mock.method(globalThis,'fetch',async(value,init)=>{
     const url=new URL(value);assert.equal(url.pathname,'/v1/models/billing-events');
     assert.equal(url.searchParams.get('request_id'),task);assert.equal(url.searchParams.get('endpoint_id'),route);assert.equal(init.headers.Authorization,'Key synthetic-billing');
@@ -131,21 +146,31 @@ test('archive accounting accepts only the charged request and endpoint, includin
   });
   await archiveSeedreamResult(db,owner,task,route,{images:[{url:png}]});
   assert.deepEqual(row.metadata.generationCost,{usd:0,source:'provider_actual'});
+  assert.deepEqual(usage.map(entry=>entry.estimated_cost),[0]);
   await readArchivedSeedreamResult(db,owner,task,route);assert.equal(billing.mock.callCount(),1);
 });
 
-test('a gallery deletion during finalization removes only staged files and never reports success or logs usage',async()=>{
+test('an estimate completes the usage row but never replaces the charge the billing check already saved',async()=>{
+  const route=endpoint('text-to-image'),{db,row,usage}=fixture('text-to-image');
+  const upload=db.storage.from().upload;
+  db.storage.from=(from=>()=>({...from(),upload:async(...args)=>{usage[0].estimated_cost=0;return upload(...args);}}))(db.storage.from);
+  await archiveSeedreamResult(db,owner,task,route,{images:[{url:png},{url:png}]});
+  assert.equal(row.metadata.generationCost.source,'published_estimate');
+  assert.deepEqual(usage.map(entry=>[entry.image_count,entry.estimated_cost]),[[2,0]]);
+});
+
+test('a gallery deletion during finalization removes only staged files, never reports success and keeps the paid usage',async()=>{
   const {db,uploads,writes,removals,usage}=fixture('edit','deleted');
   const unrelated=owner+'/seedream/other-task/0.png';uploads.set(unrelated,'other');
   await assert.rejects(archiveSeedreamResult(db,owner,task,endpoint('edit'),{images:[{url:png},{url:png}]}),/no longer owns this task/);
-  assert.deepEqual([...uploads.keys()],[unrelated]);assert.equal(removals.length,2);assert.equal(writes.length,0);assert.equal(usage.length,0);
+  assert.deepEqual([...uploads.keys()],[unrelated]);assert.equal(removals.length,2);assert.equal(writes.length,0);assert.equal(usage.length,1);
 });
 
 test('a concurrent completed manifest wins the response without duplicate billing or deleting winner files',async()=>{
   const {db,uploads,writes,removals,usage}=fixture('edit','completed');
   const result=await archiveSeedreamResult(db,owner,task,endpoint('edit'),{images:[{url:png,file_name:'candidate.png'}]});
   assert.equal(result.images[0].file_name,'won-by-another-worker.png');assert.match(result.images[0].url,/token=2$/);
-  assert.equal(uploads.size,1);assert.equal(removals.length,0);assert.equal(writes.length,0);assert.equal(usage.length,0);
+  assert.equal(uploads.size,1);assert.equal(removals.length,0);assert.equal(writes.length,0);assert.equal(usage.length,1);
 });
 
 test('lost binding is not permission to delete a live task, and inconclusive lookups stay retryable',async()=>{
@@ -155,6 +180,6 @@ test('lost binding is not permission to delete a live task, and inconclusive loo
       if(race==='rebound')return error instanceof SeedreamArchiveRejected;
       return !(error instanceof SeedreamArchiveRejected) && /confirm deletion/.test(error.message);
     });
-    assert.equal(uploads.size,1);assert.equal(removals.length,0);assert.equal(usage.length,0);
+    assert.equal(uploads.size,1);assert.equal(removals.length,0);assert.equal(usage.length,1);
   }
 });

@@ -37,10 +37,14 @@ enum KeyVault {
             guard SecItemAdd(insert as CFDictionary, nil) == errSecSuccess else { throw VaultError.unavailable }
         } else if result != errSecSuccess { throw VaultError.unavailable }
     }
-    static func all() throws -> [String: String] {
-        var values: [String: String] = [:]
-        for key in ProviderKey.allCases { if let value = try read(key) { values[key.rawValue] = value } }
-        return values
+    struct Contents: Equatable { var keys: [String: String] = [:], complete = true, removed: [String] = [] }
+    /// Every key that can be read. One damaged or denied item must not hide the others.
+    static func all(read: (ProviderKey) throws -> String? = { try KeyVault.read($0) }) -> Contents {
+        var contents = Contents()
+        for key in ProviderKey.allCases {
+            do { if let value = try read(key) { contents.keys[key.rawValue] = value } } catch { contents.complete = false }
+        }
+        return contents
     }
     enum VaultError: Error { case unavailable, invalid }
 }

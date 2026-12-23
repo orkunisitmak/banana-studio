@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { GoogleGenAI } from '@google/genai';
-import { applyCors, requireUser } from './_lib/auth.js';
+import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
 import { startOpenAIRequest, startPaidRequest } from './_lib/openaiGuard.js';
 import { createTaskDeadline, waitForTask } from '../src/lib/shared/asyncTask.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
@@ -17,9 +17,10 @@ interface GeminiGenerateRequest {
   provider?: AIProvider;
   brainstormFormat?: 'wardrobe';
   brainstormCount?: number;
-  usageContext?: { action?: string };
+  usageContext?: { action?: string; prompt?: string };
 }
 
+const TEXT_ACTIONS = ['enhance', 'video_enhance', 'brainstorm', 'variation'];
 const ALLOWED_MODELS = [HYDROGEN, NEON, 'gemini-3-pro-image-preview', 'gemini-nano-banana-2.1'];
 const HYDROGEN_CONFIG_KEYS = ['maxOutputTokens', 'stopSequences', 'responseModalities', 'responseMimeType', 'responseSchema', 'responseJsonSchema', 'systemInstruction', 'safetySettings', 'tools', 'toolConfig', 'thinkingConfig', 'mediaResolution', 'seed', 'presencePenalty', 'frequencyPenalty'];
 const ALLOWED_CONFIG_KEYS = [
@@ -32,7 +33,7 @@ const ALLOWED_CONFIG_KEYS = [
 // Vercel's serverless functions enforce a hard ~4.5 MB request body limit
 // across all plans; `bodyParser.sizeLimit` is a Next.js-only knob and would
 // be silently ignored here. Reference images therefore have to be downscaled
-// + re-encoded as JPEG on the client (see `services/imageCompression.ts`)
+// + re-encoded as JPEG or WebP on the client (see `services/imageCompression.ts`)
 // before they are bundled into a single request.
 //
 // `maxDuration` is set to 300 (the Pro-plan max) because brainstorm with
@@ -124,11 +125,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid chat input.' }); }
   }
   const guard = vendor === 'openrouter' ? await startOpenAIRequest(req, res, user, 'text', undefined, 'OpenRouter')
-    : await startPaidRequest(req, res, user, text ? 'text' : 'image', vendor);
+    : await startPaidRequest(req, res, user, text ? 'text' : 'image', vendor, text ? undefined : { model });
   if (!guard) return;
 
   const startedAt = Date.now();
-  const provider = createTaskDeadline(250_000, undefined, 'Gemini yanıt süresi aşıldı. İstek otomatik olarak tekrarlanmadı. Yeniden deneyebilirsin.');
+  const provider = createTaskDeadline(250_000, undefined, 'Gemini took too long to answer. The request was not repeated automatically. You can try again.');
   // Negotiate the same status/result protocol as the text proxy. Heartbeats
   // prevent a long video read from becoming a silent, idle HTTP connection.
   // Existing clients continue to receive the original JSON response.
@@ -147,6 +148,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     provider.abort(new DOMException('Client disconnected', 'AbortError'));
   };
   res.on?.('close', close);
+  const recordUsage = async (cost: number | null) => {
+    const { action, prompt } = body.usageContext ?? {};
+    const accounting = createTaskDeadline(5_000);
+    try {
+      const { error } = await waitForTask(createUserScopedClient(req).from('usage_logs').insert({
+        user_id: user.id, action: action && TEXT_ACTIONS.includes(action) ? action : 'enhance', model,
+        prompt: String(prompt ?? '').slice(0, 500), image_count: 0, estimated_cost: cost,
+      }).abortSignal(accounting.signal), accounting.signal);
+      return { usageLogged: !error, usageLoggingPending: false };
+    } catch {
+      // The write may still commit. A second copy from the browser would double the charge.
+      return { usageLogged: false, usageLoggingPending: true };
+    } finally { accounting.dispose(); }
+  };
   try {
     if (streaming) {
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -158,7 +173,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const response = vendor === 'gemini' ? await waitForTask(new GoogleGenAI({ apiKey }).models.generateContent({
       model, contents, config: { ...safeConfig, abortSignal: provider.signal, httpOptions: { timeout: 250_000 } },
     } as Parameters<GoogleGenAI['models']['generateContent']>[0]), provider.signal)
-      : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model), provider.signal);
+      : await waitForTask(generateGeminiChat(vendor, apiKey, chat!, provider.signal, brainstorm, wardrobe, body.brainstormCount, model, recordUsage), provider.signal);
     await guard.finish('completed');
 
     // Surfaced in `vercel logs` so we can see how long each Gemini call took

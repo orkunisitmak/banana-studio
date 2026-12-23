@@ -32,6 +32,7 @@ const stubs = {
     export const createUserScopedClient = () => ({
       rpc: (name) => ({ abortSignal: async () => name === 'get_provider_preferences' ? { data: { ...s().prefs }, error: null } : { error: 'Unknown RPC' } }),
     });
+    export const createServiceRoleClient = () => null;
   `,
   'openaiGuard.js': `
     const s = () => globalThis.__happyWanRouteTest;

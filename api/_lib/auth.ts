@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { waitForTask } from '../../src/lib/shared/asyncTask.js';
+import { USAGE_RECORDER_HEADER } from '../../src/lib/video/usageRecorder.js';
 import { getCloudWorkspaceConfig } from './workspaceConfig.js';
 
 // Token verification and caller-scoped queries need only the public key. Keep
@@ -65,6 +66,11 @@ export async function requireUser(
   try {
     const pending = authClient().auth.getUser(token);
     const { data, error } = await (signal ? waitForTask(pending, signal) : pending);
+    // Without an answer from the auth server the session may still be valid.
+    if (error && (!error.status || error.status >= 500)) {
+      res.status(503).json({ error: 'Sign-in could not be checked. Try again shortly.' });
+      return null;
+    }
     if (error || !data.user) {
       res.status(401).json({ error: 'Invalid or expired session' });
       return null;
@@ -98,7 +104,7 @@ export async function requireUser(
     return { id: data.user.id, email };
   } catch (err: any) {
     if (signal?.aborted) {
-      res.status(504).json({ error: 'Oturum doğrulama süresi aşıldı. Sayfayı yenileyip yeniden dene.' });
+      res.status(504).json({ error: 'Your session could not be verified. Refresh the page and try again.' });
       return null;
     }
     console.error('Auth verification failed:', err?.message || err);
@@ -131,5 +137,5 @@ export async function requireAdmin(
 export function applyCors(res: VercelResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, ' + USAGE_RECORDER_HEADER);
 }

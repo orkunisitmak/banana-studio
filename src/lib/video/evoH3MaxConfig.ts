@@ -75,7 +75,7 @@ export function normalizeEvoH3Prompt(prompt: string, mode: EvoH3DraftMode, refs:
       if (mode !== 'image_to_video') throw new Error('Frame tokens require EvoLink Image to Video.');
       return label('Image', kind.toLowerCase() === 'first' ? 1 : 2);
     })
-    .replace(/@(ME|MAIN[_ ]?PERSON|SECOND[_ ]?PERSON|PERSON[_ ]?(\d+))\b/gi, (_, tag, n) => {
+    .replace(/@((?<!\w@)ME(?!\.\w)|MAIN[_ ]?PERSON|SECOND[_ ]?PERSON|PERSON[_ ]?(\d+))\b/gi, (_, tag, n) => {
       const group = Number(n || (/^second/i.test(tag) ? 2 : 1));
       const matches = images.flatMap((ref, i) => getPersonId(ref) === group ? [label('Image', i + 1)] : []);
       if (!matches.length) throw new Error(`No identity image is attached for ${tag}.`);

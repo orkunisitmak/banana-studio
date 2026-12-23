@@ -23,7 +23,10 @@ const stubs = {
     export const getProfile=async()=>({id:f.session.user.id,role:'admin'});
     export const onAuthStateChange=()=>({data:{subscription:{unsubscribe(){}}}});
     export const signOut=async()=>{if(f.signOutError)throw f.signOutError;};`,
-  storageService: 'export const clearLocalMediaCache=async id=>{globalThis.__authFixture.cleared.push(id);};',
+  storageService: `const f=globalThis.__authFixture;
+    export const clearLocalMediaCache=async id=>{f.cleared.push(id);};
+    export const countLocalOnlyImages=async()=>f.localOnly;
+    export const syncLocalImages=async()=>{f.syncs++;f.localOnly=f.afterSync;};`,
   LoginScreen: 'export const LoginScreen=props=>({type:"login",props});',
 };
 const stubbed = /^(react|react\/jsx-runtime)$|\/(authService|storageService|LoginScreen)$/;
@@ -39,11 +42,11 @@ function mount(t, authorization, fixture = {}) {
   const listeners = {};
   const on = (name, fn) => { (listeners[name] ||= []).push(fn); };
   const previous = { window: globalThis.window, document: globalThis.document };
-  globalThis.window = { setInterval: () => 1, clearInterval() {}, setTimeout: fn => setTimeout(fn, 0), addEventListener: on, removeEventListener() {} };
+  globalThis.window = { confirm: message => { f.questions.push(message); return f.confirms; }, setInterval: () => 1, clearInterval() {}, setTimeout: fn => setTimeout(fn, 0), addEventListener: on, removeEventListener() {} };
   globalThis.document = { visibilityState: 'visible', addEventListener: on, removeEventListener() {} };
   t.after(() => Object.assign(globalThis, previous));
   Object.assign(f, { hooks: {}, hook: 0, effects: [], dirty: false, checks: [], cleared: [], authorization, signOutError: null, sessionError: null,
-    session: { user: { id: 'user-1' } } }, fixture);
+    localOnly: 0, afterSync: 0, syncs: 0, questions: [], confirms: false, session: { user: { id: 'user-1' } } }, fixture);
   let output;
   let signOut;
   const render = () => {
@@ -145,6 +148,38 @@ test('a failed sign-out keeps the workspace closed and says how to continue', as
   app.fire('focus');
   await app.flush();
   assert.equal(f.checks.length, 1, 'no re-check reopens the workspace');
+});
+
+test('signing out uploads images that exist only here first and asks before losing the rest', async t => {
+  const app = mount(t, ['authorized'], { localOnly: 3, afterSync: 2 });
+  await app.flush();
+  await app.signOut();
+  await app.flush();
+  assert.equal(app.view.type, 'workspace', 'Cancel keeps the workspace open');
+  assert.match(f.questions[0], /^2 images exist only in this browser/);
+  assert.deepEqual(f.cleared.filter(Boolean), []);
+  // Everything uploads on the next try, so there is nothing to ask.
+  f.afterSync = 0;
+  await app.signOut();
+  await app.flush();
+  assert.equal(app.view.type, 'login');
+  assert.deepEqual([f.syncs, f.questions.length, f.cleared.filter(Boolean)], [2, 1, ['user-1']]);
+});
+
+test('an accepted warning signs out, and a session that ends by itself never asks', async t => {
+  let app = mount(t, ['authorized'], { localOnly: 1, afterSync: 1, confirms: true });
+  await app.flush();
+  await app.signOut();
+  await app.flush();
+  assert.match(f.questions[0], /^1 image exists only in this browser/);
+  assert.equal(app.view.type, 'login');
+  assert.deepEqual(f.cleared.filter(Boolean), ['user-1']);
+  app = mount(t, ['authorized', 'unauthorized'], { localOnly: 1, afterSync: 1 });
+  await app.flush();
+  app.fire('focus');
+  await app.flush();
+  assert.equal(app.view.type, 'login');
+  assert.deepEqual([f.syncs, f.questions], [0, []]);
 });
 
 const authBundle = await build({ stdin: { contents: "export { checkUserAuthorization } from './src/services/authService';", resolveDir: root, loader: 'ts' },

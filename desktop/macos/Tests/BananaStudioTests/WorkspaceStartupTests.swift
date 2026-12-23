@@ -62,6 +62,40 @@ final class WorkspaceStartupTests: XCTestCase {
         XCTAssertEqual(startup.state, .ready)
         XCTAssertTrue(startup.fail()); XCTAssertFalse(startup.fail())
     }
+    func testASlowKeychainNeverBlocksStartupAndItsKeysArriveOnceTheWorkspaceIsReady() {
+        let prompt = DispatchSemaphore(value: 0), delivered = expectation(description: "keys delivered")
+        var received: [KeyVault.Contents] = []
+        let answer = KeyVault.all { key in
+            if key == .fal { throw KeyVault.VaultError.unavailable }
+            return key == .openAI ? "synthetic-test-value" : nil
+        }
+        XCTAssertEqual(answer, KeyVault.Contents(keys: ["OPENAI_API_KEY": "synthetic-test-value"], complete: false))
+        let keys = KeyDelivery(read: { prompt.wait(); return answer }) { received.append($0); delivered.fulfill() }
+        let startup = WorkspaceStartup(timeout: 1) { XCTFail("The Keychain prompt held up startup") }
+        keys.refresh()
+        XCTAssertTrue(startup.ready())
+        keys.workspaceReady()
+        XCTAssertEqual(received, [])
+        prompt.signal()
+        wait(for: [delivered], timeout: 1)
+        XCTAssertEqual(received, [answer])
+    }
+    func testKeysReadBeforeTheWorkspaceIsReadyWaitForItInOrderAndNameDeletedKeys() {
+        // Reads run one after another, so the third one starts when two results are on their way.
+        let read = expectation(description: "keys read"); read.expectedFulfillmentCount = 3
+        var received: [KeyVault.Contents] = []
+        let keys = KeyDelivery(read: { read.fulfill(); return KeyVault.Contents(complete: false) }) { received.append($0) }
+        keys.refresh()
+        keys.refresh(removed: [.fal])
+        keys.refresh()
+        wait(for: [read], timeout: 1)
+        let settled = expectation(description: "main queue drained")
+        DispatchQueue.main.async { DispatchQueue.main.async { settled.fulfill() } }
+        wait(for: [settled], timeout: 1)
+        XCTAssertEqual(received, [])
+        keys.workspaceReady()
+        XCTAssertEqual(received.prefix(2).map(\.removed), [[], ["FAL_KEY"]])
+    }
     func testStoppingCancelsDeadlineAndLateProcessEvents() {
         let expired = expectation(description: "no timeout after shutdown"); expired.isInverted = true
         let startup = WorkspaceStartup(timeout: 0.01) { expired.fulfill() }

@@ -84,7 +84,6 @@ test('resumeOpenAIImage detaches a throwing stage observer without interrupting 
     '../lib/prompts/promptPreparation': 'export const normalizePromptPreparation=value=>value;',
     '../lib/references/referenceImages': 'export const withoutLegacyMask=value=>value;',
     './authService': 'export const supabase={auth:{refreshSession:async()=>({data:{session:null}})}}; export const getSession=async()=>({access_token:"synthetic",user:{id:"owner"},expires_at:9999999999});',
-    '../lib/shared/transientRead': 'export const isTransientReadError=()=>false;',
     './storageService': 'export const getImageById=async id=>globalThis.__imageObserverTestRead(id); export const uploadBase64ToPublicUrl=async()=>""; export const refreshMediaAccessUrl=async()=>"";',
     '../lib/images/imageProgress': 'export const estimateImageProgress=()=>0.5;',
     '../lib/references/referenceUploadCache': 'export const createReferenceUploader=()=>async()=>"";',

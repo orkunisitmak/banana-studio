@@ -5,10 +5,12 @@ import { seedanceProviderError, openRouterSeedanceInput } from '../src/lib/video
 import { buildFalSeedanceInput } from '../src/lib/video/falSeedance25.js';
 import { exceedsCharacterLimit } from '../src/lib/video/providerTextLimits.js';
 import { claimVideo, rejectVideoClaim } from './_lib/videoClaim.js';
-import { recordSeedanceUsage, seedanceActualCost } from './_lib/seedanceUsage.js';
+import { recordSeedanceUsage, saveSeedanceCost, seedanceActualCost } from './_lib/seedanceUsage.js';
+import { serverRecordsUsage } from '../src/lib/video/usageRecorder.js';
 import { persistFalFailure } from './_lib/videoTerminal.js';
 import { isReferenceUrl } from './_lib/providerMedia.js';
 import { startPaidRequest, type PaidRequest } from './_lib/openaiGuard.js';
+import { estimateFalSeedanceRequest } from './_lib/spendingEstimate.js';
 import { isGenerationId, prepareTaskRegistry, registerProviderTask, requireProviderTask, requireSavedVideo, saveGenerationTask } from './_lib/providerTasks.js';
 import evolinkGenerate from './evolink-generate.js';
 import { signedMediaUrl } from './_lib/imageStorage.js';
@@ -47,7 +49,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } catch (err) { return res.status(400).json({ error: (err as Error).message }); }
       const registry = await prepareTaskRegistry(res); if (!registry) return;
       if (body.generationId && !await requireSavedVideo(registry, res, body.generationId, user.id)) return;
-      guard = await startPaidRequest(req, res, user, 'image', provider === 'fal' ? 'fal.ai' : 'OpenRouter');
+      guard = await startPaidRequest(req, res, user, 'image', provider === 'fal' ? 'fal.ai' : 'OpenRouter',
+        { model: body.videoModel, usd: provider === 'fal' ? estimateFalSeedanceRequest(body) : undefined });
       if (!guard) return;
       if (body.generationId && !await claimVideo(registry, res, body.generationId, user.id, { generationProvider: provider, videoModel: body.videoModel, providerModel: endpoint, falEndpoint: endpoint })) {
         await guard.finish('rejected');
@@ -57,8 +60,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55_000), headers: { Authorization: `${provider === 'fal' ? 'Key' : 'Bearer'} ${providerKey(provider)}`, 'Content-Type':'application/json' },
         body: JSON.stringify(input),
       });
-      await guard.finish(response.ok ? 'completed' : 'failed', null, response.status);
-      if (!response.ok) await rejectVideoClaim(registry, body.generationId, user.id, response.status);
+      if (!response.ok) {
+        await guard.finish('failed', null, response.status);
+        await rejectVideoClaim(registry, body.generationId, user.id, response.status);
+      }
       const data = await response.json().catch(() => null);
       if (response.status === 408 || response.status >= 500) return res.status(response.status).json({code:'SUBMISSION_UNKNOWN', error:'Video acceptance could not be confirmed. Check the original provider task history before submitting again.'});
       if (!response.ok) return res.status(response.status).json({ error: `${provider === 'fal' ? 'fal.ai' : 'OpenRouter'} rejected the video request (${response.status}). Check the prompt, media and account credit.` });
@@ -66,19 +71,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('The provider did not confirm a task ID.');
       const taskId = `bs_${provider}_${body.videoModel}_${id}`;
       acceptedTaskId = true;
-      const falRequest = provider === 'fal' ? { requestId: id, generationId: body.generationId } : undefined;
-      try { await registerProviderTask(registry, provider, taskId, user.id); }
-      catch (error) {
-        // The task is billed even though it could not be registered. No receipt reaches
-        // the browser, so OpenRouter's client-side usage log does not run either.
-        await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '', falRequest);
-        throw error;
-      }
-      if (falRequest) await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '', falRequest);
+      // The task is billed even if it cannot be registered, so its usage is logged first.
+      const usageRecorded = (provider === 'fal' || serverRecordsUsage(req)) && await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '',
+        provider === 'fal' ? { requestId: id, generationId: body.generationId } : undefined, guard.linkUsage);
+      await guard.finish('completed', null, response.status);
+      await registerProviderTask(registry, provider, taskId, user.id);
+      const receipt = { taskId, provider, endpoint, ...(usageRecorded ? { usageRecorded } : {}) };
       if (body.generationId && !await saveGenerationTask(registry, body.generationId, user.id, taskId)) {
-        return res.status(503).json({ error: `Generation was submitted, but its saved video could not be updated (Task: ${taskId}). Do not submit again; check task history or contact an administrator.`, taskId, provider, endpoint });
+        return res.status(503).json({ error: `Generation was submitted, but its saved video could not be updated (Task: ${taskId}). Do not submit again; check task history or contact an administrator.`, ...receipt });
       }
-      return res.status(200).json({ taskId, provider, endpoint });
+      return res.status(200).json(receipt);
     }
     const taskId = req.query.taskId as string;
     const match = typeof taskId === 'string' && taskId.match(HANDLE);
@@ -96,8 +98,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (response.status === 429 && after && /^\d+$/.test(after)) res.setHeader('Retry-After', after);
       return res.status(response.status).json({ error: 'Video status is temporarily unavailable.', retryable: true });
     }
+    // Only OpenRouter reports the final charge with the task itself.
+    const reportedCost = async () => {
+      const usd = data.usage?.cost;
+      if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return undefined;
+      await saveSeedanceCost(user.id, taskId, usd);
+      return usd;
+    };
     const fail = async (status: 'CANCELLED' | 'FAILED', error: string) => {
-      const actualCostUsd = provider === 'fal' ? await seedanceActualCost(user.id, taskId, id, key) : undefined;
+      const actualCostUsd = provider === 'fal' ? await seedanceActualCost(user.id, taskId, id, key) : await reportedCost();
       if (provider === 'fal') await persistFalFailure(prepareTaskRegistry, user.id, taskId, status, error, actualCostUsd);
       return res.status(200).json({status,error,actualCostUsd});
     };
@@ -127,7 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ...(Number.isSafeInteger(data.seed) ? { seed: data.seed } : {}), ...(typeof data.draft_id === 'string' ? { draftId: data.draft_id } : {}),
         ...(isReferenceUrl(data.last_frame?.url) ? { lastFrameUrl: data.last_frame.url } : {}), duration: data.duration });
     }
-    const actualCostUsd = typeof data?.usage?.cost === 'number' && Number.isFinite(data.usage.cost) && data.usage.cost >= 0 ? data.usage.cost : undefined;
+    const actualCostUsd = await reportedCost();
     const signed = Array.isArray(data.urls) ? data.urls.filter(isReferenceUrl) : [];
     if (signed.length) return res.status(200).json({ status:'SUCCEEDED', output:signed, actualCostUsd });
     // OpenRouter's unsigned content endpoint needs our key. Copy to the user's

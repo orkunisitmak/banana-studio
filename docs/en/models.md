@@ -191,7 +191,7 @@ Prime list-price examples:
 - **Edit (10 s source at 1080p — 10 s output + 10 s source):** $4.48.
 - **Extend (10 s source + 5 s new segment at 1080p):** $3.08.
 
-Cost previews are computed locally from the list tariff above. fal lists a temporary 50% discount on Prime until 2026-12-14 00:00 UTC; promotional discounts are not modelled in previews, and the actual charge comes from fal billing after the job finishes. When a needed length is unknown (Auto duration or an unmeasured video clip), the preview leaves the cost blank instead of guessing.
+Cost previews are computed locally from the list tariff above. Promotional discounts are not modelled in previews; the actual charge comes from fal billing after the job finishes. When a needed length is unknown (Auto duration or an unmeasured video clip), the preview leaves the cost blank instead of guessing.
 
 #### Happy Wan prompting guide
 

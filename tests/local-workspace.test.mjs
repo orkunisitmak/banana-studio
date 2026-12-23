@@ -255,6 +255,15 @@ test('gallery pages use the selected owner, stable ties and the right cursor for
     assert.deepEqual((await page(0,1)).data,[{id:'z'},{id:'b'}]);
     assert.deepEqual((await page(2,3)).data,[{id:'c'}]);
     assert.deepEqual((await page(3,4)).data,[]);
+    // The next page starts below a row that may be gone. An extra filter takes the general path.
+    await db.from('generations').insert([{id:'d, "x".(1)',created_at:2},{id:'e',created_at:1}]);
+    const below=(id,extra=query=>query)=>extra(db.from('generations').select('id').order('created_at',{ascending:false})
+      .order('id').limit(9).eq('user_id',owner).lte('created_at',2)).or(`created_at.lt.2,id.gt."${id.replaceAll('"','\\"')}"`);
+    for(const extra of [undefined,query=>query.neq('id','missing')]) {
+      assert.deepEqual((await below('bb',extra)).data,[{id:'c'},{id:'d, "x".(1)'},{id:'e'}]);
+      assert.deepEqual((await below('d, "x".(1)',extra)).data,[{id:'e'}]);
+    }
+    await db.from('generations').delete().in('id',['d, "x".(1)','e']);
     const people=after=>db.rpc('get_gallery_search_people',{p_owner_id:owner,p_limit:2,p_after_id:after});
     assert.deepEqual((await people(null)).data,[{id:'b',people:['Sam']},{id:'c',people:[]}]);
     assert.deepEqual((await people('c')).data,[{id:'z',people:[]}]);

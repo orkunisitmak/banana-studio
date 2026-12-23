@@ -39,6 +39,8 @@ export type InputType = { kind: 'video'; videoId: string } | { kind: 'channel'; 
 // --- Helpers ---
 
 const VIDEO_ID = /^[a-zA-Z0-9_-]{11}$/;
+// Handles may use letters and digits of any script, plus _ - . and the middle dot.
+const CHANNEL_NAME = /^[\p{L}\p{M}\p{N}_.·-]+$/u;
 type ParsedInput = { type: 'video' | 'handle' | 'channelId' | 'username'; value: string };
 
 const parseVideo = (id: string | undefined): ParsedInput | null =>
@@ -48,13 +50,10 @@ const parseInput = (input: string): ParsedInput | null => {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  // Handles may use letters and digits of any script, plus _ - . and the middle dot.
-  if (/^@[\p{L}\p{M}\p{N}_.·-]+$/u.test(trimmed))
-    return { type: 'handle', value: trimmed };
   // Known YouTube hostnames are URLs, even without a scheme or path.
-  const youtubeHostname = /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(trimmed);
-  if (!youtubeHostname && /^[\p{L}\p{M}\p{N}_.·-]+$/u.test(trimmed))
-    return { type: 'handle', value: `@${trimmed}` };
+  const name = trimmed.replace(/^@/, '');
+  if (CHANNEL_NAME.test(name) && (name !== trimmed || !/(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(name)))
+    return { type: 'handle', value: `@${name}` };
 
   // URL silently removes embedded tabs/newlines and treats backslashes as path separators.
   if (/[\t\r\n\\]/.test(trimmed)) return null;
@@ -69,13 +68,13 @@ const parseInput = (input: string): ParsedInput | null => {
     return parseVideo(p.match(/^\/([^/]+)\/?$/)?.[1]);
   if (hostname === 'youtube-nocookie.com' || hostname === 'www.youtube-nocookie.com')
     return parseVideo(p.match(/^\/embed\/([^/]+)\/?$/)?.[1]);
-  if (!/^(?:(?:www|m|music)\.)?youtube\.com$/.test(hostname)) return null;
+  if (!/^(?:(?:www|m|music|gaming)\.)?youtube\.com$/.test(hostname)) return null;
 
   if (/^\/watch\/?$/.test(p)) {
     const ids = url.searchParams.getAll('v');
     return ids.length === 1 ? parseVideo(ids[0]) : null;
   }
-  const video = p.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/);
+  const video = p.match(/^\/(?:shorts|live|embed|v)\/([^/]+)\/?$/);
   if (video) return parseVideo(video[1]);
 
   // Browsers copy non-ASCII handles percent-encoded; the API expects the handle itself.
@@ -91,9 +90,9 @@ const parseInput = (input: string): ParsedInput | null => {
   if (user) return { type: 'username', value: decode(user[2]) };
 
   // Incomplete routes must not fall through to a channel search for e.g. @embed.
-  const custom = p.match(/^\/([a-zA-Z0-9_-]+)\/?$/);
-  if (custom && !['watch', 'feed', 'playlist', 'shorts', 'live', 'embed', 'channel', 'c', 'user', 'results'].includes(custom[1]))
-    return { type: 'handle', value: `@${custom[1]}` };
+  const custom = decode(p.match(/^\/([^/]+)\/?$/)?.[1] ?? '');
+  if (CHANNEL_NAME.test(custom) && !['watch', 'feed', 'playlist', 'shorts', 'live', 'embed', 'v', 'channel', 'c', 'user', 'results'].includes(custom))
+    return { type: 'handle', value: `@${custom}` };
 
   return null;
 };
@@ -158,17 +157,14 @@ const apiFetch = async (
 
 // --- Public API ---
 
+/** Rejects without a valid answer (offline, no session): that says nothing about the server's API key. */
 export const isYouTubeConfigured = async (): Promise<boolean> => {
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) return false;
-    const res = await fetch(YOUTUBE_STATUS_ENDPOINT, { cache: 'no-store', headers: { Authorization: `Bearer ${session.access_token}` } });
-    if (!res.ok) return false;
-    const data = await res.json();
-    return Boolean(data?.configured);
-  } catch {
-    return false;
-  }
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) throw new Error('Sign in to use YouTube.');
+  const res = await fetch(YOUTUBE_STATUS_ENDPOINT, { cache: 'no-store', headers: { Authorization: `Bearer ${session.access_token}` } });
+  const configured = res.ok ? (await res.json())?.configured : undefined;
+  if (typeof configured !== 'boolean') throw new Error(`YouTube status is unavailable (${res.status})`);
+  return configured;
 };
 
 export const resolveChannel = async (input: string): Promise<YouTubeChannel> => {

@@ -8,7 +8,8 @@ const fixture = { rows: [], cap: 2, failureAt: null, deleteFailureAt: null, dele
 fixture.client = { from(table) {
   assert.equal(table, 'generations');
   return new WorkspaceQuery(async plan => {
-    let rows = fixture.rows.filter(row => plan.filters.every(f => f.operator === 'in' ? f.value.includes(row[f.column]) : row[f.column] === f.value));
+    let rows = fixture.rows.filter(row => plan.filters.every(f => f.operator === 'in' ? f.value.includes(row[f.column])
+      : f.operator === 'lte' ? row[f.column] <= f.value : row[f.column] === f.value));
     if (plan.operation === 'delete') {
       fixture.deleteCalls++;
       if (fixture.deleteCalls === fixture.deleteFailureAt) return { data: null, error: { message: 'Deletion unavailable' } };
@@ -17,11 +18,11 @@ fixture.client = { from(table) {
       fixture.deleted.push(...ids);
       return { data: null, error: null };
     }
-    const from = plan.range?.[0] || 0;
-    if (fixture.failureAt !== null && from >= fixture.failureAt) return { data: null, error: { message: 'Page unavailable' } };
-    rows.sort((a,b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
-    const size = Math.min(fixture.cap, plan.range ? plan.range[1] - from + 1 : fixture.cap);
-    return { data: structuredClone(rows.slice(from, from + size)), error: null };
+    const [, time, id] = /^created_at\.lt\.(\d+),id\.gt\."(.*)"$/.exec(plan.or || '') || [];
+    const page = rows.filter(row => id === undefined || row.created_at < Number(time) || row.id > id);
+    if (fixture.failureAt !== null && rows.length - page.length >= fixture.failureAt) return { data: null, error: { message: 'Page unavailable' } };
+    page.sort((a,b) => b.created_at - a.created_at || a.id.localeCompare(b.id));
+    return { data: structuredClone(page.slice(0, Math.min(fixture.cap, plan.limit))), error: null };
   }, table);
 }, storage: { from() { return { remove: async paths => { fixture.removed.push(...paths); return { error: null }; } }; } } };
 globalThis.__rowCapFixture = fixture;

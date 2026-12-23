@@ -1,5 +1,6 @@
 import { selectProvider } from './providerRouting';
 import { videoProviderName } from '../lib/video/videoProviderName';
+import { USAGE_RECORDER, USAGE_RECORDER_HEADER } from '../lib/video/usageRecorder';
 import { seedanceProviderError } from '../lib/video/seedanceProviders';
 import type { AIProvider, StoredAIProvider } from '../lib/providers';
 import { isSeedanceModel, isSeedanceQuality, seedanceConfigError, seedanceMode, seedanceReferenceDurationError, type SeedanceModel, type SeedanceMode } from '../lib/video/seedance';
@@ -12,7 +13,7 @@ import { buildOmniInput, estimateOmniCost, getOmniConfigError, getOmniFrames, ge
 import { buildHappyWanInput, DEFAULT_HAPPY_WAN_OPTIONS, estimateHappyWanCost, getHappyWanConfigError, getHappyWanFrames, getHappyWanMode, getHappyWanTier, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODEL, HAPPY_WAN_QUEUE_APP, normalizeHappyWanPrompt, type HappyWanMode, type HappyWanRequestBody } from '../lib/video/happyWan';
 import { buildMuseVideo2Input, estimateMuseVideo2Cost, getMuseVideo2AspectRatios, getMuseVideo2ConfigError, getMuseVideo2DurationError, MUSE_VIDEO_2_ENDPOINTS, MUSE_VIDEO_2_MODEL, MUSE_VIDEO_2_QUEUE_APP, normalizeMuseVideo2Prompt, type MuseVideo2Mode, type MuseVideo2RequestBody } from '../lib/video/museVideo2';
 import { getPersonGroups, buildPersonIdentityContract } from '../lib/references/personReferences';
-import { getMultilineQuotedPromptPattern } from '../lib/references/referenceTokens';
+import { getMultilineQuotedPromptPattern, mapUnquotedPrompt, positionStableImageReferences } from '../lib/references/referenceTokens';
 import { GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, DEFAULT_VIDEO_MODEL, VideoAspectRatio, VideoQuality, VideoCost, VideoModelId, VideoOperation, H3GenerationMode, estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../types';
 import { logUsage, supabase } from './authService';
 import { uploadBase64ToPublicUrl, uploadBlobToPublicUrl, uploadVideoBlobToPublicUrl, refreshMediaAccessUrl } from './storageService';
@@ -643,7 +644,7 @@ export const remapVideoReferencesForRequest = (
   mode: EvoMode,
 ): string => {
   if (extractedVideoIndices.length === 0) return prompt;
-  return prompt.replace(/\\_/g, '_').replace(/[@#]VIDEO(?:[_ ]?(\d+))?\b/gi, (_match, index) => {
+  return mapUnquotedPrompt(prompt, text => text.replace(/\\_/g, '_').replace(/[@#]VIDEO(?:[_ ]?(\d+))?\b/gi, (_match, index) => {
     const sourceIndex = Number(index || 1) - 1;
     const frameIndex = extractedVideoIndices.indexOf(sourceIndex);
     if (frameIndex !== -1) {
@@ -652,7 +653,7 @@ export const remapVideoReferencesForRequest = (
         : `@REF_IMAGE_${originalImageCount + frameIndex + 1}`;
     }
     return `@VIDEO_${sourceIndex + 1 - extractedVideoIndices.filter(value => value < sourceIndex).length}`;
-  });
+  }), getMultilineQuotedPromptPattern());
 };
 
 const buildImageUrls = async (refs: ReferenceImage[], mode: EvoMode, expectedUserId: string) => {
@@ -792,7 +793,7 @@ export const prepareSeedanceReferenceGenerationPrompt = (
 // images rather than numbered media references, so no @ marker survives.
 const findPersonGroup = (refs: ReferenceImage[], id: number) => {
   const group = getPersonGroups(refs).find(person => person.id === id);
-  if (!group) throw new Error(`Person ${id} için ekli referans yok.`);
+  if (!group) throw new Error(`No reference photo is attached for Person ${id}.`);
   return group;
 };
 
@@ -805,7 +806,8 @@ const cleanPromptForVideoModel = (
   const literals: string[] = [];
   let literalMarker = '\uE000';
   while (prompt.includes(literalMarker)) literalMarker += literalMarker;
-  let cleaned = prompt.replace(getMultilineQuotedPromptPattern(), literal => `${literalMarker}${literals.push(literal) - 1}\uE001`);
+  let cleaned = positionStableImageReferences(
+    prompt.replace(getMultilineQuotedPromptPattern(), literal => `${literalMarker}${literals.push(literal) - 1}\uE001`), refs);
   const restoreLiterals = (value: string): string => value
     .replace(new RegExp(`${literalMarker}(\\d+)\uE001`, 'g'), (_match, index) => literals[Number(index)]);
   if (videoModel === 'minimax-h3') {
@@ -883,7 +885,7 @@ async function submitVideo(
   const headers = await getServerAuthHeaders(owner);
   context?.assertActive?.();
   let response: Response;
-  try { response = await fetch(path, { method: 'POST', headers, body: JSON.stringify({ ...body, ...(context?.id ? { generationId: context.id } : {}) }) }); }
+  try { response = await fetch(path, { method: 'POST', headers: { ...headers, [USAGE_RECORDER_HEADER]: USAGE_RECORDER }, body: JSON.stringify({ ...body, ...(context?.id ? { generationId: context.id } : {}) }) }); }
   catch { throw new RecoverableVideoTaskError('Video acceptance is unknown. Check the saved task before submitting again.'); }
   const result = await response.json().catch(() => null);
   const receiptSession = await supabase.auth.getSession().catch(() => undefined);
@@ -897,6 +899,8 @@ async function submitVideo(
   }
   return { taskId: result.taskId as string, endpoint: typeof result.endpoint === 'string' ? result.endpoint as string : undefined,
     queueEndpoint: typeof result.queueEndpoint === 'string' ? result.queueEndpoint as string : undefined,
+    // The server already wrote this task's usage row; the client must not log it again.
+    usageRecorded: result.usageRecorded === true,
     cost: readEvoReservation(result.usage?.credits_reserved ?? result.usage?.credits_consumed ?? result.usage?.credits_used ?? result.usage?.total_credits) };
 }
 
@@ -1387,7 +1391,7 @@ const createH3MaxVideoTask = async (config: GenerationConfig, initiatingUserId?:
 
 export const createVideoTask = async (
   config: GenerationConfig, context?: VideoSubmissionContext
-): Promise<{ taskId: string; provider: AIProvider; endpoint?: string; queueEndpoint?: string; cost?: VideoCost; mode: EvoMode; referenceImages: ReferenceImage[]; referenceVideos: ReferenceVideo[]; referenceAudios: ReferenceAudio[] }> => {
+): Promise<{ taskId: string; provider: AIProvider; endpoint?: string; queueEndpoint?: string; usageRecorded: boolean; cost?: VideoCost; mode: EvoMode; referenceImages: ReferenceImage[]; referenceVideos: ReferenceVideo[]; referenceAudios: ReferenceAudio[] }> => {
   const { data: { session: startingSession } } = await supabase.auth.getSession();
   const initiatingUserId = startingSession?.user?.id;
   const { prompt, referenceImages, referenceVideos, referenceAudios, videoAspectRatio, videoQuality, videoDuration, audioEnabled } = config;
@@ -1433,9 +1437,11 @@ export const createVideoTask = async (
   });
   if (routeError) throw new Error(routeError);
 
-  // Same person-tag check cleanPromptForVideoModel runs later, before the image uploads.
+  // Same tag checks cleanPromptForVideoModel runs later, before the image uploads.
+  const directions = (prompt || '').replace(getMultilineQuotedPromptPattern(), '');
+  positionStableImageReferences(directions, referenceImages);
   if (!(videoModel === 'seedance-2.5' && determineMode(referenceImages, refVids, refAudios, videoOperation) === 'image_to_video')) {
-    for (const [, id] of (prompt || '').replace(getMultilineQuotedPromptPattern(), '').matchAll(/@PERSON_(\d+)\b/gi)) findPersonGroup(referenceImages, Number(id));
+    for (const [, id] of directions.matchAll(/@PERSON_(\d+)\b/gi)) findPersonGroup(referenceImages, Number(id));
   }
 
   const maximumReferenceDuration = 30;
@@ -1707,6 +1713,8 @@ export const pollVideoTask = async (
       }
     } catch (err: any) {
       if (err instanceof TerminalVideoTaskError || isRecoverableVideoTaskError(err)) throw err;
+      // H3 Max polls quickly only while reads succeed; a short outage must not use up every attempt.
+      pollDelay = Math.max(pollDelay, POLL_INTERVAL);
       if (err instanceof VideoStatusHttpError && err.retryable) {
         retryableStatusErrors++;
         consecutiveErrors = 0;

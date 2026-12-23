@@ -6,11 +6,22 @@ import { isGenerationId, prepareTaskRegistry, registerProviderTask, requireSaved
 import { isReferenceUrl } from './_lib/providerMedia.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { claimVideo, rejectVideoClaim } from './_lib/videoClaim.js';
+import { recordTaskUsage } from './_lib/taskUsage.js';
+import { serverRecordsUsage } from '../src/lib/video/usageRecorder.js';
+import { estimateVideoCost, EVOLINK_CREDITS_PER_USD } from '../src/types.js';
 import { buildEvoH3MaxInput, EVO_H3_MODEL } from '../src/lib/video/evoH3Max.js';
 import { buildMagi2Input, isMagi2PublicUrl, MAGI2_MODEL } from '../src/lib/video/magi2.js';
 import { seedanceDurationError, seedanceReferenceError, seedanceReferenceDurationError, isSeedanceQuality } from '../src/lib/video/seedance.js';
 
 const EVOLINK_BASE = 'https://api.evolink.ai';
+
+/** The reservation EvoLink returns with an accepted task; undefined when it reports none. */
+const reservedUsd = (usage: unknown): number | undefined => {
+  const { credits_reserved, credits_consumed, credits_used, total_credits } = (usage ?? {}) as Record<string, unknown>;
+  const credits = credits_reserved ?? credits_consumed ?? credits_used ?? total_credits;
+  const amount = typeof credits === 'string' && credits.trim() ? Number(credits) : credits;
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount / EVOLINK_CREDITS_PER_USD : undefined;
+};
 
 interface GenerateRequest {
   videoModel?: 'seedance-2.5';
@@ -84,7 +95,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!isMagi2PublicUrl(callback)) return res.status(500).json({ error: 'Invalid configured MAGI-2 callback URL.' });
         input.callback_url = callback;
       }
-      return await submit(body.generationId, model, String(input.model), input);
+      return await submit(body.generationId, model, String(input.model), input,
+        { model: String(input.model), estimateUsd: model === MAGI2_MODEL ? estimateVideoCost(MAGI2_MODEL, '1080p', Number(input.duration), false).usd : undefined });
     }
     const { mode, prompt, imageUrls, videoUrls, audioUrls, duration = mode === 'video_edit' ? -1 : 5, quality = '720p', aspectRatio = 'adaptive', generateAudio = true } = body as GenerateRequest;
     const videoModel = body.videoModel || 'seedance-2.5';
@@ -175,13 +187,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     requestBody.model = model;
 
-    return await submit(body.generationId, videoModel, model, requestBody);
+    const videoDurations = (body as GenerateRequest).videoDurations;
+    const estimateUsd = videoUrls?.length && !videoDurations ? undefined : estimateVideoCost(videoModel, quality, duration, !!videoUrls?.length,
+      videoDurations?.reduce((total, seconds) => total + seconds, 0), isEdit ? 'edit' : isExtend ? 'extend' : 'generate', videoDurations?.[0]).usd;
+    return await submit(body.generationId, videoModel, model, requestBody, { model: `${videoModel}-${mode.replace(/_/g, '-')}`, estimateUsd });
   } catch (err) {
     return res.status(500).json({ error: (err as Error).message });
   }
 
-  async function submit(generationId: string | undefined, videoModel: string, model: string, requestBody: Record<string, unknown>) {
-    let receipt: { taskId: string; provider: 'evolink'; endpoint: string; usage: unknown } | undefined;
+  async function submit(generationId: string | undefined, videoModel: string, model: string, requestBody: Record<string, unknown>, usageLog: { model: string; estimateUsd?: number }) {
+    let receipt: { taskId: string; provider: 'evolink'; endpoint: string; usage: unknown; usageRecorded?: true } | undefined;
     let guard: PaidRequest = null;
     try {
       const registry = await prepareTaskRegistry(res);
@@ -229,6 +244,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Preserve the provider's exact credits_reserved even if local tracking fails.
         usage: 'usage' in data ? data.usage ?? null : null,
       };
+      // The task is billed even if it cannot be registered, so its usage is logged first.
+      if (serverRecordsUsage(req) && await recordTaskUsage(registry, { owner: user.id, taskKey: 'evolink:' + receipt.taskId, action: 'video_generate', model: usageLog.model,
+        prompt: String(requestBody.prompt ?? ''), cost: reservedUsd(receipt.usage) ?? usageLog.estimateUsd })) receipt.usageRecorded = true;
       await registerProviderTask(registry, receipt.provider, receipt.taskId, user.id);
       if (generationId && !await saveGenerationTask(registry, generationId, user.id, receipt.taskId)) {
         return res.status(503).json({

@@ -19,9 +19,9 @@ export const calculateAnthropicTextCost = (usage: any, servedModel?: string): nu
 };
 
 export const anthropicErrorMessage = (status?: number): string => {
-  if (status === 401 || status === 403) return 'Anthropic anahtarı veya model izni kontrol edilmeli. Yöneticiye başvur.';
-  if (status === 402) return 'Anthropic kredisi yetersiz. Yönetici hesaba kredi eklemeli.';
-  if (status === 429 || status === 503 || status === 529) return 'Metin modeli şu anda yoğun veya istek limiti doldu. Biraz sonra yeniden dene.';
-  if (status === 400 || status === 413 || status === 422) return 'Anthropic bu isteği kabul edemedi. Prompt, referanslar ve hesap kredisini kontrol et.';
-  return 'Metin modeli isteği tamamlanamadı. Kayıtlı kullanım durumunu kontrol edip yeniden dene.';
+  if (status === 401 || status === 403) return 'Anthropic refused the API key or access to this model. Contact your administrator.';
+  if (status === 402) return 'The Anthropic account is out of credit. An administrator needs to add credit.';
+  if (status === 429 || status === 503 || status === 529) return 'The text model is busy or its request limit is reached. Try again shortly.';
+  if (status === 400 || status === 413 || status === 422) return 'Anthropic could not accept this request. Check the prompt, the references and the account credit.';
+  return 'The text model request was not completed. Check the recorded usage before trying again.';
 };

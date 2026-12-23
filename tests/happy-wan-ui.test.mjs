@@ -405,11 +405,11 @@ test('Happy Wan Enhance passes audio/ratio/quality context and marks subsequent 
   view.config = { ...view.config, happyWanOptions: { ...view.config.happyWanOptions, tier: 'prime' } };
   view.render();
   assert.equal(view.generate().props.disabled, false);
-  assert.equal(view.find(node => node.props?.role === 'alert' && textOf(node).includes('yeniden Enhance gerekli')), undefined);
+  assert.equal(view.find(node => node.props?.role === 'alert' && textOf(node).includes('Settings changed — Enhance again')), undefined);
   view.config = { ...view.config, audioEnabled: true };
   view.render();
   assert.equal(view.generate().props.disabled, true);
-  const staleBanner = textOf(view.find(node => node.props?.role === 'alert' && textOf(node).includes('yeniden Enhance gerekli')));
+  const staleBanner = textOf(view.find(node => node.props?.role === 'alert' && textOf(node).includes('Settings changed — Enhance again')));
   assert.match(staleBanner, /Happy Wan · Generate/);
   assert.doesNotMatch(staleBanner, /Prime/);
   assert.doesNotMatch(staleBanner, /→/);
@@ -473,6 +473,7 @@ const appBundle = await build({
         const currentFolderId = null;
         const supabase = null;
         const recreateLoadingRef = { current: null };
+        const generateStartingRef = { current: false };
         const deletedMediaIdsRef = { current: new Set() };
         const selectProvider = async () => 'fal';
         const assertWorkspaceSession = async () => {};

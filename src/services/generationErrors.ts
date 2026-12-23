@@ -81,7 +81,7 @@ export const parseErrorMessage = (error: unknown): GenerationErrorMessage => {
   if (/input media is invalid|reference[ _-](?:media|video|audio)|unsupported file|file type/.test(lower)) {
     return { title: 'Invalid Reference Media', message };
   }
-  if (/\bnetwork(?:error| error)\b|\b(?:failed to fetch|fetch failed|failed to connect)\b|\b(?:econnreset|econnrefused|enotfound|cors)\b/.test(lower)) {
+  if (/\bnetwork(?:error| error)\b|\b(?:failed to fetch|fetch failed|failed to connect|load failed|network connection was lost)\b|\b(?:econnreset|econnrefused|enotfound|cors)\b/.test(lower)) {
     return describe('Network Error', 'Could not connect to the server. Check your internet connection.');
   }
   if (/\bblocked\b/.test(lower)) {

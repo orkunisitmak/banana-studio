@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { SupabaseClient as Client } from '@supabase/supabase-js';
 import {
   getNanoBanana3EndpointMode,
@@ -13,11 +13,11 @@ import {
   type NanoBanana3SvgFile,
 } from '../../src/lib/images/nanoBanana3.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
-import { queueFalCostCheck } from './falCostChecks.js';
+import { completeImageUsage, recordTaskUsage } from './taskUsage.js';
 import { canonicalMediaUrl, completeGeneratedImage, imageSha256 } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
 import { isPassiveSvg } from './passiveSvg.js';
-import { compositeProtectedEdit, readEditSource } from './protectedImageEdit.js';
+import { compositeProtectedEdit, EditSourceUnavailable, readEditSource } from './protectedImageEdit.js';
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SVG_BYTES = 16 * 1024 * 1024;
@@ -223,15 +223,19 @@ export async function archiveNanoBanana3Result(
 ): Promise<NanoBanana3Result> {
   const mode = getNanoBanana3EndpointMode(endpoint);
   if (!mode) throw new NanoBanana3ArchiveRejected('Unsupported Nano Banana 3 endpoint.');
-  const extracted = extractRawOutputs(mode, raw);
 
   const row = await readGeneration(db, owner, task, endpoint);
-  if (!row) return discardDeletedTask(db, owner, task);
-  if (row.status === 'completed') {
+  if (row?.status === 'completed') {
     const saved = await readArchivedNanoBanana3Result(db, owner, task, endpoint);
     if (saved) return saved;
     throw new Error('Could not read the completed Nano Banana 3 manifest.');
   }
+  if (!row) return discardDeletedTask(db, owner, task);
+  // fal billed this task even if its result cannot be saved. The worker recorded
+  // it at acceptance; this covers direct submissions and older tasks.
+  await recordTaskUsage(db, { owner, taskKey: 'fal:' + task, action: 'generate', model: NANO_BANANA_3_MODEL, prompt: String(row.prompt || ''),
+    fal: { requestId: task, generationId: row.id } });
+  const extracted = extractRawOutputs(mode, raw);
 
   const bucket = db.storage.from('media');
   const prefix = prefixFor(owner, task);
@@ -243,7 +247,10 @@ export async function archiveNanoBanana3Result(
   let protectedSource: Awaited<ReturnType<typeof readEditSource>> | undefined;
   let providerOutputSha256: string | undefined;
   if (protection?.mode === 'region' && typeof protection.sourceUrl === 'string' && protection.region) {
-    protectedSource = await readEditSource(db, protection.sourceUrl, owner);
+    protectedSource = await readEditSource(db, protection.sourceUrl, owner).catch(error => {
+      if (error instanceof EditSourceUnavailable) throw error;
+      throw new NanoBanana3ArchiveRejected('The original image of this protected edit is no longer available, so the edit was not saved.');
+    });
     if (protection.sourceSha256 && protectedSource.sha256 !== protection.sourceSha256) {
       throw new NanoBanana3ArchiveRejected('Protected edit source no longer matches.');
     }
@@ -253,7 +260,9 @@ export async function archiveNanoBanana3Result(
     let bytes = await fetchFalBytes(extracted.rawImages[index].url, MAX_FILE_BYTES, /^data:image\/(?:jpeg|png|webp);base64,/i);
     if (protectedSource && protection?.region) {
       if (index === 0) providerOutputSha256 = imageSha256(bytes);
-      const composited = await compositeProtectedEdit(protectedSource, bytes, protection.region, true);
+      // The same result always fails the same way. Asking the provider again cannot fix it.
+      const composited = await compositeProtectedEdit(protectedSource, bytes, protection.region, true)
+        .catch(error => { throw new NanoBanana3ArchiveRejected((error as Error).message); });
       bytes = Buffer.from(composited.bytes);
     }
     const format = detectRasterFormat(bytes);
@@ -354,18 +363,6 @@ export async function archiveNanoBanana3Result(
     return discardDeletedTask(db, owner, task, [...paths, ...(svgPath ? [svgPath] : [])]);
   }
 
-  const usageLogId = randomUUID();
-  const { error: usageError } = await db.from('usage_logs').insert({
-    id: usageLogId,
-    user_id: owner,
-    action: 'generate',
-    model: NANO_BANANA_3_MODEL,
-    prompt: String(row.prompt || '').slice(0, 500),
-    image_count: Math.max(1, paths.length),
-    estimated_cost: actual ?? null,
-  });
-  if (usageError) console.warn('Nano Banana 3 usage could not be recorded.');
-  else if (actual == null) await queueFalCostCheck(db, { usageLogId, userId: owner, requestId: task, generationId: row.id });
-
+  await completeImageUsage(db, owner, 'fal:' + task, Math.max(1, paths.length), { actual });
   return signed;
 }

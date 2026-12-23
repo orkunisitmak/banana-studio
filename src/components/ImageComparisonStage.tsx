@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { MoveHorizontal } from 'lucide-react';
 import type { GeneratedMedia } from '../types';
 import { clampViewport, zoomViewport, type CompareView, type CompareViewport } from './imageComparison';
+import { linkedFile } from './useSteadyLink';
 
 export type Dimensions = { width: number; height: number; source?: string };
 export type ViewportSetter = React.Dispatch<React.SetStateAction<CompareViewport>>;
@@ -15,14 +16,21 @@ export interface OriginalImageProps {
 }
 export const OriginalImage: React.FC<OriginalImageProps> = ({ media, active, viewport, onDimensions, refreshSource, clipPath, statusLabel }) => {
   const [source, setSource] = useState(media.url);
+  const [triedLink, setTriedLink] = useState(media.url);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [previewFailed, setPreviewFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const request = useRef(0);
-  // The parent keys by identity + URL. Never reset loading in an effect: a
-  // cached/data image can fire onLoad before passive effects run.
+  // The parent keys by identity + file. Never reset loading in an effect
+  // without a new source: a cached/data image can fire onLoad before passive
+  // effects run. A renewed link waits until the image on screen fails.
   useEffect(() => () => { request.current++; }, []);
+  useEffect(() => {
+    if (status !== 'error' || triedLink === media.url) return;
+    request.current++;
+    setTriedLink(media.url); setSource(media.url); setStatus('loading'); setPreviewFailed(false); setRetrying(false);
+  }, [status, triedLink, media.url]);
   const preview = media.thumbnailUrl && media.thumbnailUrl !== source && !previewFailed;
   const retry = async () => {
     const token = ++request.current;
@@ -157,7 +165,7 @@ export function CompareStage({ media, ratio, viewport, setViewport, viewports, o
         }
         pinch.current = nextPinch;
       }} onPointerUp={endPointer} onPointerCancel={endPointer} onLostPointerCapture={endPointer}>
-      {media.map((item, index) => <OriginalImage key={`${item.id}:${item.url}`} media={item} active={active} viewport={viewports?.[item.id] || viewport}
+      {media.map((item, index) => <OriginalImage key={`${item.id}:${linkedFile(item.url)}`} media={item} active={active} viewport={viewports?.[item.id] || viewport}
         statusLabel={view === 'slider' ? imageLabels[index] : undefined}
         clipPath={view === 'slider' && index === 1 ? `inset(0 ${100 - split}% 0 0)` : undefined}
         onDimensions={onDimensions} refreshSource={refreshSource} />)}

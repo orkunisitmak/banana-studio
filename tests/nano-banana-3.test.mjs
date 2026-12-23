@@ -181,6 +181,11 @@ test('Nano Banana 3 validation rejects invalid modes, counts, and missing requir
   assert.match(mod.getNanoBanana3DraftError({ mode: 'layer-decomposition', layers: ['one', 'two'] }, 'Decompose', [{ id: '1', data: img1, mimeType: 'image/png' }]) || '', /3–6 layers/);
   assert.match(mod.getNanoBanana3DraftError({ mode: 'generate' }, 'Edit area wrong mode', [{ id: '1', data: img1, mimeType: 'image/png', editRegion: { x: 0, y: 0, width: 0.5, height: 0.5 } }]) || '', /Edit mode/);
   assert.match(mod.getNanoBanana3DraftError({ mode: 'segment', useMarkedSecondImage: true }, 'Seg', [{ id: '1', data: img1, mimeType: 'image/png' }]) || '', /second marked/);
+
+  const area = [{ id: '1', data: img1, mimeType: 'image/png', editRegion: { x: 0, y: 0, width: 0.5, height: 0.5 } }];
+  assert.match(mod.getNanoBanana3DraftError({ mode: 'edit', resolution: '8K' }, 'Recolor the sign', area), /up to 4K/);
+  assert.equal(mod.getNanoBanana3DraftError({ mode: 'edit', resolution: '4K' }, 'Recolor the sign', area), null);
+  assert.equal(mod.getNanoBanana3DraftError({ mode: 'edit', resolution: '8K' }, 'Recolor the sign', [{ id: '1', data: img1, mimeType: 'image/png' }]), null);
 });
 
 test('Nano Banana 3 token cost preview covers 1K, 2K, 4K, 8K, multi-output bounds, and fallback reserve behavior', () => {

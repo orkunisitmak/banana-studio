@@ -43,7 +43,7 @@ export const validateImageGenerationReferences = (input: Pick<GenerationConfig, 
       if (selectedSources.length !== 1 || !isValidEditRegion(selectedSources[0].editRegion)
         || input.referenceImages.some(ref => ref !== selectedSources[0] && ref.editRegion != null)) throw new Error(EDIT_REGION_REQUIRED);
       if (getPersonId(selectedSources[0]) != null || selectedSources[0].isVideoContext) {
-        throw new Error('Kişi fotoğrafı veya video bağlamı yerine düzenlemek istediğin görselde Edit area seç.');
+        throw new Error('Draw Edit area on the image you want to edit, not on a People photo or video context.');
       }
     }
     if (input.prompt.trim()) normalizeReferencePrompt(input.prompt, input.referenceImages);
@@ -63,7 +63,7 @@ export const validateImageGenerationReferences = (input: Pick<GenerationConfig, 
     if (selectedSources.length !== 1 || !isValidEditRegion(selectedSources[0].editRegion)
       || references.some(ref => ref !== selectedSources[0] && ref.editRegion != null)) throw new Error(EDIT_REGION_REQUIRED);
     if (getPersonId(selectedSources[0]) != null || selectedSources[0].isVideoContext) {
-      throw new Error('Kişi fotoğrafı veya video bağlamı yerine düzenlemek istediğin görselde Edit area seç.');
+      throw new Error('Draw Edit area on the image you want to edit, not on a People photo or video context.');
     }
   }
   if (isOpenAIImageModel(settings.imageModel) || settings.imageModel === 'gpt-image-2-beta') {
@@ -99,6 +99,8 @@ const normalizeEditImageMentions = (brief: string): string => {
   const ordinals: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, ilk: 1, birinci: 1, ikinci: 2, 'üçüncü': 3, ucuncu: 3, 'dördüncü': 4, dorduncu: 4, 'beşinci': 5, besinci: 5 };
   return brief.toLowerCase().replace(/\u0307/g, '').replace(/(?<!\p{L})(first|second|third|fourth|fifth|ilk|birinci|ikinci|üçüncü|ucuncu|dördüncü|dorduncu|beşinci|besinci)\s+(?:image|photo|picture|görsel|gorsel|fotoğraf|fotograf|resim)/giu,
     (_, ordinal: string) => `image ${ordinals[ordinal.toLowerCase()]}`)
+    // "2. görsel", but not the sentence after "edit image 2."
+    .replace(/(?<!\d|(?:image|photo|picture|görsel|gorsel|fotoğraf|fotograf|resim)\s*)(\d+)\.\s*(?:görsel|gorsel|fotoğraf|fotograf|resim)/giu, 'image $1')
     .replace(/(?:photo|picture|görsel|gorsel|fotoğraf|fotograf|resim)\s*(\d+)/giu, 'image $1');
 };
 
@@ -115,32 +117,93 @@ const identityMediumRule = (prompt: string): string => {
   return cartoon && threeD && avatar && !conflicting ? CARTOON_3D_IDENTITY_RULE : IDENTITY_MEDIUM_RULE;
 };
 
-const resolveEditSource = (brief: string, inputs: ReferenceImage[], selectedSource: number): number | undefined => {
-  const mentions = [...brief.matchAll(/\bimage\s*(\d+)(?:['’]?([a-zçğıöşü]+))?/giu)].flatMap(match => {
+// The last of these verbs before "image N" decides whether the edit happens in that picture.
+const ENGLISH_EDIT_VERB = /\b(?:(?<remove>remove|erase|delete|hide)|(?<change>replace|change|swap|recolou?r|fix|adjust)|(?<restyle>make|turn|set)|(?<add>add|put|place|insert|paste|draw|write|attach|move)|(?<copy>copy|transfer|bring|apply)|(?<compare>match|compare)|(?<use>use|using|take|keep|follow))\b/gi;
+const editsEnglishMention = (before: string, after: string): boolean => {
+  const place = before.match(/\b(to|onto|into|on|in|inside|at|of|from)\s+(?:the\s+)?$/i)?.[1].toLowerCase();
+  if (!place) return /\b(?:remove|erase|delete|replace|change|crop|brighten|darken|sharpen|recolou?r|colou?rize)\s+(?:the\s+)?$/i.test(before);
+  // "similar to image 2" and "like the one in image 2" describe the result.
+  if (/\b(?:similar|closer?|identical|equal|according|compared|based)\s+(?:to|on)\s+(?:the\s+)?$/i.test(before)
+    || /\b(?:like|as(?!\s+well))\s+(?:(?!to\b)\S+\s+){0,3}(?:in|on)\s+(?:the\s+)?$/i.test(before)) return false;
+  const verb = [...before.matchAll(ENGLISH_EDIT_VERB)].at(-1);
+  if (!verb) {
+    // "In image 2, remove the lamp"
+    const next = /^\s*(?:(?:and|then|please)\s+)*(?:in|on|to|from)\s+(?:the\s+)?$/i.test(before)
+      ? [...(after.match(/^[\s,:]*(?:please\s+)?[a-z]+/i)?.[0] || '').matchAll(ENGLISH_EDIT_VERB)][0]?.groups : undefined;
+    if (next) return !!next.remove || (place !== 'from' && !!(next.change || next.restyle || next.add));
+  }
+  const { remove, change, restyle, add, copy, compare } = verb?.groups || {};
+  const object = verb ? before.slice(verb.index! + verb[0].length) : before;
+  const toward = /^(?:to|onto|into)$/.test(place);
+  if (compare) return false;
+  if (remove) return !toward;
+  // "Replace the sofa with the one in image 2" borrows from image 2.
+  if (change || restyle) {
+    if (toward || /(?<!next\s)\b(?:to|into|with|using|for|by)\s+(?:the|that|this|those|these|what|its|same|one)\b/i.test(object)) return false;
+    return !!change || (!/^(?:of|from)$/.test(place) && /^\s+(?!(?:and|or|then|with|while|but|so|for|as|to|in|on|from|using|like|instead|please)\b)[a-z]/i.test(after));
+  }
+  if (add || copy) {
+    if (place === 'of') return /\b(?:to|onto|into|on|in|at)\s.*\b(?:corner|side|edge|top|bottom|left|right|cent(?:er|re)|middle|background|foreground|front|back)\s+of\s+(?:the\s+)?$/i.test(object);
+    if (toward) return true;
+    // "Copy the logo on image 2 to image 1" and "add the lamp shown in image 2" name donors.
+    if (place === 'from' || /^(?:(?!\band\b)[^.!?;,\n])*\b(?:to|onto|into)\s+(?:the\s+)?image\s*\d/i.test(after)) return false;
+    return place !== 'in' || (!copy && !/\b(?:shown|seen|pictured|visible)\s+in\s+(?:the\s+)?$|\bwith\s+(?:the|that|this|those|these|same)\b/i.test(object));
+  }
+  return /^(?:onto|into)$/.test(place) || /\bimage\s*\d+\S*\s+(?:to|on|in)\s+(?:the\s+)?$/i.test(before);
+};
+
+// Short stems are also the start of nouns ("koyu", "yazı", "silah"), so they take verb endings only.
+const TURKISH_EDIT_VERB = new RegExp(String.raw`(?<!\p{L})(?:(?<compare>(?:gibi|göre)(?!\p{L})|benz|uydur|uygun|eşle|yaklaş|yakın(?!laş))|(?<use>kullan|al(?:[ıi]p|arak|[ıi]n)?(?!\p{L}))|(?:(?<remove>kald[ıi]r(?![ıi]m)|[çc][ıi]kar(?!t)|temizle)|(?<change>de[ğg]i[şs]tir|d[üu]zelt|d[üu]zenle)|(?<add>ekle|yap[ıi][şs]t[ıi]r|yerle[şs]tir|kopyala|aktar|giydir|uygula|ta[şs][ıi](?!t)))(?!m[ae](?!\p{L}))|(?:(?<removeShort>sil)|(?<changeShort>boya)|(?<addShort>koy|yaz|[çc]iz|tak))(?:y?[ıiuü]n(?:[ıiuü]z)?|s[ıiuü]n|y?[ıiuü]p|[ae]r|y?[ae]l[ıi]m|m[ae]k|m[ae]n[ıi]|y?[ae]bil\p{L}*)?(?!\p{L}))`, 'gu');
+/** The first case-marked noun after "image 2'deki": "lambayı", "masaya" or "koltukla". */
+const firstTurkishCase = (phrase: string): 'object' | 'place' | 'donor' | undefined => {
+  for (const word of phrase.match(/\p{L}+/gu) || []) {
+    if (/^(?:mavi|sarı|kırmızı|gri|yeni|eski|iki|koyu|kahverengi)$/.test(word)) continue;
+    if (/l[ae]$|^ile$/.test(word)) return 'donor';
+    if (/[ynğg][ae]$/.test(word)) return 'place';
+    if (/[ıiuü]$/.test(word)) return 'object';
+  }
+  return undefined;
+};
+const editsTurkishMention = (suffix: string, before: string, after: string): boolean => {
+  const dative = /^y?[ae]$/.test(suffix), locative = /^[dt][ae]$/.test(suffix);
+  const phrase = after.split(/[.!?;\n]/)[0].replace(/^\s+(?:olan|bulunan|görünen|görülen|gördüğü\p{L}*|kullanılan|yer alan)(?!\p{L})/u, '');
+  const described = /^[dt][ae]ki$|^n?[ıiuü]n$/.test(suffix) || (locative && phrase.length !== after.split(/[.!?;\n]/)[0].length);
+  const verb = [...phrase.matchAll(TURKISH_EDIT_VERB)].find(match => !dative || match[0] !== 'gibi');
+  const { compare, use, ...groups } = verb?.groups || {};
+  const remove = groups.remove || groups.removeShort, change = groups.change || groups.changeShort, add = groups.add || groups.addShort;
+  if (dative) {
+    const last = [...before.matchAll(TURKISH_EDIT_VERB)].at(-1);
+    return !!add || (!verb && !!(last?.groups?.add || last?.groups?.addShort) && !before.slice(last!.index! + last![0].length).trim());
+  }
+  if (!verb || compare || use) return false;
+  if (described) {
+    const marked = firstTurkishCase(phrase.slice(0, verb.index));
+    return !!remove || (change ? marked !== 'donor' && marked !== 'place' : marked === 'place' || !marked);
+  }
+  if (locative) return true;
+  if (/^[dt][ae]n$/.test(suffix)) return !!remove;
+  return /^y?[ıiuü]$/.test(suffix) && !!(remove || change);
+};
+
+/** The marked area is the user's choice of source. The brief overrides it only when an edit
+ * is aimed at another image; naming a donor or a look to match does not. */
+const resolveEditSource = (brief: string, inputs: ReferenceImage[], selectedSource: number): number => {
+  const direct: number[] = [], targets: number[] = [];
+  for (const match of brief.matchAll(/\bimage\s*(\d+)(?:(?:['’]|\s+(?=(?:y[ea]|d[ea]ki)(?!\p{L})))?([a-zçğıöşü]+))?/giu)) {
     const index = Number(match[1]) - 1;
-    if (index < 0 || index >= inputs.length) return [];
+    if (index < 0 || index >= inputs.length) continue;
     const before = brief.slice(0, match.index).split(/[.!?;\n]/).at(-1) || '';
     const after = brief.slice(match.index! + match[0].length);
     const suffix = (match[2] || '').toLowerCase();
-    const direct = /\b(?:edit|retouch|modify|upscale)\s+(?:the\s+)?$/i.test(before)
-      || /^\s+(?:as|is)\s+(?:the\s+)?(?:base|source|image to edit)\b/i.test(after);
-    const donor = /\b(?:from|using|with|based on)\s+(?:the\s+)?$/i.test(before) || /^(?:deki|daki|teki|taki|den|dan|ten|tan)$/i.test(suffix);
-    const destination = !donor && (
-      /\b(?:to|onto|into|on)\s+(?:the\s+)?$/i.test(before)
-      || /\b(?:bottom|top)[ -](?:left|right)(?:\s+corner)?\s+(?:of|in|on)\s+(?:the\s+)?$/i.test(before)
-      || (/\bin\s+(?:the\s+)?$/i.test(before) && /\b(?:replace|remove|erase|change|swap|add|insert|put|place)\b/i.test(before) && !/\b(?:from|using|with)\b/i.test(before))
-      || /^(?:e|a|ye|ya|de|da|te|ta)$/i.test(suffix)
-    );
-    return [{ index, direct, donor, destination }];
-  });
-  const unique = (values: number[]) => [...new Set(values)];
-  // A donor often appears first: "add the bar FROM image 2 TO image 1".
+    if (/\b(?:(?:edit|retouch|modify|upscale)|(?:changes|edits|adjustments)\s+to)\s+(?:the\s+)?$/i.test(before)
+      || /^\s+(?:as|is)\s+(?:the\s+)?(?:base|source|image to edit)\b/i.test(after)) direct.push(index);
+    // People photos and video context can never be the edit source.
+    else if (getPersonId(inputs[index]) == null && !inputs[index].isVideoContext
+      && (suffix && suffix !== 's' ? editsTurkishMention(suffix, before, after) : editsEnglishMention(before, after))) targets.push(index);
+  }
   // Explicit edit/base roles win over incidental references inside the edit.
-  const direct = unique(mentions.filter(mention => mention.direct).map(mention => mention.index));
-  if (direct.length) return direct.length === 1 ? direct[0] : undefined;
-  const destinations = unique(mentions.filter(mention => mention.destination).map(mention => mention.index));
-  if (destinations.length) return destinations.length === 1 ? destinations[0] : undefined;
-  return selectedSource;
+  const sources = direct.length ? direct : targets;
+  return !sources.length || sources.includes(selectedSource) ? selectedSource : sources[0];
 };
 
 /** Editing requires the explicit Edit action (or, for callers without an
@@ -159,14 +222,14 @@ export const getSunburstEditIntent = (prompt: string, references: ReferenceImage
     selected = [source];
   }
   if (!selected.length) return undefined;
-  if (selected.length > 1) throw new Error('Düzenlenecek kaynak olarak tek bir görsel seç.');
-  if (selected.some(index => inputs[index].isVideoContext || getPersonId(inputs[index]) != null)) throw new Error('Düzenleme için kapak görselinde Edit area ile alan seç; People fotoğrafı veya video bağlamı kaynak olamaz.');
+  if (selected.length > 1) throw new Error('Choose only one image as the edit source.');
+  if (selected.some(index => inputs[index].isVideoContext || getPersonId(inputs[index]) != null)) throw new Error('Draw Edit area on the cover image. A People photo or video context cannot be the edit source.');
   const wholeImage = inputs[selected[0]].editScope === 'image';
   if (wholeImage && inputs[selected[0]].editRegion != null) throw new Error('Choose Edit or Edit area for the source, not both.');
   if (!wholeImage && !isValidEditRegion(inputs[selected[0]].editRegion)) throw new Error(EDIT_REGION_REQUIRED);
   const brief = withoutQuotedCopy(normalizeEditImageMentions(normalizeSunburstPrompt(settings.originalPrompt?.trim() || prompt, references)));
   const inferredSource = resolveEditSource(brief, inputs, selected[0]);
-  if (inferredSource != null && inferredSource !== selected[0]) throw new Error('Prompttaki kaynak ile alan seçimi farklı. Düzenlenecek görseli eşleştir.');
+  if (inferredSource !== selected[0]) throw new Error('The prompt asks to edit a different image than the one you selected. Make them match.');
   return { sourceIndex: selected[0], ...(wholeImage ? { wholeImage: true as const } : {}) };
 };
 
@@ -413,7 +476,7 @@ export const prepareSunburstGeneration = (prompt: string, references: ReferenceI
     ? references.filter(ref => ref.isVideoContext && getPersonId(ref) == null && !ref.isDraftImage) : [];
   if (!contextOnly.length) return { prompt: composeSunburstGenerationPrompt(prompt, references, settings, edit), referenceImages: references };
   if (references.some(ref => !ref.id) || new Set(references.map(ref => ref.id)).size !== references.length) {
-    throw new Error('Görsel referanslarının kimlikleri eksik veya tekrarlanıyor. Referansları yeniden ekleyip tekrar dene.');
+    throw new Error('Some reference images have missing or duplicate IDs. Attach the references again and retry.');
   }
 
   // Bind against the original snapshot BEFORE removing any inputs, including

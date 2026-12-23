@@ -7,7 +7,6 @@ import { SEEDREAM_MODEL, getSeedreamDraftError } from '../lib/images/seedream55'
 import { getNanoBanana3DraftError, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from '../lib/images/nanoBanana3';
 import { getImageOperation } from '../lib/images/imageOperation';
 import { supabase, getSession } from './authService';
-import { isTransientReadError } from '../lib/shared/transientRead';
 import { getImageById, uploadBase64ToPublicUrl, refreshMediaAccessUrl } from './storageService';
 import { estimateImageProgress } from '../lib/images/imageProgress';
 import { createReferenceUploader } from '../lib/references/referenceUploadCache';
@@ -62,6 +61,14 @@ export const recoverOpenAIImage = async (media: GeneratedMedia): Promise<Generat
 const uploadReference = createReferenceUploader(uploadBase64ToPublicUrl, refreshMediaAccessUrl);
 const activeImageJobs = new Map<string, Promise<GeneratedMedia>>();
 
+// Database errors carry no HTTP status, so a gateway or schema-cache failure
+// looks like any other error. Only a lost session proves that polling is over.
+const isImageSessionError = (error: unknown): boolean => {
+  const value = error as { status?: number; message?: string } | null;
+  return [401, 403].includes(Number(value?.status))
+    || /session changed|sign in|session.*(?:refresh|expires)|unauthori[sz]ed|forbidden/i.test(value?.message || '');
+};
+
 /** Only polls saved state; never resubmits a paid Images API request. */
 export const resumeOpenAIImage = async (
   pending: GeneratedMedia, onProgress?: (progress: number) => void, onStage?: ImageGenerationContext['onStage'], owner?: string,
@@ -74,7 +81,7 @@ export const resumeOpenAIImage = async (
   for (let attempt = 1; !owner; attempt++) {
     try { owner = (await getImageSession()).user.id; }
     catch (error) {
-      if (!isTransientReadError(error)) throw error;
+      if (isImageSessionError(error)) throw error;
       await new Promise(resolve => setTimeout(resolve, Math.min(30_000, attempt * 3000)));
     }
   }
@@ -90,7 +97,7 @@ export const resumeOpenAIImage = async (
       await assertImageSession(owner);
       readFailures = 0;
     } catch (error) {
-      if (!isTransientReadError(error)) throw error;
+      if (isImageSessionError(error)) throw error;
       // Read interruptions say nothing about the paid job. Reconnect to this
       // same ID, retaining its last visible stage, even after a long outage.
       missingDeadline = Date.now() + 30_000;

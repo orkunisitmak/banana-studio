@@ -25,7 +25,7 @@ const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const start = source.indexOf('  const handleGenerateVariation = async');
 const end = source.indexOf('  // The limit is checked', start);
 const compiled = transformSync(`module.exports = env => {
-  const SEEDREAM_MODEL='seedream-5.5', isOpenAIImageModel=m=>m==='gpt-image-2.6-sunburst', ownImageJobsRef={current:new Set()},
+  const SEEDREAM_MODEL='seedream-5.5', isOpenAIImageModel=m=>m==='gpt-image-2.6-sunburst', ownImageJobsRef={current:new Set()}, variationsStartingRef={current:new Set()},
     selectProvider=async()=>"openai", getImageOperation=()=>"generate", resolveImageDraft=c=>c;
   const { config, currentFolderId, toast, resolveImageModel, getImageById, mergeRecreateMedia, resolveTextModelPreferences, generatePromptVariation,
     createPromptPreparation, DEFAULT_VIDEO_MODEL, getOpenAIImageOptions, getOpenAIImageSize,
@@ -86,6 +86,13 @@ test('concurrent variations sharing a clock tick enqueue distinct jobs and retai
   assert.equal(new Set(f.media().map(media => media.id)).size, 2);
   assert.deepEqual(f.media().map(media => media.prompt).sort(), ['Variation of landscape', 'Variation of portrait']);
   assert.equal(f.active(), 0); assert.deepEqual(f.errors, []);
+});
+test('a second click while the same variation is being prepared does not start another paid job', async t => {
+  const f = setup(t);
+  await Promise.all([f.run('portrait'), f.run('portrait')]);
+  assert.deepEqual([f.calls.prompt, f.requests.length, f.media().length], [1, 1, 1]);
+  await f.run('portrait');
+  assert.equal(f.requests.length, 2, 'the next variation is a new choice');
 });
 test('one failed concurrent variation leaves the other result intact and retry gets its own job', async t => {
   const f = setup(t, 'Variation of landscape');

@@ -418,7 +418,7 @@ export const normalizeHappyWanPrompt = (
     .replace(/[@#]LAST[_ ]?FRAME\b/gi, 'the last frame')
     .replace(/[@#]VIDEO(?:[_ ]?(\d+))?\b/gi, (_match, number) => video(number))
     .replace(/[@#]AUDIO(?:[_ ]?(\d+))?\b/gi, (_match, number) => audio(number))
-    .replace(/@MAIN[_ ]?PERSON\b|@ME\b/gi, () => person(1))
+    .replace(/@MAIN[_ ]?PERSON\b|(?<!\w)@ME\b(?!\.\w)/gi, () => person(1))
     .replace(/@SECOND[_ ]?PERSON\b/gi, () => person(2))
     .replace(/@PERSON[_ ]?(\d+)\b/gi, (_match, number) => person(Number(number)))
     .replace(/[ \t]+/g, ' '),

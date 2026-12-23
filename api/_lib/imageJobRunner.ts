@@ -19,6 +19,7 @@ import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
 import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
+import { recordTaskUsage } from './taskUsage.js';
 import { providerImageUrl } from './providerMedia.js';
 import { readFalImageStatus } from './falImageStatus.js';
 
@@ -123,6 +124,32 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
   });
 };
 
+/** The one paid submission of a dispatched fal queue job. Once accepted, record its
+ * owner and usage before anything else can fail, then follow the saved task. */
+const submitFalJob = async (db:any,job:ImageJobMessage,claim:any,guard:{finish(outcome:'failed',requestId:string|null,status:number):Promise<void>},label:string,
+  {endpoint,input}:{endpoint:string;input:Record<string,unknown>}) => {
+  const response = await fetch('https://queue.fal.run/' + endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Key ' + process.env.FAL_KEY,'Content-Type':'application/json','X-Fal-No-Retry':'1'},body:JSON.stringify(input),signal:AbortSignal.timeout(45_000)});
+  const id = (await response.json().catch(()=>null))?.request_id;
+  const task:string|null = response.ok && typeof id === 'string' && id && id.length <= 200 ? id : null;
+  const fail = async (message:string) => {
+    await guard.finish('failed',task,response.status);
+    await rpc(db,'finish_image_job',{p_id:job.id,p_claim:claim.claim,p_success:false,p_storage_path:null,p_metadata:task ? {falRequestId:task} : null,p_error:message});
+  };
+  if (!task) return fail(`Could not confirm the ${label} submission. Check provider usage before generating again.`);
+  const recordUsage = () => recordTaskUsage(db,{owner:job.userId,taskKey:'fal:' + task,action:'generate',model:claim.payload.model,prompt:String(claim.payload.displayPrompt || ''),
+    imageCount:Number(input.num_images) || 1,fal:{requestId:task,generationId:job.id}});
+  try { await registerProviderTask(db,'fal',task,job.userId); }
+  catch (error) {
+    await recordUsage();
+    // Keep the handle for support, but do not poll an unregistered task.
+    await fail(`The accepted ${label} task could not be registered (${task}). No new request was sent.`);
+    throw error;
+  }
+  await recordUsage();
+  if (!await bindFalTask(db,job,task)) return fail(`Could not save the registered ${label} task (${task}). Contact an administrator before retrying.`);
+  return observeDispatchedJob(db,job,{claim:claim.claim,audit:claim.audit,dispatchedAt:Date.now()});
+};
+
 export const runImageJob = async (db:any,job:ImageJobMessage) => {
   if (!job || !/^[a-zA-Z0-9_-]{1,128}$/.test(job.id) || !/^[0-9a-f-]{36}$/i.test(job.userId)) return;
   if ((process.env.VERCEL_ENV && process.env.VERCEL_ENV!=='production')) throw new ImageJobWait(60);
@@ -165,32 +192,12 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
       const {error:tracking} = await db.from('provider_tasks').select('task_id').limit(0);
       if (tracking) throw new Error('Private task tracking is unavailable.');
       const urls = await Promise.all(references.map(ref => providerImageUrl(db,ref.data)));
-      const prompt = claim.payload.seedreamOptions?.mode === 'edit' ? normalizeReferencePrompt(claim.payload.prompt,references) : claim.payload.prompt;
-      const {endpoint,input} = buildSeedreamRequest(claim.payload.seedreamOptions,prompt,urls);
-      const metadata = {generationProvider:'fal',providerModel:endpoint,falEndpoint:endpoint,seedreamOptions:claim.payload.seedreamOptions, imageOperation:claim.payload.imageOperation,imageGenerationReferenceIds:references.map(ref=>ref.id),imageGenerationPrompt:prompt,generationStartedAt:Date.now()};
+      const prompt = claim.payload.seedreamOptions?.mode === 'text-to-image' ? claim.payload.prompt : normalizeReferencePrompt(claim.payload.prompt,references);
+      const request = buildSeedreamRequest(claim.payload.seedreamOptions,prompt,urls);
+      const metadata = {generationProvider:'fal',providerModel:request.endpoint,falEndpoint:request.endpoint,seedreamOptions:claim.payload.seedreamOptions, imageOperation:claim.payload.imageOperation,imageGenerationReferenceIds:references.map(ref=>ref.id),imageGenerationPrompt:prompt,generationStartedAt:Date.now()};
       dispatched = await rpc(db,'dispatch_image_job',{p_id:job.id,p_claim:token,p_metadata:metadata}) === true;
       if (!dispatched) throw new ImageJobWait(5);
-      const response = await fetch('https://queue.fal.run/' + endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Key ' + process.env.FAL_KEY,'Content-Type':'application/json','X-Fal-No-Retry':'1'},body:JSON.stringify(input),signal:AbortSignal.timeout(45_000)});
-      const accepted = await response.json().catch(()=>null);
-      if (!response.ok || typeof accepted?.request_id !== 'string' || !accepted.request_id || accepted.request_id.length > 200) {
-        await guard.finish('failed',null,response.status);
-        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,p_error:'Could not confirm the Seedream submission. Check provider usage before generating again.'});
-        return;
-      }
-      const task = accepted.request_id;
-      try { await registerProviderTask(db,'fal',task,job.userId); }
-      catch (error) {
-        // Keep the handle for support, but do not poll an unregistered task.
-        await guard.finish('failed',task,response.status);
-        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{falRequestId:task},p_error:'The accepted Seedream task could not be registered (' + task + '). No new request was sent.'});
-        throw error;
-      }
-      if (!await bindFalTask(db,job,task)) {
-        await guard.finish('failed',task,response.status);
-        await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_storage_path:null,p_metadata:{falRequestId:task},p_error:'Could not save the registered Seedream task (' + task + '). Contact an administrator before retrying.'});
-        return;
-      }
-      return observeDispatchedJob(db,job,{claim:token,audit:claim.audit,dispatchedAt:Date.now()});
+      return await submitFalJob(db,job,claim,guard,'Seedream',request);
     }
     if (claim.payload.model === NANO_BANANA_3_MODEL) {
       if (claim.payload.provider !== 'fal' || !process.env.FAL_KEY?.trim() || process.env.FAL_ENABLED === 'false') {
@@ -200,7 +207,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
       }
       const {error:tracking} = await db.from('provider_tasks').select('task_id').limit(0);
       if (tracking) throw new Error('Private task tracking is unavailable.');
-      const nb3Options = normalizeNanoBanana3Options(claim.payload.nanoBanana3Options, claim.payload);
+      let nb3Options = normalizeNanoBanana3Options(claim.payload.nanoBanana3Options, claim.payload);
       const settings = { ...claim.payload, imageModel: NANO_BANANA_3_MODEL, nanoBanana3Options: nb3Options };
       const prepared = prepareNanoBanana3Generation(claim.payload.prompt, references, settings);
       let genPrompt = prepared.prompt;
@@ -224,6 +231,8 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
             }
             const protectedSource = await readEditSource(db, editRef.data, job.userId);
             maskImageUrl = await buildBinaryEditMask(protectedSource, editRef.editRegion);
+            // Only the source's own canvas can be merged back around the selection.
+            nb3Options = { ...nb3Options, aspectRatio: 'auto' };
             imageEditProtection = {
               version: 1,
               mode: 'region',
@@ -249,44 +258,21 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
           ? await providerImageUrl(db, await signedMediaUrl(db.storage.from('media'), claim.payload.privatePdfPath))
           : nb3Options.pdfUrl.trim() ? await providerImageUrl(db, nb3Options.pdfUrl.trim()) : undefined
         : undefined;
-      const { endpoint, input } = buildNanoBanana3Request(nb3Options, genPrompt, urls, { maskImageUrl, videoUrl, pdfUrl });
+      const request = buildNanoBanana3Request(nb3Options, genPrompt, urls, { maskImageUrl, videoUrl, pdfUrl });
       const metadata = {
         generationProvider: 'fal',
-        providerModel: endpoint,
-        falEndpoint: endpoint,
+        providerModel: request.endpoint,
+        falEndpoint: request.endpoint,
         nanoBanana3Options: nb3Options,
         imageOperation: claim.payload.imageOperation,
         imageGenerationReferenceIds: genRefs.map(ref => ref.id),
         imageGenerationPrompt: genPrompt,
-        ...(imageEditProtection ? { imageEditProtection } : {}),
+        ...(imageEditProtection ? { imageEditProtection, imageRequestedSize: `${nb3Options.resolution} · auto` } : {}),
         generationStartedAt: Date.now(),
       };
       dispatched = await rpc(db, 'dispatch_image_job', { p_id: job.id, p_claim: token, p_metadata: metadata }) === true;
       if (!dispatched) throw new ImageJobWait(5);
-      const falResponse = await fetch('https://queue.fal.run/' + endpoint, {
-        method: 'POST', redirect: 'error',
-        headers: { Authorization: 'Key ' + process.env.FAL_KEY, 'Content-Type': 'application/json', 'X-Fal-No-Retry': '1' },
-        body: JSON.stringify(input), signal: AbortSignal.timeout(45_000),
-      });
-      const accepted = await falResponse.json().catch(() => null);
-      if (!falResponse.ok || typeof accepted?.request_id !== 'string' || !accepted.request_id || accepted.request_id.length > 200) {
-        await guard.finish('failed', null, falResponse.status);
-        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_metadata: null, p_storage_path: null, p_error: 'Could not confirm the Nano Banana 3 submission. Check provider usage before generating again.' });
-        return;
-      }
-      const task = accepted.request_id;
-      try { await registerProviderTask(db, 'fal', task, job.userId); }
-      catch (error) {
-        await guard.finish('failed', task, falResponse.status);
-        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'The accepted Nano Banana 3 task could not be registered (' + task + '). No new request was sent.' });
-        throw error;
-      }
-      if (!await bindFalTask(db,job,task)) {
-        await guard.finish('failed', task, falResponse.status);
-        await rpc(db, 'finish_image_job', { p_id: job.id, p_claim: token, p_success: false, p_storage_path: null, p_metadata: { falRequestId: task }, p_error: 'Could not save the registered Nano Banana 3 task (' + task + '). Contact an administrator before retrying.' });
-        return;
-      }
-      return observeDispatchedJob(db, job, { claim: token, audit: claim.audit, dispatchedAt: Date.now() });
+      return await submitFalJob(db, job, claim, guard, 'Nano Banana 3', request);
     }
     await executeOpenAIImage({method:'POST',headers:{},body:{...claim.payload,referenceImages:references}} as VercelRequest,response,{
       user:{id:job.userId},db,guard,

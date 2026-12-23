@@ -61,13 +61,18 @@ export const SavedPeople: React.FC<{
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    const previous = people;
     setLoading(true); setError(''); setCovers({}); setCoverState('loading');
     (async () => {
       const items = await getSavedPeople(signal);
       const existing = seed?.savedPersonId && items.some(person => person.id === seed.savedPersonId)
         ? await getSavedPerson(seed.savedPersonId, signal) : undefined;
       if (signal.aborted) return;
-      setPeople(items);
+      // This answer can predate a person saved while it loaded.
+      setPeople(current => {
+        const saved = current.filter(person => !previous.includes(person));
+        return [...saved, ...items.filter(item => !saved.some(person => person.id === item.id))];
+      });
       if (seed) {
         setExtraPhotos([...(existing?.photos || []), ...seed.photos]);
         setEditor({ person: existing ? { ...existing, photos: [...existing.photos] } : { ...emptyPerson(), name: seed.name, photos: seed.photos, isMe: seed.isMe }, isNew: !existing, groupId: seed.groupId });

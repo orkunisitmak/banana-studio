@@ -48,6 +48,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       result = await db.rpc('enqueue_image_job', { p_user_id:user.id, p_session_id:sessionId, p_id:id, p_payload:payload, p_metadata:metadata });
     } catch { return unknownQueueState(res); }
     const { data, error } = result;
+    // A rejected insert saved nothing: the folder is gone (foreign key) or the job is over the size limit.
+    if (error?.code === '23503') return res.status(400).json({ error:'The selected folder no longer exists. Choose another folder. No generation was submitted.' });
+    if (error?.code === 'P0001') return res.status(400).json({ error:'This image job is too large to save. Shorten the prompt or remove a reference. No generation was submitted.' });
     if (error || !data) return unknownQueueState(res);
     if (data.error) return res.status(data.error==='session'?403:data.error==='full'?429:409).json({ error:data.error==='full'?'The saved image queue is full. Wait for existing jobs to finish.':'This generation could not be queued.', ...(data.error==='exists'?{code:'GENERATION_EXISTS'}:{}) });
     // Concurrent requests can both miss the read. Only the insert wakes the

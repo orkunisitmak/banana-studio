@@ -2,7 +2,7 @@ export const DESKTOP_PREVIEW_WIDTHS = [1280, 1440, 1600, 1920, 2560] as const;
 export const MOBILE_PREVIEW_WIDTHS = [320, 360, 390, 430] as const;
 export type PreviewDevice = 'desktop' | 'mobile';
 
-/** Measured on youtube.com on 2026-09-25; see docs/youtube-preview.md.
+/** Measured on youtube.com on 2026-09-25.
  * Wide home feeds retain three columns, capped at 700px per thumbnail.
  * Mobile models the responsive website, not a claim about the native app.
  */

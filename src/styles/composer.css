@@ -248,7 +248,7 @@
 .pr-cost strong { font-size: .9375rem; color: var(--pr-text); font-weight: 600; }
 .pr-compose-dock .pr-compose-generate {
   flex: 0 1 auto;
-  min-width: min(58%, 210px);
+  min-width: 8rem;
   min-height: 48px;
   padding-inline: 20px;
 }
@@ -280,6 +280,8 @@
 @media (max-width: 940px) {
   .pr-create .pr-composer { display: flex; }
   .pr-compose-dock, .pr-composer .pr-prompt-toolbar, .pr-composer .pr-prompt-line { align-self: stretch; }
+  /* A share works only here: beside the settings, the dock takes its width from its contents. */
+  .pr-compose-dock .pr-compose-generate { min-width: min(58%, 210px); }
   .pr-compose-top { flex-wrap: wrap; }
   .pr-compose-model { flex: 1 1 0; }
   .pr-compose-model > button { width: 100%; }

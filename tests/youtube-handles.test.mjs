@@ -29,6 +29,18 @@ test('non-ASCII handles reach the API as the handle itself', async () => {
   assert.deepEqual(youtube.detectInputType('@çağrı'), { kind: 'channel', raw: '@çağrı' });
 });
 
+test('custom channel URLs accept dots and non-ASCII letters, and older video URL forms open the video', async () => {
+  for (const [input, handle] of [['youtube.com/çağrı', '@çağrı'], ['https://www.youtube.com/%C3%A7a%C4%9Fr%C4%B1/', '@çağrı'], ['youtube.com/banana.studio', '@banana.studio'], ['gaming.youtube.com/@banana', '@banana']]) {
+    assert.deepEqual(await lookup(input), [{ endpoint: 'channels', forHandle: handle, forUsername: undefined }], input);
+  }
+  for (const input of ['youtube.com/v/A9_az-04bCd?version=3', 'https://gaming.youtube.com/watch?v=A9_az-04bCd']) {
+    assert.deepEqual(youtube.detectInputType(input), { kind: 'video', videoId: 'A9_az-04bCd' }, input);
+  }
+  for (const input of ['youtube.com/v', 'youtube.com/v/short', 'youtube.com/two%20words', 'youtube.com/a%2Fb', 'youtube.com/watch%3Fv=1', 'gaming.youtube.com']) {
+    assert.equal(youtube.detectInputType(input), null, input);
+  }
+});
+
 test('ASCII and malformed inputs keep their current handling', async () => {
   assert.deepEqual(await lookup('@banana.studio'), [{ endpoint: 'channels', forHandle: '@banana.studio', forUsername: undefined }]);
   assert.deepEqual(await lookup('bananastudio'), [{ endpoint: 'channels', forHandle: '@bananastudio', forUsername: undefined }]);

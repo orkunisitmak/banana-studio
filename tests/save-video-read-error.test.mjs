@@ -141,9 +141,12 @@ test('folder deletion does not remove a shared legacy input object', async t => 
     else delete globalThis.localStorage;
   });
   const old = 'refs/inside_person.jpg';
+  const read = new Set();
   const result = await run(op => {
-    if (op.op === 'select' && op.table === 'folders') return { data: [{ id: 'folder', parent_id: null }], error: null };
-    if (op.op === 'select' && op.table === 'generations') return { data: [{ id: 'inside', type: 'image',
+    if (op.op !== 'select' || read.has(op.table)) return ok();
+    read.add(op.table); // The second page is empty.
+    if (op.table === 'folders') return { data: [{ id: 'folder', parent_id: null }], error: null };
+    if (op.table === 'generations') return { data: [{ id: 'inside', type: 'image',
       storage_path: 'u1/inside.png', thumbnail_path: 'u1/inside_thumb.png', reference_images: [{ id: 'person', data: old }] }], error: null };
     return ok();
   }, () => storage.deleteFolder('folder'));

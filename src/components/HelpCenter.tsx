@@ -141,7 +141,7 @@ const PromptExample: React.FC<{ label: string; children: React.ReactNode; result
             type="button"
             onClick={handleCopy}
             className="pr-secondary inline-flex min-h-10 items-center gap-1.5 px-3 text-xs font-medium"
-            aria-label={`Copy ${label}`}
+            aria-label={`Kopyala: ${label}`}
           >
             {copied ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
             <span role="status">{copied ? 'Kopyalandı' : 'Kopyala'}</span>
@@ -388,7 +388,7 @@ const GuideContent = React.memo(function GuideContent() {
                 <div className="mt-8 grid gap-5 lg:grid-cols-2">
                   <div data-guide-item className="pr-panel p-4 sm:p-5">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><ImageIcon className="h-4 w-4 text-amber-300" /> Görsel için en kısa yol</h3>
-                    <div className="mt-4"><Checklist items={[<>Yeni görsel için basit fikrini; video kapağı için videonun konusunu yaz.</>, <><strong className="text-white">Brainstorm</strong> içinde kategori ve fikir sayısını seç.</>, <>Maliyet önizlemesini kontrol edip Generate’e bas; görseller galeride hazırlanır.</>, <>Fotoğraf editinde kaynağı ekle, değişikliği basitçe yaz ve <strong className="text-white">Enhance</strong> kullan.</>]} /></div>
+                    <div className="mt-4"><Checklist items={[<>Yeni görsel için basit fikrini; video kapağı için videonun konusunu yaz.</>, <><strong className="text-white">Brainstorm</strong> içinde kategori ve fikir sayısını seç.</>, <>Maliyet önizlemesini kontrol edip Generate’e bas; önce tek görsel üretilir, kalanları galeride onaylarsın.</>, <>Fotoğraf editinde kaynağı ekle, değişikliği basitçe yaz ve <strong className="text-white">Enhance</strong> kullan.</>]} /></div>
                   </div>
                   <div data-guide-item className="pr-panel p-4 sm:p-5">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-white"><Video className="h-4 w-4 text-cyan-300" /> Video için en kısa yol</h3>
@@ -431,7 +431,7 @@ const GuideContent = React.memo(function GuideContent() {
                 <SectionHeading eyebrow="02 · Referanslar" title="Etiketler modele neyi nerede kullanacağını söyler" description="Seedance ve görsel üretiminde dosyayı ekledikten sonra thumbnail’a tıklayarak rol verebilir, prompt alanında @ ile referans seçebilirsin. H3 Max’te önce aksiyonu seç: Image to Video kareleri, Reference to Video ise kişi, stil, hareket ve ses referanslarını kullanır." />
                 <div className="divide-y divide-[var(--pr-line)] overflow-hidden rounded-2xl border border-[var(--pr-line)] bg-[var(--pr-field)]">
                   {[
-                    ['@MAIN_PERSON', 'Me / 1st Person', 'Ana kişinin yüzü, saç stili, kıyafeti ve kimliği. Aynı kişi için birden fazla fotoğrafa Me rolü verilebilir.', 'amber'],
+                    ['@MAIN_PERSON', 'Person 1', 'Ana kişinin yüzü, saç stili, kıyafeti ve kimliği. Kişiyi Saved References → People içinden, tüm fotoğraflarıyla birlikte ekle.', 'amber'],
                     ['@SECOND_PERSON', 'Person 2', 'Sahnede ayrı kimliği korunacak ikinci kişi. Eski 2ND etiketleri korunur.', 'cyan'],
                     ['@PERSON_3', 'Person 3, 4…', 'Kişileri Saved References → People içinden oluştur ve düzenle; kişi kartına tıklayarak tüm fotoğraflarını taslağa ekle. Prompt kutusunun referans alanındaki Remove, kişinin taslaktaki tüm fotoğraflarını kaldırır; kişi olmayan referansta yalnız seçilen görseli kaldırır. Kayıtlı kişi kitaplığı değişmez. Kaldırmayı metin alanı dışında Ctrl/Cmd + Z ile geri alabilirsin.', 'royal'],
                     ['@REF_IMAGE_1', 'Genel görsel referansı', 'Ürün, obje, mekân, kompozisyon, renk veya görsel stil. Numara, eklenme sırasına göre oluşur.', 'royal'],
@@ -454,7 +454,7 @@ const GuideContent = React.memo(function GuideContent() {
                 <div className="mt-4"><Note title="H3 Max’te referans ve kare rolleri" tone="amber">Image to Video’da görseller başlangıç/bitiş karesidir; görsel menüsünden rollerini değiştirebilirsin. Reference to Video’da Image 1, Video 1 ve Audio 1 numaraları kullanılır; @ menüsündeki referanslar gönderilirken bu adlara çevrilir. İstersen ayrı başlangıç, orta ve bitiş kareleri atayabilirsin.</Note></div>
                 <div className="mt-8 grid gap-4 md:grid-cols-3">
                   {[
-                    ['Kişi kimliği', 'Aynı kişiye ait 2–4 net açı yükle. Hepsine Me rolü ver. Başka kişileri 2nd Person olarak ayır.'],
+                    ['Kişi kimliği', 'Saved References → People içinde her kişiyi 2–4 net açıyla ayrı kaydet. Kişi kartına tıklayınca tüm fotoğrafları tek kişi olarak eklenir.'],
                     ['Stil / ürün / mekân', 'Rol vermeden eklenen görseller genel referans olur. Promptta her birine numarasıyla görev ver.'],
                     ['Video devamlılığı', 'Kaynak videoyu ekle; aynı klibi değiştirmek için Edit, bağımsız klip için Generate, önceki çekimin sonundan yeni bir çekim için Continue kullan.'],
                   ].map(([title, text]) => (
@@ -469,14 +469,14 @@ const GuideContent = React.memo(function GuideContent() {
               <section id="help-images" className="border-b border-[var(--pr-line)] py-9 sm:py-12">
                 <SectionHeading eyebrow="03 · Görsel" title="Yeni fikirde Brainstorm, düzenlemede Enhance kullan" description="Sıfırdan görsel veya video kapağı üretirken kısa fikrini yaz, Brainstorm içinde fikir sayısını seç ve Generate’e bas. Fotoğraf düzenlerken kaynak görseli ekle, istediğin değişikliği basitçe yaz ve Enhance kullan." />
                 <div className="mb-6 grid gap-4 lg:grid-cols-2">
-                  <Note title="Yeni görsel veya video kapağı" tone="green">Kısa fikrini ya da videonun konusunu yaz → <strong className="text-white">Brainstorm</strong> içinde kategori ve fikir sayısını seç → maliyet önizlemesini kontrol et → Generate. Görseller galeride hazırlanır; promptları seçmen gerekmez.</Note>
+                  <Note title="Yeni görsel veya video kapağı" tone="green">Kısa fikrini ya da videonun konusunu yaz → <strong className="text-white">Brainstorm</strong> içinde kategori ve fikir sayısını seç → maliyet önizlemesini kontrol et → Generate. Varsayılan <strong className="text-white">1 image first</strong> seçiminde önce tek görsel üretilir; beğenirsen kalanları galeride onaylarsın. Hepsini birden üretmek için <strong className="text-white">Generate all</strong> seç.</Note>
                   <Note title="Fotoğraf düzenleme">Kaynak görseli ekle → gerekiyorsa <CodeTag>@REF_IMAGE_1</CodeTag> ile belirt → değişikliği basit dille yaz → <strong className="text-white">Enhance</strong> → Generate.</Note>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   {[
                     ['Text-to-image', 'Basit fikrini yaz. Video kapağı yapıyorsan videonun konusunu belirt ve Brainstorm ile görsel fikirleri üret.', 'Yeni kahve markası için sıcak ve premium bir reklam görseli'],
                     ['Image edit', 'Kaynak görseli ekle. İstediğin değişikliği basitçe yaz; ardından mutlaka Enhance kullan.', '@REF_IMAGE_1 içindeki duvarı sıcak beton yap, ürün aynı kalsın.'],
-                    ['Karakter tutarlılığı', 'Aynı kişinin tüm fotoğraflarına Me rolü ver. Bunlar tek kişinin farklı kimlik referanslarıdır; ayrı karakterler değildir. @MAIN_PERSON ile sahneyi yaz ve Enhance kullan.', '@MAIN_PERSON yağmurlu bir gece pazarında yürüsün.'],
+                    ['Karakter tutarlılığı', 'Kişiyi Saved References → People içinden ekle. Kartındaki fotoğraflar tek kişinin farklı kimlik referanslarıdır; ayrı karakterler değildir. @MAIN_PERSON ile sahneyi yaz ve Enhance kullan.', '@MAIN_PERSON yağmurlu bir gece pazarında yürüsün.'],
                     ['Çok kişili sahne', 'Saved References → People içinde her kişiyi fotoğraflarıyla kaydet ve kişi kartından taslağa ekle. @ menüsünden kişi grubunu seç. Kimlik sayısı fotoğraf sayısından farklıdır. Yerleşimi ve toplam kişi sayısını açık yaz.', '@MAIN_PERSON ortada, @SECOND_PERSON solda, @PERSON_3 sağda. Toplam üç kişi, her biri bir kez.'],
                     ['YouTube linkinden kapak', 'Saved References → People içinden kişileri ekle. YT alanına yayınlanmış videonun linkini koy, kapakta görünecek kişileri seç ve Prepare Brainstorm’a bas. Video içeriği ve mevcut kapaktan düzenlenebilir brief hazırlanır; açılan Brainstorm panelinde fikir sayısını seçip Generate’e bas. Manuel brief gerekmez. Video okunamazsa sınırlı briefi önce incelemen istenir.', 'Kişileri ekle → YT linki → Prepare Brainstorm → fikir sayısı → Generate'],
                     ['Stil / ürün referansı', 'Genel referansları ekle, hangi dosyadan ne alınacağını kısaca belirt ve Enhance kullan.', '@REF_IMAGE_1 içindeki sandalyeyi, @REF_IMAGE_2 içindeki ışık stilini kullan.'],
@@ -600,7 +600,7 @@ const GuideContent = React.memo(function GuideContent() {
                 <h3 className="mb-4 mt-10 flex items-center gap-2 text-sm font-semibold text-white"><Film className="h-4 w-4 text-cyan-300" /> Video modelleri</h3>
                 <div className="space-y-4">
                   <ModelCard name="Seedance 2.5 Relaxed" badge="Generate + Edit + Continue + Extend" badgeTone="border-royal-300/30 bg-royal-400/15 text-royal-200" bestFor="Mevcut videoda en kaynak odaklı edit ve klip uzatma">
-                    <div className="grid gap-3 sm:grid-cols-3"><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Süre</span><span className="text-sm leading-6 text-[var(--pr-muted)]">4–30 saniye · Auto</span></div><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Kalite</span><span className="text-sm leading-6 text-[var(--pr-muted)]">480p · 720p · 1080p</span></div><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Edit etiketi</span><CodeTag>@VIDEO_1</CodeTag></div></div>
+                    <div className="grid gap-3 sm:grid-cols-3"><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Süre</span><span className="text-sm leading-6 text-[var(--pr-muted)]">4–30 saniye · Auto</span></div><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Kalite</span><span className="text-sm leading-6 text-[var(--pr-muted)]">480p · 720p · 1080p · 4K (OpenRouter: 480p · 720p)</span></div><div><span className="block mb-1 text-xs font-medium tracking-wide text-royal-300">Edit etiketi</span><CodeTag>@VIDEO_1</CodeTag></div></div>
                     <p className="mt-4 text-sm leading-6 text-[var(--pr-muted)]">Edit kaynak oranı ve süresiyle çalışır. Relaxed kanal daha esnek filtreyle gönderilir ve ek maliyetlidir; bu, tüm gerçek kişi editlerinin kabul edileceği anlamına gelmez.</p>
                   </ModelCard>
                   <ModelCard name="MiniMax H3 Max" badge="6 video aksiyonu" badgeTone="border-emerald-400/20 bg-emerald-500/10 text-emerald-300" bestFor="Text, Image, Reference to Video, Extend, Lip Sync ve Recast">
@@ -708,14 +708,14 @@ const GuideContent = React.memo(function GuideContent() {
                 <div className="space-y-3">
                   {[
                     ['Promptu nasıl yazmalıyım?', 'İstediğin sonucu basit dille yaz. Dosyaları @ menüsünden seç. H3 Image to Video’da başlangıç/bitiş karesini doğal dille, Reference to Video’da Image N / Video N / Audio N etiketleriyle an. Uzun teknik prompt hazırlama; Generate’dan önce Enhance kullan.'],
-                    ['Video kapağı veya yeni görsel fikrim hazır değil', 'Videonun konusunu ya da basit fikrini prompt alanına yaz. Brainstorm’a bas, kategori ve fikir sayısını seç. Maliyet önizlemesini kontrol edip Generate’e bas; fikirler ve görseller arka arkaya hazırlanır.'],
+                    ['Video kapağı veya yeni görsel fikrim hazır değil', 'Videonun konusunu ya da basit fikrini prompt alanına yaz. Brainstorm’a bas, kategori ve fikir sayısını seç. Maliyet önizlemesini kontrol edip Generate’e bas; önce tek görsel üretilir, kalanları galeride onaylarsın.'],
                     ['Kaynak yerine bambaşka video oluştu', 'Seedance 2.5’te Generate değil Edit seç. Video dosyasının ekli ve promptta @VIDEO_1 olarak anıldığından emin ol.'],
                     ['Etiket yazdım ama referans kullanılmadı', '@ etiketi dosya yüklemez. İlgili dosya prompt kutusunun referans alanında görünmeli. H3 Max aksiyonunun o medya türünü desteklediğini ve kare rollerini kontrol et.'],
-                    ['Kişinin yüzü veya kıyafeti değişti', 'Net ve benzer dönemden birkaç fotoğraf ekleyip hepsine Me rolü ver. “Preserve identity, facial features, hair and wardrobe” kilidini prompta ekle.'],
-                    ['First Frame seçemiyorum', 'H3 Max’te Image to Video veya Reference to Video seç, ardından görsel menüsünden First/Last Frame rolünü ata. Seedance’te 1st/2nd Person rolüyle frame rolünü aynı istekte karıştırma.'],
+                    ['Kişinin yüzü veya kıyafeti değişti', 'Kişiyi Saved References → People içinde net ve benzer dönemden birkaç fotoğrafla kaydedip taslağa oradan ekle. “Preserve identity, facial features, hair and wardrobe” kilidini prompta ekle.'],
+                    ['First Frame seçemiyorum', 'H3 Max’te Image to Video veya Reference to Video seç, ardından görsel menüsünden First/Last Frame rolünü ata. Seedance’te kayıtlı kişilerle First/Last Frame rolünü aynı istekte karıştırma.'],
                     ['H3 Generate düğmesi pasif', 'Prompt kutusundaki açıklamayı kontrol et. Seçili aksiyon için gerekli dosyalar veya prompt eksik olabilir. Süre ve kalite seçenekleri aksiyona göre değişir.'],
                     ['H3 ile video referansı kullanamıyorum', 'Hareket referansı için Reference to Video Max; klibi uzatmak için Extend Video Max; kişileri değiştirmek için Recast seç.'],
-                    ['Invalid parameters hatası alıyorum', 'Modelin kalite ve süre seçeneklerini kontrol et. Seedance: 480p/720p/1080p; H3 Max seçenekleri aksiyona göre değişir. Text/Image/Reference: 480p/768p/1080p; Extend/Lip Sync ayrıca 2K; Recast: 768p/1080p. Edit aksiyonlarında kaynak video zorunludur.'],
+                    ['Invalid parameters hatası alıyorum', 'Modelin kalite ve süre seçeneklerini kontrol et. Seedance: fal.ai ve EvoLink’te 480p/720p/1080p/4K, OpenRouter’da 480p/720p; H3 Max seçenekleri aksiyona göre değişir. Text/Image/Reference: 480p/768p/1080p; Extend/Lip Sync ayrıca 2K; Recast: 768p/1080p. Edit aksiyonlarında kaynak video zorunludur.'],
                     ['Gerçek kişi girdisi reddedildi', 'Relaxed veya safety-checker ayarı tüm sağlayıcı politikalarını kaldırmaz. Sağlayıcı gerçek kişi, haklar veya güvenlik kontrolleri nedeniyle isteği reddedebilir.'],
                     ['Sonuç çok karikatürize / fizik zayıf', '“Photorealistic” kelimesini tekrarlamak yerine gerçek kamera davranışı, ışık eşleşmesi, ölçü, ağırlık, su/temas fiziği ve tek çekim devamlılığı gibi gözlemlenebilir özellikleri yaz.'],
                     ['Prompt çok uzadı ve talimatlar karıştı', 'Tekrarları çıkar. Kaynak → değişiklik → korunacaklar → kamera/zaman → ses sırasına dön. Her zaman çizelgesi klip süresine gerçekten sığmalı.'],

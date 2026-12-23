@@ -50,12 +50,12 @@ function fixture(t) {
   const replies = [];
   const state = {
     generation: { id: generationId, user_id: 'owner', status: 'pending', type: 'video', task_id: '', metadata: { videoModel: model } },
-    tasks: [], calls: [], starts: [], outcomes: [], h3Usage: [], preferences: { [model]: 'fal' },
+    tasks: [], usage: [], calls: [], starts: [], outcomes: [], h3Usage: [], preferences: { [model]: 'fal' },
     respond(...items) { replies.push(...items.map(item => item instanceof Response ? item : Response.json(item))); },
     client: user => ({
       rpc: name => ({ abortSignal: async () => name === 'get_provider_preferences' ? { data: state.preferences } : { error: name } }),
       from(table) {
-        const rows = table === 'provider_tasks' ? state.tasks : [state.generation];
+        const rows = { provider_tasks: state.tasks, usage_logs: state.usage, generations: [state.generation] }[table] ?? [];
         const filters = [];
         let patch;
         const execute = () => {
@@ -67,6 +67,7 @@ function fixture(t) {
         return {
           select() { return this; }, limit: async () => ({ error: null }),
           async insert(row) { rows.push(row); return { error: null }; },
+          async upsert(row) { if (!rows.some(saved => saved.id === row.id)) rows.push(row); return { error: null }; },
           update(values) { patch = values; return this; },
           eq(key, value) { filters.push(r => (key === 'metadata' ? JSON.stringify(r[key]) : r[key]) === value); return this; },
           is(key, value) { return this.eq(key, value); },
@@ -97,7 +98,7 @@ async function invoke(handler, req, prepareMedia) {
     headers: {}, setHeader(name, value) { this.headers[name] = value; },
     status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; },
   };
-  await handler({ user: 'owner', headers: {}, query: {}, ...req }, res, prepareMedia);
+  await handler({ user: 'owner', headers: { 'x-usage-recorded-by': 'server' }, query: {}, ...req }, res, prepareMedia);
   return res;
 }
 const post = (fields = {}, user = 'owner', prepareMedia) => invoke(prepareMedia ? handleFalVideo : falVideo, {
@@ -139,7 +140,9 @@ for (const { mode, action, prompt, fields, wire, cost } of modes) {
     state.respond({ request_id: taskId, status_url: `${taskUrl(parent)}/status` });
     const submitted = await post({ mode, prompt, ...fields });
     assert.equal(submitted.code, 200, JSON.stringify(submitted.body));
-    assert.deepEqual(submitted.body, { taskId, endpoint, queueEndpoint: parent });
+    assert.deepEqual(submitted.body, { taskId, endpoint, queueEndpoint: parent, usageRecorded: true });
+    assert.deepEqual(state.usage.map(({ user_id, action, model: name, estimated_cost }) => [user_id, action, name, estimated_cost]),
+      [['owner', 'video_generate', `${model}-${mode.replaceAll('_', '-')}`, cost]]);
     const [{ url, init }] = state.calls;
     assert.equal(url, `${queue}/${endpoint}`);
     assert.equal(init.method, 'POST');

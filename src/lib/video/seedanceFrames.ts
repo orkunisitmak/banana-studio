@@ -1,5 +1,5 @@
 import type { ReferenceImage, VideoOperation } from '../../types.js';
-import { mapUnquotedPrompt } from '../references/referenceTokens.js';
+import { mapUnquotedPrompt, positionStableImageReferences } from '../references/referenceTokens.js';
 
 /** Frame roles are endpoint constraints, not ordinary reference-image hints. */
 export const getSeedanceFrameError = (
@@ -34,7 +34,7 @@ export const normalizeSeedanceFrameTags = (prompt: string, images: ReferenceImag
     if (!image || (!image.isFirstFrame && !image.isLastFrame)) throw new Error(`Image ${index} is not an attached start/end frame.`);
     return image.isFirstFrame ? 'the provided first frame' : 'the provided last frame';
   };
-  return mapUnquotedPrompt(prompt, text => text.replace(/\\_/g, '_')
+  return mapUnquotedPrompt(prompt, text => positionStableImageReferences(text.replace(/\\_/g, '_'), images)
     .replace(/[@#]FIRST[_ ]?FRAME\b/gi, 'the provided first frame')
     .replace(/[@#]LAST[_ ]?FRAME\b/gi, () => {
       if (!images.some(image => image.isLastFrame)) throw new Error('The prompt mentions a Last Frame, but none is attached.');

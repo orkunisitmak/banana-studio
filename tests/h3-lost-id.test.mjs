@@ -13,7 +13,7 @@ const stubs = {
     };
     export const requireProviderTask=async()=>true;
   `,
-  h3Usage: 'export const recordH3Usage=async()=>{};',
+  h3Usage: 'export const recordH3Usage=async()=>({recorded:true});',
   falBilling: 'export const fetchFalRequestCosts=async()=>null;',
 };
 

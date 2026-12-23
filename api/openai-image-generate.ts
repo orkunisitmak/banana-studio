@@ -243,7 +243,8 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     if ((outputFormat === 'svg' || outputFormat === 'gif') && options.outputFormat !== outputFormat) throw new SavedImageError('Provider returned an unexpected image format. It was not saved.');
     if (protectedSource && editReference?.editRegion) {
       const providerOutputSha256 = imageSha256(imageBytes);
-      const result = await compositeProtectedEdit(protectedSource, imageBytes, editReference.editRegion, !isOpenAIImageModel(model));
+      const result = await compositeProtectedEdit(protectedSource, imageBytes, editReference.editRegion, !isOpenAIImageModel(model))
+        .catch(error => { throw new SavedImageError((error as Error).message); });
       imageBytes = result.bytes;
       metadata.imageEditProtection = { version: 1, sourceReferenceId: editReference.id, sourceSha256: protectedSource.sha256,
         sourceSize: size, region: editReference.editRegion, pixelRegion: result.bounds, preservedOutsideRegion: true, providerOutputSha256 };

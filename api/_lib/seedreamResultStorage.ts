@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { SupabaseClient as Client } from '@supabase/supabase-js';
 import { SEEDREAM_MAX_IMAGES, SEEDREAM_MAX_LAYER_IMAGES, type SeedreamImage, type SeedreamResult } from '../../src/lib/images/seedream55.js';
 import { estimateSeedreamCost } from '../../src/lib/images/seedreamPricing.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
-import { queueFalCostCheck } from './falCostChecks.js';
+import { completeImageUsage, recordTaskUsage } from './taskUsage.js';
 import { canonicalMediaUrl } from './imageStorage.js';
 import { readImageDimensions } from './imageDimensions.js';
 
@@ -110,6 +110,17 @@ async function discardDeletedTask(db: Client, owner: string, task: string, paths
  * Deterministic object names and an UPDATE (never an INSERT) make interrupted/parallel
  * recovery safe. Data URIs and temporary provider URLs never enter the database. */
 export async function archiveSeedreamResult(db: Client, owner: string, task: string, endpoint: string, raw: unknown): Promise<SeedreamResult> {
+  const row = await readGeneration(db, owner, task, endpoint);
+  if (row?.status === 'completed') {
+    const saved = await readArchivedSeedreamResult(db,owner,task,endpoint);
+    if (saved) return saved;
+    throw new Error('Could not read the completed Seedream result manifest.');
+  }
+  if (!row) return discardDeletedTask(db,owner,task);
+  // fal billed this task even if its result cannot be saved. The worker recorded
+  // it at acceptance; this covers direct submissions and older tasks.
+  await recordTaskUsage(db, { owner, taskKey: 'fal:' + task, action: 'generate', model: 'seedream-5.5', prompt: String(row.prompt || ''),
+    fal: { requestId: task, generationId: row.id } });
   const result = raw as SeedreamResult;
   const layerize = endpoint.endsWith('/layerize');
   if (!Array.isArray(result?.images) || !result.images.length || result.images.length > (layerize ? SEEDREAM_MAX_LAYER_IMAGES : SEEDREAM_MAX_IMAGES) ||
@@ -119,13 +130,6 @@ export async function archiveSeedreamResult(db: Client, owner: string, task: str
           !Number.isInteger(layer.z_index) || layer.z_index >= SEEDREAM_MAX_LAYER_IMAGES ||
           (i === 0 ? layer.z_index !== 0 : layer.z_index <= layers[i - 1].z_index)))) {
     throw new SeedreamArchiveRejected('Seedream returned an incomplete result.');
-  }
-  const row = await readGeneration(db, owner, task, endpoint);
-  if (!row) return discardDeletedTask(db,owner,task);
-  if (row.status === 'completed') {
-    const saved = await readArchivedSeedreamResult(db,owner,task,endpoint);
-    if (saved) return saved;
-    throw new Error('Could not read the completed Seedream result manifest.');
   }
   const bucket = db.storage.from('media');
   const prefix = prefixFor(owner, task);
@@ -176,10 +180,7 @@ export async function archiveSeedreamResult(db: Client, owner: string, task: str
       if (winner) return winner;
       return discardDeletedTask(db,owner,task,paths);
     }
-    const usageLogId = randomUUID();
-    const { error: usageError } = await db.from('usage_logs').insert({ id: usageLogId, user_id: owner, action: 'generate', model: 'seedream-5.5', prompt: String(row.prompt || '').slice(0,500), image_count: paths.length, estimated_cost: cost });
-    if (usageError) console.warn('Seedream usage could not be recorded.');
-    else if (actual == null) await queueFalCostCheck(db, { usageLogId, userId: owner, requestId: task, generationId: row.id });
+    await completeImageUsage(db, owner, 'fal:' + task, paths.length, { actual, estimate: cost });
   }
   return signed;
 }

@@ -4,8 +4,12 @@ import { GeneratedImage, getImageModelLabel, getVideoModelLabel } from '../types
 import { PROVIDER_LABELS } from '../lib/providers';
 import { calculateOpenAIImageCost, getImageOutputRatio, getImageResolutionLabel, isStoredOpenAIImageModel } from '../lib/images/openaiImage';
 import { getHappyWanLabel, getHappyWanMode, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, parseHappyWanEndpoint, resolveHappyWanTier } from '../lib/video/happyWan';
+import { readReferencePrompt } from '../lib/references/dynamicReferences';
 
 const historyTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+const PAGE_SIZE = 48;
+const LOAD_MORE_THRESHOLD = 800; // pixels from bottom to show more, as in the gallery grid
 
 const openHistory = (dialog: HTMLDialogElement | null) => {
   if (!dialog) return;
@@ -79,6 +83,21 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
   isOpen,
   onClose,
 }) => {
+  const [shownCount, setShownCount] = React.useState(PAGE_SIZE);
+  React.useEffect(() => { if (!isOpen) setShownCount(PAGE_SIZE); }, [isOpen]);
+  const showMore = () => setShownCount(count => count + PAGE_SIZE);
+  // "Show more" is the way on for a screen reader, which reads without scrolling. Continue from
+  // the first added item: the button itself can be gone, or far below it.
+  const list = React.useRef<HTMLOListElement>(null);
+  const firstAdded = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    const item = firstAdded.current !== null && list.current?.children[firstAdded.current];
+    firstAdded.current = null;
+    if (!(item instanceof HTMLElement)) return;
+    item.tabIndex = -1;
+    item.focus();
+  }, [shownCount]);
+
   React.useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -106,16 +125,18 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
           </div>
           <button type="button" onClick={onClose} aria-label="Close history" title="Close history" className="pr-icon grid size-11 shrink-0 place-items-center"><X size={19} /></button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-py-3 p-2.5 sm:p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-py-3 p-2.5 sm:p-4" onScroll={({ currentTarget: view }) => {
+          if (shownCount < images.length && view.scrollHeight - view.scrollTop - view.clientHeight < LOAD_MORE_THRESHOLD) showMore();
+        }}>
           {images.length === 0 ? (
             <div className="pr-empty flex min-h-52 flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm text-[var(--pr-muted)]">
               <Layers aria-hidden="true" size={28} className="mb-1 text-royal-300" />
               <p className="pr-title text-lg text-white">No history yet.</p>
               <p>Generated images and videos will appear here.</p>
             </div>
-          ) : (
-            <ol className="space-y-3">
-              {images.map(img => {
+          ) : <>
+            <ol ref={list} className="space-y-3">
+              {images.slice(0, shownCount).map((img, index) => {
                 const video = img.mediaType === 'video';
                 const duration = img.videoOutputDuration ?? img.videoDuration;
                 const model = modelLabel(img);
@@ -123,7 +144,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                 const references = img.referenceImages?.length || (video ? img.videoReferenceImageIds : img.imageGenerationReferenceIds)?.length || 0;
                 const sourceRatio = img.videoOperation === 'edit' || img.videoOperation === 'extend';
                 return (
-                  <li key={img.id} className="rounded-[20px] border border-[var(--pr-line)] bg-gradient-to-br from-white/[0.07] to-royal-950/25 p-3 focus-within:border-royal-300/60 sm:p-4">
+                  <li key={img.id} aria-setsize={images.length} aria-posinset={index + 1} className="rounded-[20px] border border-[var(--pr-line)] bg-gradient-to-br from-white/[0.07] to-royal-950/25 p-3 focus-within:border-royal-300/60 sm:p-4">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-1.5 text-xs text-[var(--pr-muted)]">
                       <span className="inline-flex items-center gap-1.5 font-medium text-royal-100">
                         {video ? <Film size={14} aria-hidden="true" /> : <ImageIcon size={14} aria-hidden="true" />}
@@ -135,7 +156,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                       <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl border border-white/10 bg-[var(--pr-field)] text-royal-200 sm:size-24">
                         <HistoryPreview img={img} />
                       </div>
-                      <HistoryPrompt text={img.prompt || img.originalPrompt || (video ? 'Untitled video' : 'Untitled image')} />
+                      <HistoryPrompt text={readReferencePrompt(img.prompt || img.originalPrompt || '', img.referenceImages) || (video ? 'Untitled video' : 'Untitled image')} />
                     </div>
                     {img.status === 'failed' && img.error && <p className="mt-2 text-xs leading-5 text-red-300 [overflow-wrap:anywhere]">{img.error}</p>}
                     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-[var(--pr-muted)] [overflow-wrap:anywhere]">
@@ -184,7 +205,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                 );
               })}
             </ol>
-          )}
+            {shownCount < images.length && <button type="button" onClick={() => { firstAdded.current = shownCount; showMore(); }}
+              className="pr-secondary mx-auto mt-3 block min-h-11 px-5 text-sm">Show more ({(images.length - shownCount).toLocaleString()})</button>}
+          </>}
         </div>
       </section>
     </dialog>

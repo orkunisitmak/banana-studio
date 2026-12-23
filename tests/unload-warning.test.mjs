@@ -15,7 +15,8 @@ const { hasUnresumableVideoSubmission, useUnloadWarning } = await import('data:t
 const video = fields => ({ id: 'v', mediaType: 'video', isLoading: true, status: 'pending', videoStage: 'generating', ...fields });
 
 test('only a video still waiting for its provider task blocks closing', () => {
-  assert.equal(hasUnresumableVideoSubmission([video({})]), true);
+  // The card reads 'sending' until the provider answers, and 'generating' only once it has a task ID.
+  assert.equal(hasUnresumableVideoSubmission([video({ videoStage: 'sending' })]), true);
   // A task ID resumes after reload, and so does saving a finished video.
   assert.equal(hasUnresumableVideoSubmission([video({ taskId: 'task-1', status: 'processing' })]), false);
   assert.equal(hasUnresumableVideoSubmission([video({ taskId: 'task-1', videoStage: 'saving' })]), false);

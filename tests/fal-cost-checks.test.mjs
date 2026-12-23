@@ -13,16 +13,17 @@ const compiled = await build({ stdin: { contents: `export { runImageJob } from '
 const { runImageJob, queueFalCostCheck, reconcileFalCosts } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
 
-async function workspace(t, billing) {
+const inline = () => Response.json({ images: [{ url: 'data:image/png;base64,' + png }] }, { headers: { 'x-fal-request-id': 'fal-1' } });
+async function workspace(t, billing, respond = inline) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'banana-costs-')), store = new LocalWorkspace(directory);
   const env = { ...process.env };
   store.origin = process.env.SUPABASE_URL = 'http://127.0.0.1:12345';
   process.env.FAL_KEY = 'synthetic'; delete process.env.VERCEL_ENV; delete process.env.FAL_ENABLED;
   const lookups = [];
   t.mock.method(console, 'warn', () => {});
-  t.mock.method(globalThis, 'fetch', async url => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (!String(url).startsWith('https://api.fal.ai/v1/models/billing-events')) {
-      return Response.json({ images: [{ url: 'data:image/png;base64,' + png }] }, { headers: { 'x-fal-request-id': 'fal-1' } });
+      return respond(String(url), init);
     }
     const ids = new URL(url).searchParams.get('request_id').split(',');
     lookups.push(ids);
@@ -57,6 +58,79 @@ test('a queued fal image is logged without a cost, then receives its actual char
   makeDue();
   await reconcileFalCosts(db, 'key');
   assert.equal(lookups.length, 2, 'a recorded charge is not looked up again');
+});
+
+for (const [name, respond] of Object.entries({
+  'no image': () => Response.json({ images: [] }, { headers: { 'x-fal-request-id': 'fal-1' } }),
+  'an unreachable image': url => url.includes('fal.media') ? new Response('', { status: 503 }) : Response.json({ images: [{ url: 'https://v3.fal.media/a.png' }] }, { headers: { 'x-fal-request-id': 'fal-1' } }),
+})) test(`a finished fal request with ${name} fails its card but keeps the charge and request ID`, async t => {
+  const { store, db, makeDue } = await workspace(t, () => events({ request_id: 'fal-1', cost_total: 0.21 }), respond);
+  store.workerRpc('enqueue_image_job', { p_id: 'job', p_metadata: {}, p_payload: { id: 'job', model: 'gemini-nano-banana-2.1', provider: 'fal', prompt: 'p', displayPrompt: 'p', aspectRatio: '1:1', resolution: '1K', referenceImages: [], privateReferencePaths: [], folderId: null } });
+  await runImageJob(db, { id: 'job', userId: store.user.id });
+  const { status, metadata } = store.get('generations', 'job');
+  assert.equal(status, 'failed');
+  assert.match(metadata.error, /returned no image/);
+  assert.equal(metadata.falRequestId, 'fal-1');
+  makeDue();
+  assert.deepEqual(await reconcileFalCosts(db, 'key'), { checked: 1, recorded: 1 });
+  assert.deepEqual(store.all('usage_logs').map(row => row.estimated_cost), [0.21]);
+});
+
+for (const [model, options] of [['seedream-5.5', { seedreamOptions: { mode: 'text-to-image', numImages: 4 } }], ['gemini-nano-banana-3', { nanoBanana3Options: { mode: 'generate', numImages: 4 } }]]) {
+  test(`${model}: deleting the card while it renders keeps the paid usage, and its real charge arrives later`, async t => {
+    let polls = 0;
+    const { store, db, makeDue } = await workspace(t, () => events({ request_id: 'fal-1', cost_total: 0.3 }), (url, init) => init?.method === 'POST' ? Response.json({ request_id: 'fal-1' })
+      : url.endsWith('/status') ? Response.json({ status: ++polls === 1 ? 'IN_PROGRESS' : 'COMPLETED' }) : inline());
+    const job = { id: 'job', userId: store.user.id };
+    store.workerRpc('enqueue_image_job', { p_id: 'job', p_metadata: options, p_payload: { id: 'job', model, provider: 'fal', ...options, imageOperation: 'generate', prompt: 'A cat on a roof', displayPrompt: 'A cat', aspectRatio: '1:1', resolution: '1K', referenceImages: [], privateReferencePaths: [], folderId: null } });
+    await assert.rejects(runImageJob(db, job));
+    await db.from('generations').delete().eq('id', 'job');
+    store.job('job', { ...store.job('job'), dispatchedAt: new Date(0).toISOString() });
+    await runImageJob(db, job);
+    assert.equal(store.job('job').state, 'failed');
+    assert.deepEqual(store.all('usage_logs').map(row => [row.user_id, row.model, row.prompt, row.image_count, row.estimated_cost]), [[job.userId, model, 'A cat', 4, null]]);
+    makeDue();
+    await reconcileFalCosts(db, 'key');
+    assert.deepEqual(store.all('usage_logs').map(row => row.estimated_cost), [0.3]);
+  });
+}
+
+const deferred = [['seedream-5.5', { seedreamOptions: { mode: 'text-to-image', numImages: 4 } }], ['gemini-nano-banana-3', { nanoBanana3Options: { mode: 'generate', numImages: 4 } }]];
+const failures = {
+  error: () => Response.json({ status: 'ERROR', error: 'Rejected prompt' }), cancelled: () => Response.json({ status: 'COMPLETED', error_type: 'client_cancelled' }),
+  'result refused': url => url.endsWith('/status') ? Response.json({ status: 'COMPLETED' }) : Response.json({ detail: 'Rejected prompt' }, { status: 422 }),
+};
+for (const [model, options] of deferred) for (const [name, failure] of Object.entries(failures)) {
+  test(`${model} ${name}: a confirmed failure stops counting as unknown spend, and a charge fal still publishes wins`, async t => {
+    let billed = [];
+    const { store, db, makeDue } = await workspace(t, () => events(...billed), (url, init) => init?.method === 'POST' ? Response.json({ request_id: 'fal-1' }) : failure(url));
+    store.workerRpc('enqueue_image_job', { p_id: 'job', p_metadata: options, p_payload: { id: 'job', model, provider: 'fal', ...options, imageOperation: 'generate', prompt: 'A cat', displayPrompt: 'A cat', aspectRatio: '1:1', resolution: '1K', referenceImages: [], privateReferencePaths: [], folderId: null } });
+    await runImageJob(db, { id: 'job', userId: store.user.id });
+    assert.equal(store.get('generations', 'job').status, 'failed');
+    assert.deepEqual(store.all('usage_logs').map(row => row.estimated_cost), [0]);
+    makeDue();
+    await reconcileFalCosts(db, 'key');
+    const status = store.spendingStatus();
+    assert.deepEqual([status.spentUsd, status.unknownCostRequests], [0, 0]);
+    makeDue(); billed = [{ request_id: 'fal-1', cost_total: 0.3 }];
+    await reconcileFalCosts(db, 'key');
+    assert.deepEqual(store.all('usage_logs').map(row => row.estimated_cost), [0.3]);
+  });
+}
+
+for (const [model, options] of deferred) test(`${model}: a failure keeps a charge already saved, and a finished result we could not keep stays billed`, async t => {
+  for (const [cost, result, kept] of [[0.3, failures.error, 0.3], [null, url => url.endsWith('/status') ? Response.json({ status: 'COMPLETED' }) : Response.json({ images: 'broken' }), null]]) {
+    let polls = 0;
+    const { store, db } = await workspace(t, () => events(), (url, init) => init?.method === 'POST' ? Response.json({ request_id: 'fal-1' }) : polls++ ? result(url) : Response.json({ status: 'IN_PROGRESS' }));
+    const job = { id: 'job', userId: store.user.id };
+    store.workerRpc('enqueue_image_job', { p_id: 'job', p_metadata: options, p_payload: { id: 'job', model, provider: 'fal', ...options, imageOperation: 'generate', prompt: 'A cat', displayPrompt: 'A cat', aspectRatio: '1:1', resolution: '1K', referenceImages: [], privateReferencePaths: [], folderId: null } });
+    await assert.rejects(runImageJob(db, job));
+    const [log] = store.all('usage_logs');
+    store.put('usage_logs', log.id, { ...log, estimated_cost: cost });
+    await runImageJob(db, job);
+    assert.equal(store.get('generations', 'job').status, 'failed');
+    assert.deepEqual(store.all('usage_logs').map(row => row.estimated_cost), [kept]);
+  }
 });
 
 test('missing charges and failed lookups stop after six attempts and stay unknown; lookups hold at most 50 requests', async t => {

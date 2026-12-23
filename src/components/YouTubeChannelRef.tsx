@@ -123,35 +123,46 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
   useEffect(() => {
     if (previousDraftKey.current === draftKey) return;
     previousDraftKey.current = draftKey;
-    requestRef.current?.abort();
-    requestRef.current = null;
+    // Link lookups and channel lists do not depend on the draft, so they continue.
+    if (isGeneratingBrief || isDownloading) {
+      requestRef.current?.abort();
+      requestRef.current = null;
+    }
     // This runs on every keystroke. Queued no-op resets add up while typing fast
     // until React stops with "Maximum update depth", so reset only what is set.
     if (isGeneratingBrief) setIsGeneratingBrief(false);
-    if (isLoading) setIsLoading(false);
-    if (isDownloading) setIsDownloading(false);
+    if (isDownloading) {
+      setIsDownloading(false);
+      setDownloadError('Your prompt or people changed. Add the thumbnails again.');
+    }
     if (preparedVideo) setPreparedVideo(null);
     const everyone = people.map(group => group.id);
     if (everyone.join() !== selectedPersonIds.join()) setSelectedPersonIds(everyone);
-    if (isOpen) setError('Your prompt or people changed. Prepare Brainstorm again with the current selection.');
+    if (mode === 'video') setError('Your prompt or people changed. Prepare Brainstorm again with the current selection.');
   }, [draftKey]);
 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const [configured, setConfigured] = useState<boolean>(true);
+  const [availability, setAvailability] = useState<'ready' | 'missing' | 'unreachable' | 'checking'>('ready');
+  const configured = availability === 'ready';
   const configRequest = useRef(0);
 
-  // A failed check (no session yet, network error) or a key added after launch
-  // must not stick: check again on each open while it reads as not configured.
   // Opening must not discard the first check, so only a newer check wins.
+  const checkAvailability = async () => {
+    const request = ++configRequest.current;
+    let next: typeof availability = 'unreachable';
+    try { next = await isYouTubeConfigured() ? 'ready' : 'missing'; }
+    catch { /* No answer is shown as such, with a Retry button. */ }
+    if (configRequest.current === request) setAvailability(next);
+  };
+
+  // A failed check (no session yet, network error) or a key added after launch
+  // must not stick: check again on each open while YouTube is not ready.
   useEffect(() => {
     if (configRequest.current && (!isOpen || configured)) return;
-    const request = ++configRequest.current;
-    isYouTubeConfigured().then((ok) => {
-      if (configRequest.current === request) setConfigured(ok);
-    });
+    void checkAvailability();
   }, [isOpen, configured]);
 
   // Use the whole visible viewport, not the space on one side of the composer.
@@ -549,10 +560,18 @@ export const YouTubeChannelRef: React.FC<YouTubeChannelRefProps> = ({
               {!configured ? (
                 <div role="status" className="pr-empty p-5 text-center">
                   <AlertCircle className="mx-auto mb-3 h-7 w-7 text-amber-300" aria-hidden="true" />
-                  <p className="text-sm font-medium">YouTube API key not configured</p>
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
-                    Set <code className="text-royal-300">YOUTUBE_API_KEY</code> in your server environment
-                  </p>
+                  {availability === 'missing' ? <>
+                    <p className="text-sm font-medium">YouTube API key not configured</p>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">
+                      Set <code className="text-royal-300">YOUTUBE_API_KEY</code> in your server environment
+                    </p>
+                  </> : <>
+                    <p className="text-sm font-medium">YouTube could not be reached</p>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--pr-muted)]">Check your connection or sign in again, then retry.</p>
+                    <button type="button" onClick={() => { setAvailability('checking'); void checkAvailability(); }} className={`${secondaryStyle} mt-4`}>
+                      {availability === 'checking' ? 'Checking…' : 'Retry'}
+                    </button>
+                  </>}
                 </div>
               ) : (
                 <>

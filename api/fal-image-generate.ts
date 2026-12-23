@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createUserScopedClient, requireUser } from './_lib/auth.js';
 import { startPaidRequest, type PaidRequest } from './_lib/openaiGuard.js';
 import { prepareTaskRegistry, registerProviderTask } from './_lib/providerTasks.js';
+import { recordTaskUsage } from './_lib/taskUsage.js';
 import { getNanoBananaInputError, NANO_BANANA_21_ENDPOINT, NANO_BANANA_21_MODEL, NANO_BANANA_PRO_ENDPOINT, NANO_BANANA_PRO_MODEL } from '../src/lib/images/nanoBanana21.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 import { providerImageUrl } from './_lib/providerMedia.js';
@@ -194,19 +195,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     acceptedTaskId = data.request_id;
     await guard.finish('completed', acceptedTaskId, response.status);
+    const generationId = rawInputEndpoint ? randomUUID() : undefined;
+    // The task is billed even if it cannot be registered, so its usage is logged first.
+    if (rawInputEndpoint) await recordTaskUsage(registry, { owner: user.id, taskKey: 'fal:' + data.request_id, action: 'generate', model,
+      prompt: typeof input.prompt === 'string' ? input.prompt : '', imageCount: Number(input.num_images) || 1, fal: { requestId: data.request_id, generationId } });
     await registerProviderTask(registry, 'fal', data.request_id, user.id);
     // Low-level API callers also own a gallery manifest. Never persist wire
     // references here: they can contain data URIs or temporary access tokens.
-    let generationId: string | undefined;
     if (isSeedream) {
-      generationId = randomUUID();
       const mode = endpoint === SEEDREAM_ENDPOINTS.layerize ? 'layerize' : endpoint === SEEDREAM_ENDPOINTS.edit ? 'edit' : 'text-to-image';
       const { error } = await registry.from('generations').insert({ id:generationId, user_id:user.id, type:'image', status:'processing', image_model:SEEDREAM_MODEL, task_id:acceptedTaskId, url:'', prompt:input.prompt || '', aspect_ratio:'1:1', resolution:'2K', created_at:Date.now(), is_favorite:false,
         metadata:{ generationProvider:'fal', providerModel:endpoint, falEndpoint:endpoint, falRequestId:acceptedTaskId, generationStartedAt:Date.now(), seedreamInputCount: Array.isArray(input.image_urls) ? input.image_urls.length : input.image_url ? 1 : 0,
           seedreamOptions:{mode,...(mode === 'layerize' ? {layerSize:input.image_size, maxImages:input.max_images, enableTextRecognition:input.enable_text_recognition} : {imageSize:input.image_size, numImages:input.num_images, background:input.background}), outputFormat:input.output_format, watermark:input.watermark, enableSafetyChecker:input.enable_safety_checker, syncMode:input.sync_mode} } });
       if (error) throw new Error('Could not save the accepted Seedream generation. Check the task before generating again.');
     } else if (isNb3) {
-      generationId = randomUUID();
       const nb3Mode = getNanoBanana3EndpointMode(endpoint) || 'generate';
       const normalized = normalizeNanoBanana3Options({
         mode: nb3Mode,

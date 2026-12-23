@@ -13,7 +13,7 @@ const readsStart = source.indexOf('  const readAttachments =');
 const readsEnd = source.indexOf('  // --- Upload Handlers ---', readsStart);
 const audioStart = source.indexOf('  const processAudioFiles =');
 const audioEnd = source.indexOf('  const handleAudioFileUpload =', audioStart);
-const modelStart = source.indexOf('  const updateVideoModel =');
+const modelStart = source.indexOf('  const switchVideoModel =');
 const modelEnd = source.indexOf('  const updateH3Mode =', modelStart);
 assert.ok(modelStart > 0 && modelEnd > modelStart);
 const start = source.indexOf('  const handleRevertEnhancedPrompt =');
@@ -27,6 +27,7 @@ const compiled = await build({ stdin: { contents: `
   export { MAGI2_MODEL } from './src/lib/video/magi2';
   export { HAPPY_WAN_MODEL, HAPPY_WAN_LIMITS } from './src/lib/video/happyWan';
   export { selectHappyWan } from './src/components/HappyWanSettings';
+  export { beforeModelSwitch, recordVideoSwitch } from './src/components/videoSwitchSettings';
   export { getPromptEnhancementTarget, isEnhancedPromptStale } from './src/types';
   export { getH3MaxUIState } from './src/components/H3MaxSettings';
   export { getReferenceImageLimit } from './src/lib/images/imageReferences';
@@ -38,7 +39,7 @@ const code = transformSync(`module.exports = env => {
     latestConfigRef, enabled, settings, providerRoute, resolveProvider, MAGI2_MODEL, HAPPY_WAN_MODEL, selectHappyWan,
     h3PromptSupported, preEnhancePrompt, maxReferenceVideos, maxReferenceAudios, setAttachmentError, getH3MaxUIState,
     insertUploadDraftRef, insertSourceUploadRef, getReferenceImageLimit, galleryDropEpochRef, galleryDropChainRef,
-    currentDraft, onClearDraft, readFileAsBase64, readAudioDuration } = env;
+    currentDraft, onClearDraft, readFileAsBase64, readAudioDuration, setReferenceReads, videoSwitchesRef, beforeModelSwitch, recordVideoSwitch } = env;
   ${source.slice(limitsStart, limitsEnd)}
   const isMagi2 = false, isHappyWan = false, falCaps = null;
   const attachLimitsRef = { get current() {
@@ -70,7 +71,7 @@ function scenario(initial, provider = initial.videoProvider ?? 'fal', readers = 
   const api = () => mod.exports({ ...helpers, config, undoStack,
     onChange: update => { config = typeof update === 'function' ? update(config) : update; },
     setUndoStack: update => { undoStack = update(undoStack); },
-    setEnhanceError() {}, refInputRef: { current: null },
+    setEnhanceError() {}, setReferenceReads() {}, videoSwitchesRef: { current: {} }, refInputRef: { current: null },
     insertUploadDraftRef, insertSourceUploadRef, galleryDropEpochRef, galleryDropChainRef, currentDraft: () => config, ...readers,
     maxReferenceVideos: limits.videos, maxReferenceAudios: limits.audios, setAttachmentError: update => { shown = typeof update === 'function' ? update(shown) : update; errors.push(shown); },
     latestConfigRef: { current: config }, enabled: model => model === helpers.HAPPY_WAN_MODEL,

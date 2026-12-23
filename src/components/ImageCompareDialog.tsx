@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Columns2, Grid2X2, SlidersHorizontal, X, Minus, Plus, Maximize, Heart, Info, ChevronLeft, ChevronRight, Link, Unlink, Keyboard } from 'lucide-react';
 import { getImageModelLabel, type GeneratedMedia } from '../types';
+import { readReferencePrompt } from '../lib/references/dynamicReferences';
 import { getGalleryAspectRatio } from './galleryPresentation';
 import { clampViewport, FIT_VIEWPORT, resolveComparePair, zoomViewport, type CompareView, type CompareViewport } from './imageComparison';
 import { imageCompareStyles } from './imageCompareStyles';
@@ -235,7 +236,7 @@ export function ImageCompareDialog({ images, onClose, onToggleFavorite, isReadOn
         <dl>
           <div><dt>Model</dt><dd>{info.imageModel ? getImageModelLabel(info.imageModel) : 'Unavailable'}</dd></div>
           <div><dt>Actual dimensions</dt><dd>{infoDimensions ? `${infoDimensions.width} × ${infoDimensions.height} px` : info.imageOutputSize || 'Unavailable'}</dd></div>
-          <div className="cmp-prompt"><dt>{info.imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</dt><dd>{info.imageGenerationPrompt || info.prompt || 'Unavailable'}</dd></div>
+          <div className="cmp-prompt"><dt>{info.imageGenerationPrompt ? 'Generation prompt' : 'Prompt'}</dt><dd>{info.imageGenerationPrompt || readReferencePrompt(info.prompt || '', info.referenceImages) || 'Unavailable'}</dd></div>
         </dl>
       </aside>}
     </div>

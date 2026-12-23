@@ -64,21 +64,27 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const [selectionFile, setSelectionFile] = useState(file);
   const region = selectionFile === file ? selection : undefined;
   const [size, setCanvas] = useState<{ width: number; height: number }>();
-  const [load, setLoad] = useState<{ original: string; url: string; attempt: number; status: 'loading' | 'ready' | 'failed' | 'retrying' }>();
-  // A renewed link to the same file keeps the selection, but must load its
-  // own full-resolution canvas before an edit can be submitted.
-  const current = load?.original === image.url ? load : undefined;
+  const [load, setLoad] = useState<{ file: string; original: string; url: string; attempt: number; status: 'loading' | 'ready' | 'failed' | 'retrying' }>();
+  // A renewed link to the same file leaves a loaded canvas alone. In place of
+  // one that failed, it must load its own full-resolution canvas before an
+  // edit can be submitted.
+  const current = load?.file === file && (load.status === 'ready' || load.original === image.url) ? load : undefined;
   const sourceImage = current && current.url !== image.url ? { ...image, url: current.url } : image;
+  // The loaded link may expire while the edit is being written; the request takes the newest one.
+  const submittedImage = current?.original === image.url ? sourceImage : image;
   const canvas = isEditing && current?.status === 'ready' ? size : undefined;
   const sourceFailed = current?.status === 'failed' || current?.status === 'retrying';
-  const reportSource = (status: 'ready' | 'failed') => setLoad({ original: image.url, url: sourceImage.url, attempt: current?.attempt ?? 0, status });
+  const reportReady = () => setLoad({ file, original: current?.original ?? image.url, url: sourceImage.url, attempt: current?.attempt ?? 0, status: 'ready' });
+  const reportFailed = () => setLoad({ file, original: image.url, url: submittedImage.url, attempt: current?.attempt ?? 0,
+    status: submittedImage.url === sourceImage.url ? 'failed' : 'loading' });
   const retrySource = async () => {
     if (current?.status !== 'failed') return;
     const pending = { ...current, status: 'retrying' as const };
     setLoad(pending);
     try {
       const url = refreshSource ? await refreshSource(image) : image.url;
-      setLoad(value => value === pending ? { original: image.url, url, attempt: pending.attempt + 1, status: 'loading' } : value);
+      // Only the same link needs a new canvas to load again; another one keeps the canvas and its undo steps.
+      setLoad(value => value === pending ? { ...pending, url, attempt: pending.attempt + Number(url === pending.url), status: 'loading' } : value);
     } catch {
       setLoad(value => value === pending ? current : value);
     }
@@ -139,12 +145,16 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
   const isExpanding = mode === 'expand';
   const isWholeImage = mode === 'whole';
   // The expanded canvas is the edit source: the original plus placeholder fill.
-  const editImage: GeneratedMedia = expansion ? { ...image, url: expansion.url, openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), outputFormat: 'png' } } : sourceImage;
+  const editImage: GeneratedMedia = expansion ? { ...image, url: expansion.url, openaiImageOptions: { ...getOpenAIImageOptions(image.openaiImageOptions, imageModel), outputFormat: 'png' } } : submittedImage;
   const editCanvas = expansion ? { width: expansion.layout.width, height: expansion.layout.height } : isExpanding ? undefined : canvas;
   const editRegion = expansion ? expansion.layout.region : isExpanding || isWholeImage ? undefined : region;
   const editPrompt = expansion && !prompt.trim() ? DEFAULT_EXPAND_PROMPT : prompt;
   const hasArea = isValidEditRegion(editRegion);
   const readyToPrompt = isWholeImage ? Boolean(editCanvas) : hasArea;
+  // Reloading the same file must not take the prompt away while someone types in it.
+  const promptedFile = useRef<string>(undefined);
+  if (readyToPrompt) promptedFile.current = file;
+  const showPrompt = readyToPrompt || (mode !== 'select' && promptedFile.current === file);
   const baseConfig = readyToPrompt && editCanvas && imageModel
     ? buildGalleryImageEditConfig(editImage, editPrompt, imageModel, count, editCanvas, isWholeImage ? undefined : editRegion, references, isWholeImage ? 'image' : undefined)
     : undefined;
@@ -380,17 +390,17 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
       <ImageEditCanvas key={current?.attempt ?? 0} source={source} region={region}
         onChange={next => { if (busyRef.current) return; setSelectionFile(file); setRegion(next); setError(null); setGenerationStarted(false); }}
         onCanvasLoad={next => {
-          if (next.width > 0 && next.height > 0) { setCanvas(next); reportSource('ready'); }
+          if (next.width > 0 && next.height > 0) { setCanvas(next); reportReady(); }
           else setCanvas(undefined);
         }}
-        onCanvasError={() => reportSource('failed')} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
+        onCanvasError={reportFailed} maxHeight={null} imageClassName="max-h-[65dvh] md:max-h-[calc(100dvh-170px)]" />
     </div>
     {sourceFailed && !preview && <div role="alert" className={`${EDIT_ERROR_CLASS} flex flex-wrap items-center justify-between gap-2`}>
       This image could not be loaded.
       <button type="button" disabled={current.status === 'retrying'} onClick={retrySource} className="pr-secondary min-h-10 px-3 py-2 disabled:opacity-40">Retry loading image</button>
     </div>}
     {isWholeImage && !preview && canvas && <div className={`flex items-center justify-center rounded-[var(--pr-radius)] bg-[var(--pr-bg)] ${busy ? 'opacity-70' : ''}`} data-whole-edit-preview>
-      <img src={sourceImage.url} alt={image.prompt} onError={() => reportSource('failed')} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
+      <img src={sourceImage.url} alt={image.prompt} onError={reportFailed} className="block h-auto max-h-[65dvh] max-w-full rounded-2xl object-contain md:max-h-[calc(100dvh-170px)]" />
     </div>}
     {isExpanding && !preview && !sourceFailed && <div className={`flex items-center justify-center ${busy ? 'opacity-70' : ''}`} data-outpaint-preview>
       {expansion ? <figure className="w-full min-w-0 rounded-[var(--pr-radius)] bg-[var(--pr-bg)] p-2">
@@ -403,7 +413,7 @@ export const GalleryImageEditor: React.FC<GalleryImageEditorProps> = ({ image, i
         <figcaption className="mt-2 px-2 text-center text-xs leading-relaxed text-[var(--pr-muted)]"><span className="mr-2 inline-block font-medium tabular-nums text-royal-200">{expansion.layout.width}×{expansion.layout.height}</span>The dashed frame is the original; the blurred areas will be painted.</figcaption>
       </figure> : expandError ? null : <p role="status" className="flex items-center gap-2 py-10 text-sm text-[var(--pr-muted)]"><Loader2 className="h-4 w-4 shrink-0 text-royal-300 motion-safe:animate-spin" />Preparing the expanded canvas…</p>}
     </div>}
-    {readyToPrompt ? <div className={`${PROMPT_PANEL_CLASS} mx-auto w-full min-w-0 max-w-4xl ${preview ? '!hidden' : ''}`} data-gallery-edit-prompt>
+    {showPrompt ? <div className={`${PROMPT_PANEL_CLASS} mx-auto w-full min-w-0 max-w-4xl ${preview ? '!hidden' : ''}`} data-gallery-edit-prompt>
       <div className="pr-label flex flex-wrap items-center justify-between gap-1">References <span className="tabular-nums">{references.length} / {referenceLimit}</span></div>
       <div className="flex min-w-0 items-center gap-3 overflow-x-auto overscroll-x-contain px-1.5 py-2" data-edit-reference-tray>
         <input ref={referenceInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" aria-label="Upload edit reference files" disabled={busy} onChange={(event: React.ChangeEvent<HTMLInputElement>) => {

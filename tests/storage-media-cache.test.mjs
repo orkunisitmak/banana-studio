@@ -74,7 +74,7 @@ function fixture(rows = [card('a')]) {
         await state.afterUpsert?.();
         return { error: null };
       }
-      const matches = rows.filter(row => plan.filters.every(filter => row[filter.column] === filter.value));
+      const matches = rows.filter(row => plan.filters.every(filter => filter.operator === 'lte' || row[filter.column] === filter.value));
       if (plan.operation === 'delete') {
         state.deletes.push(...matches.map(row => `${row.user_id}/${row.id}`));
         await state.beforeDelete?.();
@@ -83,10 +83,11 @@ function fixture(rows = [card('a')]) {
         return { error: null };
       }
       if (plan.single) return { data: matches[0] || null, error: null };
-      const [start, end] = plan.range;
+      const last = /id\.gt\."(.*)"$/.exec(plan.or || '')?.[1];
+      const start = matches.findIndex(row => row.id === last) + 1;
       await state.beforePage?.(start);
       if (start >= state.failPageAt) return { data: null, error: { message: 'Interrupted read' } };
-      return { data: matches.slice(start, Math.min(start + state.cap, end + 1)), error: null };
+      return { data: matches.slice(start, start + Math.min(state.cap, plan.limit)), error: null };
     }, table),
   };
   function deferred(result) {

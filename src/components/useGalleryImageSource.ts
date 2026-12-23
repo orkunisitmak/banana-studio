@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { refreshMediaAccessUrl } from '../services/storageService';
+import { isSameFile } from './useSteadyLink';
 
 interface ImageSource {
   key: string;
@@ -14,11 +15,17 @@ const LOAD_TIMEOUT_MS = 20_000;
 
 /** Only reads saved files. Fetching the selected original avoids leaving it in
  * Chrome's delayable <img> queue behind the gallery's thumbnail requests. */
-export function useGalleryImageSource(src: string, fallbackSrc?: string) {
+export function useGalleryImageSource(latestSrc: string, latestFallback?: string) {
   const [attempt, setAttempt] = useState(0);
+  const [source, setSource] = useState<ImageSource>();
+  const held = useRef({ src: latestSrc, fallbackSrc: latestFallback });
+  // Renewed links to the same files must not reload an open image. They are used once the current ones fail.
+  if (source?.failed || !isSameFile(held.current.src, latestSrc) || !isSameFile(held.current.fallbackSrc, latestFallback)) {
+    held.current = { src: latestSrc, fallbackSrc: latestFallback };
+  }
+  const { src, fallbackSrc } = held.current;
   const key = JSON.stringify([src, fallbackSrc, attempt]);
   const initial = (): ImageSource => ({ key, url: isStoredImage(src) ? fallbackSrc || '' : src || fallbackSrc || '', loading: Boolean(src), preview: !src && Boolean(fallbackSrc), failed: !src });
-  const [source, setSource] = useState<ImageSource>(initial);
   const activeKey = useRef(key);
   const stopTimer = useRef<() => void>(() => {});
   activeKey.current = key;
@@ -46,7 +53,8 @@ export function useGalleryImageSource(src: string, fallbackSrc?: string) {
         // gallery tab. The object URL is retained for this viewer's lifetime.
         const options: RequestInit & { priority: string } = { signal: controller.signal, priority: 'high', cache: 'no-store' };
         let response = await fetch(url, options);
-        if ((response.status === 401 || response.status === 403) && !attempt) {
+        // Supabase answers an expired link with 400.
+        if ([400, 401, 403].includes(response.status) && !attempt) {
           url = await refreshMediaAccessUrl(src, false);
           if (!active || controller.signal.aborted) return;
           response = await fetch(url, options);
@@ -68,7 +76,7 @@ export function useGalleryImageSource(src: string, fallbackSrc?: string) {
     };
   }, [src, fallbackSrc, key]);
 
-  const current = source.key === key ? source : initial();
+  const current = source?.key === key ? source : initial();
   return {
     ...current,
     retry: () => setAttempt(value => value + 1),
@@ -77,12 +85,12 @@ export function useGalleryImageSource(src: string, fallbackSrc?: string) {
       // not confirmation that the requested full-resolution file has loaded.
       if (activeKey.current !== key || (isStoredImage(src) && !current.url.startsWith('blob:'))) return;
       stopTimer.current();
-      setSource(value => value.key === key ? { ...value, loading: false } : value);
+      setSource(value => value?.key === key ? { ...value, loading: false } : value);
     },
     onError: () => {
       if (activeKey.current !== key || !current.url) return;
       if (current.url === fallbackSrc && (isStoredImage(src) || current.failed)) {
-        setSource(value => value.key === key && value.url === fallbackSrc ? { ...value, url: '', preview: false } : value);
+        setSource(value => value?.key === key && value.url === fallbackSrc ? { ...value, url: '', preview: false } : value);
       } else {
         stopTimer.current();
         const nextFallback = current.url === fallbackSrc ? '' : fallbackSrc || '';

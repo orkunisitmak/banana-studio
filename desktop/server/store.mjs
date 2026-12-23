@@ -82,6 +82,16 @@ const filter = (row, { column, operator, value }) => {
     default: throw new Error('Unsupported filter.');
   }
 };
+const unquote = value => value.startsWith('"') ? value.slice(1,-1).replace(/\\(.)/g,'$1') : value;
+// Gallery history reads: newest first for one owner, optionally below the last row of the previous page.
+const galleryPage = (plan, filters, order) => {
+  if (plan.count || order.length!==2 || order[0].column!=='created_at' || order[0].ascending!==false || order[1].column!=='id' || order[1].ascending===false) return null;
+  const cursor = plan.or ? /^created_at\.lt\.(\d+),id\.gt\.("(?:\\.|[^"\\])*")$/.exec(plan.or) : null;
+  const owner = filters.find(f => f.column==='user_id' && f.operator==='eq' && typeof f.value==='string');
+  const newest = cursor && filters.find(f => f.column==='created_at' && f.operator==='lte' && f.value===Number(cursor[1]));
+  if ((plan.or && !newest) || filters.length !== (owner ? 1 : 0) + (newest ? 1 : 0)) return null;
+  return { owner: owner?.value ?? null, createdAt: newest ? newest.value : null, id: newest ? unquote(cursor[2]) : null };
+};
 // Match the gallery's named-person facets, excluding non-identity reference roles.
 const searchPeople = references => [...new Set((Array.isArray(references) ? references : [])
   .filter(ref => ref && !ref.isFirstFrame && !ref.isLastFrame && !ref.isDraftImage && !ref.isVideoContext
@@ -263,19 +273,19 @@ export class LocalWorkspace {
       for(const row of rows)this.put(table,row.id,row);
     } else {
       if(operation!=='select'&&!filters.length)throw new Error('A mutation needs an explicit filter.');
+      const gallery=operation==='select'?galleryPage(plan,filters,order):null;
       if(operation==='select'&&!limit&&!plan.count)rows=[];
-      else if(operation==='select'&&!plan.or&&!plan.count&&order.length===2
-        &&order[0].column==='created_at'&&order[0].ascending===false&&order[1].column==='id'&&order[1].ascending!==false
-        &&(!filters.length||(filters.length===1&&filters[0].column==='user_id'&&filters[0].operator==='eq'&&typeof filters[0].value==='string'))) {
+      else if(gallery) {
         // Gallery pages: sort only keys, not the potentially large photos in
         // every payload. The open cursor keeps the reads on one snapshot.
-        const owner=filters[0]?.value??null;
+        const {owner,createdAt,id:after}=gallery;
         const page=this.db.prepare(`SELECT id FROM records WHERE collection=?
           AND (? IS NULL OR json_extract(payload,'$.user_id')=?)
+          AND (? IS NULL OR json_extract(payload,'$.created_at')<? OR (json_extract(payload,'$.created_at')=? AND id>?))
           ORDER BY json_extract(payload,'$.created_at') DESC,id LIMIT ? OFFSET ?`);
         // Project each record before reading the next one so a page of
         // summaries never retains a page of embedded reference photos.
-        rows=Array.from(page.iterate(table,owner,owner,limit,from),({id})=>plan.head?null:project(this.get(table,id),columns));
+        rows=Array.from(page.iterate(table,owner,owner,createdAt,createdAt,createdAt,after,limit,from),({id})=>plan.head?null:project(this.get(table,id),columns));
         columns='*';
         order=[];
         from=0;
@@ -311,7 +321,8 @@ export class LocalWorkspace {
     let ors;
     if(or) {
       if(typeof or!=='string'||or.length>2000)throw new Error('Invalid filter.');
-      ors=or.split(',').map(v=>{const [column,operator,...value]=v.split('.');const raw=value.join('.');return {column,operator,value:raw==='true'?true:raw==='false'?false:raw};});
+      // As in PostgREST, a quoted value may contain commas and dots.
+      ors=(or.match(/(?:"(?:\\.|[^"\\])*"|[^",])+/g)??[]).map(v=>{const [column,operator,...value]=v.split('.');const raw=value.join('.');return {column,operator,value:raw==='true'?true:raw==='false'?false:unquote(raw)};});
     }
     // Narrow by the existing composite key first. Still apply every predicate
     // (including owner, status and metadata snapshots) to the stored row.

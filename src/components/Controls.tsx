@@ -10,7 +10,7 @@ import { SavedReferenceImages } from './SavedReferenceImages';
 import { getClipboardImages } from '../lib/references/clipboardImages';
 import { claimSavedFileDrag, saveDroppedReferences } from '../lib/references/savedReferenceFiles';
 import { displayReferencePrompt, storeReferencePrompt } from '../lib/references/dynamicReferences';
-import { getStableImageTag } from '../lib/references/referenceTokens';
+import { getStableImageTag, mapUnquotedPrompt } from '../lib/references/referenceTokens';
 import { personColor } from './PersonAssignment';
 import { SavedLibraryDialog } from './SavedLibraryDialog';
 import { SavedPeople } from './SavedPeople';
@@ -18,6 +18,7 @@ import { addSavedPersonToDraft, findPersonMentions, getPersonDefinitions, getPer
 import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCostPreview';
 import { Dropdown } from './ControlDropdown';
 import { useComposerDock, useGalleryAttachments } from './useComposerDock';
+import { beforeActionSwitch, beforeModelSwitch, recordVideoSwitch, type VideoSwitches } from './videoSwitchSettings';
 import { ImageCountControl, PriceText, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
 import { OpenAIImageSettings } from './OpenAIImageSettings';
 import { H3MaxDuration, H3MaxSettings, getH3MaxImageLabel, getH3MaxUIState } from './H3MaxSettings';
@@ -73,7 +74,7 @@ import { MuseVideo2Brainstorm } from './MuseVideo2Brainstorm';
 import { estimateOmniCost, getOmniDurationOptions, getOmniFrames, getOmniMode, normalizeOmniDuration, OMNI_ASPECT_RATIOS, OMNI_LIMITS, OMNI_MODEL, OMNI_OPERATIONS, OMNI_QUALITIES, OMNI_UPSCALE_QUALITIES } from '../lib/video/omniFlash';
 import { estimateHappyWanCost, getHappyWanLimits, getHappyWanMode, getHappyWanTier, HAPPY_WAN_ASPECT_RATIOS, HAPPY_WAN_CLIP_MIME, HAPPY_WAN_LIMITS, HAPPY_WAN_MODE_LABELS, HAPPY_WAN_MODEL, HAPPY_WAN_OPERATIONS, normalizeHappyWanDuration, type HappyWanAspectRatio } from '../lib/video/happyWan';
 import { HappyWanSettings, selectHappyWan } from './HappyWanSettings';
-import { clearImageEditSelection, getImageOperation, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
+import { clearImageEditSelection, getImageOperation, hasImageEditSelection, IMAGE_EDIT_SOURCE_REQUIRED, IMAGE_OPERATION_OPTIONS, resolveImageOperation, setImageOperation } from '../lib/images/imageOperation';
 import { isSeedanceModel, isSeedanceQuality, SEEDANCE_LIMITS, SEEDANCE_QUALITIES, SEEDANCE_DURATION_OPTIONS, seedanceDraftDuration, seedanceMode } from '../lib/video/seedance';
 import { FAL_SEEDANCE_MODEL, FAL_SEEDANCE_QUALITIES, estimateFalSeedance25RangeUsd, estimateFalSeedance25Usd, falSeedanceLimits, isFalSeedanceMime, isFalSeedanceModel } from '../lib/video/falSeedance25';
 import type { FalSeedanceOptions } from '../types';
@@ -96,6 +97,8 @@ interface ControlsProps {
   hasBrainstormSample?: boolean;
   onBrainstormContextChange?: () => void;
   isDraftLoading?: boolean;
+  /** A gallery item chosen with "Use as reference" is still on its way into the draft. */
+  isReferenceLoading?: boolean;
   promptLoadVersion?: number;
   activeRequests: number;
   generationProgress?: { completed: number; total: number } | null;
@@ -285,6 +288,7 @@ function useComposerPopover(
   open: boolean,
   trigger: React.RefObject<HTMLElement | null>,
   panel: React.RefObject<HTMLDivElement | null>,
+  close?: () => void,
   caret?: { top: number; left: number } | null,
 ) {
   useLayoutEffect(() => {
@@ -300,6 +304,8 @@ function useComposerPopover(
       const width = (viewport?.width ?? window.innerWidth) - 2 * gap;
       const height = viewportTop + (viewport?.height ?? window.innerHeight) - gap - top;
       const rect = anchor.getBoundingClientRect();
+      // Folding the box on a small screen hides the trigger; its panel goes with it.
+      if (close && !rect.width) { close(); return; }
       const x = rect.left + (caret ? caret.left : rect.width / 2);
       const y = rect.top + (caret ? caret.top - anchor.scrollTop : 0);
       const bottom = caret ? y + parseFloat(getComputedStyle(anchor).lineHeight) : rect.bottom;
@@ -362,9 +368,10 @@ const keepComposerMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
 };
 
 const openTileOnKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
+  // Ctrl/Cmd+Enter generates, also while a tile has the focus.
+  if (event.key !== 'Enter' && event.key !== ' ' || event.metaKey || event.ctrlKey) return;
   event.preventDefault();
-  if (!event.repeat && !event.metaKey && !event.ctrlKey) event.currentTarget.click();
+  if (!event.repeat) event.currentTarget.click();
 };
 
 // --- Reference Tile Action Popover ---
@@ -387,7 +394,7 @@ interface RefActionPopoverProps {
 
 const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchor, items, compactActions, onClose }) => {
   const panelRef = useRef<HTMLDivElement>(null);
-  useComposerPopover(true, anchor, panelRef);
+  useComposerPopover(true, anchor, panelRef, onClose);
   useLayoutEffect(() => {
     panelRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
     const tile = anchor.current;
@@ -457,6 +464,7 @@ export const Controls: React.FC<ControlsProps> = ({
   hasBrainstormSample = false,
   onBrainstormContextChange,
   isDraftLoading = false,
+  isReferenceLoading = false,
   promptLoadVersion = 0,
   activeRequests,
   generationProgress,
@@ -477,7 +485,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const [enhanceModelLabel, setEnhanceModelLabel] = useState('');
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
-  const [referenceReads, setReferenceReads] = useState<{ draft: object; count: number } | null>(null);
+  const [referenceReads, setReferenceReads] = useState(0);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   useEffect(() => { setAttachmentError(null); }, [config.mode, config.imageModel, config.videoModel, config.videoOperation, config.h3MaxMode, config.museVideo2Mode]);
   const [sizeAdjustment, setSizeAdjustment] = useState<{ size: string; text: string } | null>(null);
@@ -532,10 +540,19 @@ export const Controls: React.FC<ControlsProps> = ({
   // A YouTube brief finished behind an open gallery item opens Brainstorm once it closes.
   const brainstormOnReturnRef = useRef(false);
   const lastPromptLoadRef = useRef(0);
+  // Undo state for reference removal and clearing the composer.
+  const [undoStack, setUndoStack] = useState<{ images: ReferenceImage[]; positions?: number[]; prompt?: string; imagePromptCategory?: GenerationConfig['imagePromptCategory']; promptPreparation?: GenerationConfig['promptPreparation']; youtubeSource?: GenerationConfig['youtubeSource']; personGroups?: GenerationConfig['personGroups']; h3MaxOptions?: GenerationConfig['h3MaxOptions']; clearedConfig?: GenerationConfig }[]>([]);
+  // The settings a model or action switch replaced, so the next switch can bring them back.
+  const videoSwitchesRef = useRef<VideoSwitches>({});
+  const countBeforeSeedreamRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (lastPromptLoadRef.current === promptLoadVersion) return;
     lastPromptLoadRef.current = promptLoadVersion;
     brainstormOnReturnRef.current = false;
+    // All of this belongs to the replaced draft.
+    videoSwitchesRef.current = {};
+    countBeforeSeedreamRef.current = null;
+    setUndoStack([]);
     const field = textareaRef.current;
     if (!field) return;
     field.setSelectionRange(0, 0);
@@ -563,6 +580,7 @@ export const Controls: React.FC<ControlsProps> = ({
     insertUploadDraftRef.current = { ...insertUploadDraftRef.current, token: {} };
     galleryDropEpochRef.current += 1;
     galleryDropChainRef.current = Promise.resolve();
+    setReferenceReads(0);
   }, [promptLoadVersion]);
   useUnloadWarning(uploadingReferenceVideos > 0);
 
@@ -603,7 +621,13 @@ export const Controls: React.FC<ControlsProps> = ({
   const MAX_BRAINSTORM_IDEAS = 20;
 
   // Reference Gallery State
-  const [refGallery, setRefGallery] = useState<SavedReferenceImage[]>([]);
+  const [refGallery, installRefGallery] = useState<SavedReferenceImage[]>([]);
+  // A library read that started before a local save, rename or removal is out of date.
+  const libraryChanges = useRef(0);
+  const setRefGallery = (update: (images: SavedReferenceImage[]) => SavedReferenceImage[]) => {
+    libraryChanges.current += 1;
+    installRefGallery(update);
+  };
   const [refGalleryError, setRefGalleryError] = useState<string | null>(null);
   const [isRefGalleryOpen, setIsRefGalleryOpen] = useState(false);
   const [refGalleryTab, setRefGalleryTab] = useState<'images' | 'people'>('images');
@@ -620,13 +644,13 @@ export const Controls: React.FC<ControlsProps> = ({
   const [draggedGalleryItem, setDraggedGalleryItem] = useState<SavedReferenceImage | null>(null); // Track gallery item being dragged
   const refGalleryRef = useRef<HTMLButtonElement>(null);
 
-  // Undo state for reference removal and clearing the composer.
-  const [undoStack, setUndoStack] = useState<{ images: ReferenceImage[]; positions?: number[]; prompt?: string; imagePromptCategory?: GenerationConfig['imagePromptCategory']; promptPreparation?: GenerationConfig['promptPreparation']; youtubeSource?: GenerationConfig['youtubeSource']; personGroups?: GenerationConfig['personGroups']; h3MaxOptions?: GenerationConfig['h3MaxOptions']; clearedConfig?: GenerationConfig }[]>([]);
-
   // Reference tile action popover state
   type RefPopoverKind = 'image' | 'video' | 'audio';
   const [activeRefPopover, setActiveRefPopover] = useState<{ kind: RefPopoverKind; id: string } | null>(null);
   const refTileRef = useRef<HTMLElement | null>(null);
+  // Photo sizes for "Edit whole image". Kept out of the draft: a late thumbnail must not count as an edit
+  // and stop a paid Brainstorm or Enhance.
+  const imageSizes = useRef(new Map<string, { width: number; height: number }>());
   const [editAreaSourceId, setEditAreaSourceId] = useState<string | null>(null);
   const openRefPopover = (kind: RefPopoverKind, id: string, e: React.MouseEvent<HTMLElement>) => {
     refTileRef.current = e.currentTarget;
@@ -647,15 +671,18 @@ export const Controls: React.FC<ControlsProps> = ({
   // Refresh shared access when the library opens; never keep revoked cards indefinitely.
   useEffect(() => {
     let cancelled = false;
+    const read = async () => {
+      const changes = libraryChanges.current;
+      const images = await getReferenceGallery();
+      return changes === libraryChanges.current ? images : getReferenceGallery();
+    };
     // A reopen during a multi-file import must not install a partial, older list.
-    const refresh = libraryImport.current
-      ? libraryImport.current.catch(() => {}).then(() => getReferenceGallery())
-      : getReferenceGallery();
+    const refresh = libraryImport.current ? libraryImport.current.catch(() => {}).then(read) : read();
     libraryRefresh.current = refresh;
     const loadRefGallery = async () => {
       try {
         const images = await refresh;
-        if (!cancelled) { setRefGallery(images); setRefGalleryError(null); }
+        if (!cancelled) { installRefGallery(images); setRefGalleryError(null); }
       } catch (error) {
         // Keep the last loaded list: a failed refresh is not an empty library.
         if (!cancelled) setRefGalleryError(error instanceof Error ? error.message : 'Saved references could not be loaded.');
@@ -667,11 +694,16 @@ export const Controls: React.FC<ControlsProps> = ({
     return () => { cancelled = true; };
   }, [isRefGalleryOpen]);
 
-  useComposerPopover(isTemplateMenuOpen, templateButtonRef, templateMenuRef);
-  useComposerPopover(isBrainstormPanelOpen, brainstormButtonRef, brainstormPanelRef);
+  useComposerPopover(isTemplateMenuOpen, templateButtonRef, templateMenuRef, () => setIsTemplateMenuOpen(false));
+  useComposerPopover(isBrainstormPanelOpen, brainstormButtonRef, brainstormPanelRef, () => setIsBrainstormPanelOpen(false));
+  // The folded box has no Brainstorm button for the panel to stand beside.
+  const openBrainstormPanel = () => {
+    onExpandedChange?.(true);
+    setIsBrainstormPanelOpen(true);
+  };
   useLayoutEffect(() => {
     if (!hidden) {
-      if (brainstormOnReturnRef.current) setIsBrainstormPanelOpen(true);
+      if (brainstormOnReturnRef.current) openBrainstormPanel();
       brainstormOnReturnRef.current = false;
       return;
     }
@@ -813,10 +845,11 @@ export const Controls: React.FC<ControlsProps> = ({
     if (attachLimitsRef.current.museVideo2Mode !== attachLimits.museVideo2Mode) {
       galleryDropEpochRef.current += 1;
       galleryDropChainRef.current = Promise.resolve();
+      setReferenceReads(0);
     }
     attachLimitsRef.current = attachLimits;
   });
-  const readingReferences = referenceReads?.draft === videoUploadDraft && referenceReads.count > 0;
+  const readingReferences = isReferenceLoading || referenceReads > 0;
   const hasStaleEnhancedPrompt = h3PromptSupported && isEnhancedPromptStale(config);
 
   const formatVideoModel = (model?: VideoModelId) => model ? getVideoModelLabel(model) : 'Video';
@@ -840,19 +873,31 @@ export const Controls: React.FC<ControlsProps> = ({
     || (isNanoBanana3 && (nb3.videoUrl.trim().length > 0 || nb3.pdfUrl.trim().length > 0))
     || (config.mode === 'video' && ((config.referenceVideos?.length || 0) > 0 || (config.referenceAudios?.length || 0) > 0)));
 
+  const switchVideoModel = (own: GenerationConfig, next: GenerationConfig) => {
+    videoSwitchesRef.current = { model: recordVideoSwitch(own, next) };
+    onChange(next);
+  };
+  const switchVideoAction = (own: GenerationConfig, next: GenerationConfig) => {
+    videoSwitchesRef.current = { ...videoSwitchesRef.current, action: recordVideoSwitch(own, next) };
+    onChange(next);
+  };
+
   const updateVideoModel = (videoModel: VideoModelId) => {
     if (!enabled(videoModel)) return;
     let videoProvider;
     try { videoProvider = resolveProvider(videoModel, settings.preferences[videoModel], providerRoute.available); } catch { /* Keep enabled models selectable even before their key is added. */ }
-    const config = { ...latestConfigRef.current, videoProvider, museVideo2Mode: undefined };
+    const current = latestConfigRef.current;
+    // Choosing the model already in use keeps its settings; only a new provider rebuilds them.
+    if (videoModel === current.videoModel && (!videoProvider || videoProvider === current.videoProvider)) return;
+    const config = { ...beforeModelSwitch(current, videoSwitchesRef.current), videoProvider, museVideo2Mode: undefined };
     if (videoProvider === 'openrouter' && isSeedanceModel(videoModel)) {
-      onChange({ ...config, videoModel, videoOperation: 'generate', happyWanOptions: undefined, videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
+      switchVideoModel(config, { ...config, videoModel, videoOperation: 'generate', happyWanOptions: undefined, audioEnabled: true, videoAspectRatio: config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio,
         videoQuality: config.videoQuality === '480p' ? config.videoQuality : '720p',
         videoDuration: Math.max(4, Math.min(Math.round(config.videoDuration || 5), 30)) as VideoDuration });
       return;
     }
     if (videoModel === MAGI2_MODEL) {
-      onChange(selectMagi2(config));
+      switchVideoModel(config, selectMagi2(config));
       return;
     }
     if (videoModel === HAPPY_WAN_MODEL) {
@@ -873,16 +918,16 @@ export const Controls: React.FC<ControlsProps> = ({
         retain(entry.images, entry.clearedConfig);
       }
       for (const url of trimmedBlobs) URL.revokeObjectURL(url);
-      onChange(next);
+      switchVideoModel(config, next);
       return;
     }
     if (videoModel === MUSE_VIDEO_2_MODEL) {
-      if (config.videoModel !== videoModel) onChange(selectMuseVideo2(config));
-      else if (videoProvider !== latestConfigRef.current.videoProvider) onChange({ ...latestConfigRef.current, videoProvider });
+      if (current.videoModel !== videoModel) switchVideoModel(config, selectMuseVideo2(config));
+      else onChange({ ...current, videoProvider });
       return;
     }
     if (videoModel === EVO_H3_MODEL && videoProvider === 'evolink') {
-      onChange(selectEvoH3Max(config));
+      switchVideoModel(config, selectEvoH3Max(config));
       return;
     }
     if (videoModel === OMNI_MODEL) {
@@ -891,7 +936,7 @@ export const Controls: React.FC<ControlsProps> = ({
       const operation = config.videoOperation === 'reference_edit' ? 'edit' : config.videoOperation || 'generate';
       const videoOperation: VideoOperation = OMNI_OPERATIONS.some(option => option.value === operation) ? operation : 'generate';
       const qualities = videoOperation === 'upscale' ? OMNI_UPSCALE_QUALITIES : OMNI_QUALITIES;
-      onChange({
+      switchVideoModel(config, {
         ...config,
         videoModel,
         ...(isEvoH3 ? { h3MaxMode: undefined, h3MaxOptions: undefined } : {}),
@@ -914,7 +959,7 @@ export const Controls: React.FC<ControlsProps> = ({
         : currentReferenceVideos;
       const mode = seedanceMode(config.referenceImages, videos, currentReferenceAudios, videoOperation);
       const seconds = config.videoDuration;
-      onChange({ ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined, happyWanOptions: undefined,
+      switchVideoModel(config, { ...config, videoModel, videoOperation, referenceVideos: videos, h3MaxMode: undefined, h3MaxOptions: undefined, happyWanOptions: undefined,
         falSeedanceOptions: sanitizeFalSeedanceOptions(config.falSeedanceOptions),
         audioEnabled: true,
         videoQuality: falOptions.draft ? '480p' : FAL_SEEDANCE_QUALITIES.some(value => value === config.videoQuality) ? config.videoQuality : '720p',
@@ -947,10 +992,11 @@ export const Controls: React.FC<ControlsProps> = ({
       videoAspectRatio: isH3
         ? config.referenceImages.length > 0 ? 'adaptive' : config.videoAspectRatio === 'adaptive' ? '16:9' : config.videoAspectRatio
         : nextOperation === 'edit' || nextOperation === 'extend' ? 'adaptive' : config.videoAspectRatio,
-      audioEnabled: isH3 ? true : config.audioEnabled,
+      // Neither H3 Max nor Seedance has a sound switch, so a silent choice from another model must not stay on unseen.
+      audioEnabled: true,
       videoPromptExpansionMode: isH3 ? config.h3MaxOptions?.promptExpansionMode || 'balanced' : config.videoPromptExpansionMode,
     };
-    onChange(isH3 ? normalizeH3MaxDraft(nextConfig) : nextConfig);
+    switchVideoModel(config, isH3 ? normalizeH3MaxDraft(nextConfig) : nextConfig);
   };
 
   const updateH3Mode = (h3MaxMode: H3MaxSelection) => {
@@ -961,15 +1007,14 @@ export const Controls: React.FC<ControlsProps> = ({
     onChange(current => normalizeH3MaxDraft({ ...current, h3MaxMode, videoOperation: 'generate' }));
   };
 
-  const updateVideoOperation = (intent: VideoPromptIntent) => {
+  const updateVideoOperation = (intent: VideoPromptIntent, clipId = (currentReferenceVideos.find(video => video.isContinuation) ?? currentReferenceVideos[0])?.id) => {
+    const config = beforeActionSwitch(latestConfigRef.current, videoSwitchesRef.current);
     const videoOperation: VideoOperation = intent === 'continue' ? 'generate' : intent;
-    const continuationId = intent === 'continue'
-      ? currentReferenceVideos.find(video => video.isContinuation)?.id || currentReferenceVideos[0]?.id
-      : undefined;
+    const continuationId = intent === 'continue' ? clipId : undefined;
     if (config.videoModel === OMNI_MODEL) {
       const qualities = videoOperation === 'upscale' ? OMNI_UPSCALE_QUALITIES : OMNI_QUALITIES;
       setGenerationError(null);
-      onChange({
+      switchVideoAction(config, {
         ...config,
         videoOperation,
         videoAspectRatio: videoOperation === 'generate'
@@ -986,7 +1031,7 @@ export const Controls: React.FC<ControlsProps> = ({
         : config.referenceImages.map(image => image.isFirstFrame || image.isLastFrame ? { ...image, isFirstFrame: false, isLastFrame: false } : image);
       const nextMode = getHappyWanMode({ ...config, videoOperation, referenceImages: nextImages });
       setGenerationError(null);
-      onChange({
+      switchVideoAction(config, {
         ...config,
         videoOperation,
         referenceImages: nextImages,
@@ -998,28 +1043,25 @@ export const Controls: React.FC<ControlsProps> = ({
       });
       return;
     }
-    onChange({
+    switchVideoAction(config, {
       ...config,
       videoOperation,
       ...(isFalSeedance && videoOperation !== 'generate' && config.referenceImages.some(image => image.isFirstFrame || image.isLastFrame)
         ? { referenceImages: config.referenceImages.map(image => ({ ...image, isFirstFrame: false, isLastFrame: false })) } : {}),
       referenceVideos: currentReferenceVideos.map(video => ({ ...video, isContinuation: video.id === continuationId })),
       videoAspectRatio: videoOperation === 'edit' || videoOperation === 'extend' ? 'adaptive' : config.videoAspectRatio,
-      videoDuration: videoOperation === 'edit' ? -1 : config.videoDuration,
+      videoDuration: seedanceDraftDuration('seedance-2.5', videoOperation, config.videoDuration),
     });
   };
 
+  // Media still on its way into the draft holds Generate; Clear or another draft stops waiting for it.
   const readAttachments = async (read: () => Promise<void>) => {
-    if (!isMagi2 && !attachLimitsRef.current.museVideo2Mode) return read();
-    const draft = videoUploadDraft;
-    const updateReads = (delta: number) => setReferenceReads(previous => {
-      if (draft !== insertUploadDraftRef.current.token) return previous;
-      return { draft, count: (previous?.draft === draft ? previous.count : 0) + delta };
-    });
+    const epoch = galleryDropEpochRef.current;
+    const updateReads = (delta: number) => setReferenceReads(count => epoch === galleryDropEpochRef.current ? count + delta : count);
     updateReads(1);
     try { await read(); }
     catch (error) {
-      if (draft === insertUploadDraftRef.current.token) addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.');
+      if (epoch === galleryDropEpochRef.current) addAttachmentError(error instanceof Error ? error.message : 'Could not read the selected attachment.');
     }
     finally { updateReads(-1); }
   };
@@ -1083,7 +1125,8 @@ export const Controls: React.FC<ControlsProps> = ({
           if (config.mode !== 'image' && !isMagi2 && estimatedSize > MAX_SIZE_BYTES) {
             try {
               data = await compressImage(data, 1536, 0.85);
-              mimeType = 'image/jpeg';
+              // A photo with transparency comes back as WebP, not JPEG.
+              mimeType = /^data:([^;,]+)/.exec(data)?.[1] ?? 'image/jpeg';
             } catch (e) {
               console.warn("Image compression failed, using original", e);
             }
@@ -1404,7 +1447,7 @@ export const Controls: React.FC<ControlsProps> = ({
       const enhancementDraft = latestConfigRef.current;
       if (isMuseVideo2 && (videoUploadDraft !== insertUploadDraftRef.current.token || latestSubmission.current.isDraftLoading || latestSubmission.current.preferences !== settings.preferences)) return;
       if (enhancementDraft !== config && !(isH3VideoConfig && isH3MetadataOnlyUpdate(config, enhancementDraft))) {
-        setEnhanceError('Enhance sırasında prompt veya ayarlar değişti. Güncel seçimler için yeniden Enhance yap.');
+        setEnhanceError('The prompt or settings changed during Enhance. Enhance again for the current choices.');
         return;
       }
       if (enhanced) {
@@ -1418,7 +1461,7 @@ export const Controls: React.FC<ControlsProps> = ({
       }
     } catch (e) {
       console.error("Failed to enhance", e);
-      setEnhanceError(e instanceof Error ? e.message : 'Prompt Enhance başarısız oldu. Tekrar dene.');
+      setEnhanceError(e instanceof Error ? e.message : 'Prompt Enhance failed. Try again.');
     } finally {
       setIsEnhancing(false);
     }
@@ -1451,8 +1494,8 @@ export const Controls: React.FC<ControlsProps> = ({
     insertSourceUploadRef.current = null;
     galleryDropEpochRef.current += 1;
     galleryDropChainRef.current = Promise.resolve();
+    setReferenceReads(0);
     if (attachLimitsRef.current.museVideo2Mode) {
-      setReferenceReads(null);
       setVideoUploads(null);
       setAttachmentError(null);
       setMentionState(prev => prev.active ? { ...prev, active: false } : prev);
@@ -1685,20 +1728,28 @@ export const Controls: React.FC<ControlsProps> = ({
     });
   });
   const updateImageModel = (imageModel: GenerationConfig['imageModel']) => {
-    if (!enabled(imageModel)) return;
+    const { imageModel: previous, count: shownCount } = latestConfigRef.current;
+    if (!enabled(imageModel) || imageModel === previous) return;
+    // Seedream always sets one request; the count chosen before it comes back with the next model.
+    const count = previous === SEEDREAM_MODEL ? countBeforeSeedreamRef.current ?? shownCount : shownCount;
+    countBeforeSeedreamRef.current = imageModel === SEEDREAM_MODEL ? shownCount : null;
     if (imageModel === NANO_BANANA_3_MODEL) {
       onChange(current => {
+        const stored = current.nanoBanana3Options;
+        const editing = getImageOperation(current) === 'edit';
+        // A drawn area or chosen source is the edit in progress; an earlier visit's mode must not drop it.
+        const hasSelection = editing && current.referenceImages.some(hasImageEditSelection);
         const nextOptions = normalizeNanoBanana3Options({
-          ...current.nanoBanana3Options,
-          aspectRatio: current.nanoBanana3Options?.aspectRatio ?? current.aspectRatio,
-          resolution: current.nanoBanana3Options?.resolution ?? current.resolution,
-          mode: current.nanoBanana3Options?.mode ?? (getImageOperation(current) === 'edit' ? 'edit' : 'generate'),
+          ...stored,
+          aspectRatio: hasSelection ? 'auto' : stored?.aspectRatio ?? current.aspectRatio,
+          resolution: stored?.resolution ?? current.resolution,
+          mode: hasSelection || editing && (stored?.mode ?? 'generate') === 'generate' ? 'edit' : stored?.mode ?? 'generate',
         }, current);
-        return resolveImageOperation({ ...current, imageModel, nanoBanana3Options: nextOptions });
+        return resolveImageOperation({ ...current, count, imageModel, nanoBanana3Options: nextOptions });
       });
       return;
     }
-    if (imageModel !== SEEDREAM_MODEL) { updateConfig('imageModel', imageModel); return; }
+    if (imageModel !== SEEDREAM_MODEL) { onChange({ ...config, count, imageModel }); return; }
     onChange(current => {
       const options: SeedreamOptions = { ...DEFAULT_SEEDREAM_OPTIONS, ...current.seedreamOptions,
         mode: current.seedreamOptions?.mode ?? (getImageOperation(current) === 'edit' || current.referenceImages.length ? 'edit' : 'text-to-image') };
@@ -1745,7 +1796,7 @@ export const Controls: React.FC<ControlsProps> = ({
     if (staged && getBrainstormSampleError(config)) { setBrainstormError(getBrainstormSampleError(config)); return; }
     if (staged && (hasBrainstormSample || isBrainstormPreparing)) return;
     if (staged && (!providerRoute.provider || providerRoute.error)) {
-      setBrainstormError('Önce kullanılabilir bir görsel sağlayıcısı seç.');
+      setBrainstormError('Choose an available image provider first.');
       return;
     }
     const owner = brainstormOwnerRef.current;
@@ -1757,15 +1808,14 @@ export const Controls: React.FC<ControlsProps> = ({
       const pendingPreferences = resolveTextModelPreferences('brainstorm');
       const preferences = pendingPreferences instanceof Promise ? await pendingPreferences : pendingPreferences;
       checkTextSubmission(preferences.model);
-      if (staged && !isCurrent()) throw new Error('Taslak veya seçimler değişti. Güncel seçimlerle yeniden başlat.');
+      if (staged && !isCurrent()) throw new Error('The draft or settings changed. Start again with the current choices.');
       resolveImageDraft(config, true);
       const batchId = await onBrainstormGenerate({ settings: config, category: brainstormCategory, ideaCount: brainstormIdeaCount,
         textModel: preferences.model, reasoningEffort: preferences.reasoningEffort, thinkingLevel: preferences.thinkingLevel,
         generationMode: brainstormGenerationMode, imageProvider: staged ? providerRoute.provider : undefined, isCurrent });
       starting = false;
-      if (staged && typeof batchId === 'string') {
-        setIsBrainstormPanelOpen(false);
-      }
+      // An open panel holds Generate and covers the gallery the batch appears in.
+      if (typeof batchId === 'string') setIsBrainstormPanelOpen(false);
     } catch (error) {
       setBrainstormError(error instanceof Error ? error.message : 'Could not start Brainstorm.');
     } finally {
@@ -1782,7 +1832,7 @@ export const Controls: React.FC<ControlsProps> = ({
     setBrainstormError(null);
     setEnhanceError(null);
     if (hiddenRef.current) brainstormOnReturnRef.current = true;
-    else if (brainstormButtonRef.current) setIsBrainstormPanelOpen(true);
+    else if (brainstormButtonRef.current) openBrainstormPanel();
   };
 
   const handleToggleFirstFrame = (imageId: string) => {
@@ -1931,30 +1981,17 @@ export const Controls: React.FC<ControlsProps> = ({
         if (!response.ok) throw new Error(`Gallery image download failed (${response.status})`);
         const blob = await response.blob();
         if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Gallery image download did not return an image.');
-        const reader = new FileReader();
-        reader.onload = async () => {
-          const base64 = reader.result as string;
-          
-          // Check if already in gallery
-          const existsInGallery = refGallery.some(img => img.data === base64);
-          if (existsInGallery) return;
-          
-          const savedImage: SavedReferenceImage = {
-            id: `saved-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-            data: base64,
-            mimeType: blob.type || 'image/png',
-            createdAt: Date.now()
-          };
-          
-          try {
-            const saved = await saveReferenceImage(savedImage);
-            setRefGallery(prev => [saved, ...prev]);
-          } catch (error) { setGenerationError(error instanceof Error ? error.message : 'Could not save reference.'); }
-        };
-        reader.readAsDataURL(blob);
-      } catch (error) {
-        console.error("Failed to save gallery image to references", error);
-      }
+        const data = await readFileAsBase64(blob);
+        if (refGallery.some(img => img.data === data)) return; // Already saved
+
+        const saved = await saveReferenceImage({
+          id: `saved-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          data,
+          mimeType: blob.type || 'image/png',
+          createdAt: Date.now()
+        });
+        setRefGallery(prev => [saved, ...prev]);
+      } catch (error) { setGenerationError(error instanceof Error ? error.message : 'Could not save the gallery image. Try again.'); }
     }
   };
 
@@ -2068,8 +2105,8 @@ export const Controls: React.FC<ControlsProps> = ({
         try {
             const savedImage = JSON.parse(savedRefData);
             handleAddFromGallery(savedImage);
-        } catch (error) {
-            console.error("Failed to process dropped saved ref", error);
+        } catch {
+            addAttachmentError('Could not add this saved reference.');
         }
         return;
     }
@@ -2131,9 +2168,9 @@ export const Controls: React.FC<ControlsProps> = ({
     // 2. Handle Gallery Drops
     const rawData = e.dataTransfer.getData('application/nanogen-media');
     if (rawData) {
+        const epoch = galleryDropEpochRef.current;
         try {
             const media = JSON.parse(rawData);
-            const epoch = galleryDropEpochRef.current;
             if (attachLimitsRef.current.museVideo2Mode) {
               const isVideo = media.mediaType === 'video';
               const full = isVideo ? currentReferenceVideos.length + uploadingReferenceVideos >= maxReferenceVideos
@@ -2172,7 +2209,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     ...previous,
                     referenceVideos: [
                       ...(previous.referenceVideos || []),
-                      { id: Math.random().toString(36).substr(2, 9), url: media.url, mimeType: 'video/mp4', duration }
+                      { id: Math.random().toString(36).substr(2, 9), url: media.url, mimeType: media.falSeedanceOptions?.outputFormat === 'mov' ? 'video/quicktime' : 'video/mp4', duration }
                     ],
                     mode: 'video',
                   };
@@ -2184,21 +2221,19 @@ export const Controls: React.FC<ControlsProps> = ({
               }
               return;
             }
-            const url = await refreshMediaAccessUrl(media.url, false).catch(() => media.url);
-            if (epoch !== galleryDropEpochRef.current) return;
-            const response = await fetch(url);
-            if (epoch !== galleryDropEpochRef.current) return;
-            if (!response.ok) throw new Error(`Gallery image download failed (${response.status})`);
-            const blob = await response.blob();
-            if (epoch !== galleryDropEpochRef.current) return;
-            if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Gallery image download did not return an image.');
-            await processImageFiles([blob]);
+            await readAttachments(async () => {
+              const url = await refreshMediaAccessUrl(media.url, false).catch(() => media.url);
+              if (epoch !== galleryDropEpochRef.current) return;
+              const response = await fetch(url);
+              if (epoch !== galleryDropEpochRef.current) return;
+              if (!response.ok) throw new Error(`Gallery image download failed (${response.status})`);
+              const blob = await response.blob();
+              if (epoch !== galleryDropEpochRef.current) return;
+              if (!blob.size || /^(?:text\/|application\/json)/i.test(blob.type)) throw new Error('Gallery image download did not return an image.');
+              await processImageFiles([blob]);
+            });
         } catch (error) {
-            if (attachLimitsRef.current.museVideo2Mode && videoUploadDraft === insertUploadDraftRef.current.token) {
-              addAttachmentError(error instanceof Error ? error.message : 'Could not add this gallery item.');
-              return;
-            }
-            console.error("Failed to process dropped gallery item", error);
+            if (epoch === galleryDropEpochRef.current) addAttachmentError(error instanceof Error ? error.message : 'Could not add this gallery item.');
         }
     }
   };
@@ -2309,7 +2344,7 @@ export const Controls: React.FC<ControlsProps> = ({
         e.preventDefault();
         if (!brainstormButtonRef.current) return;
         setBrainstormCategory('simple');
-        setIsBrainstormPanelOpen(true);
+        openBrainstormPanel();
         return;
       }
 
@@ -2318,7 +2353,7 @@ export const Controls: React.FC<ControlsProps> = ({
         e.preventDefault();
         if (!brainstormButtonRef.current) return;
         setBrainstormCategory('youtube_thumbnail');
-        setIsBrainstormPanelOpen(true);
+        openBrainstormPanel();
         return;
       }
 
@@ -2384,8 +2419,13 @@ export const Controls: React.FC<ControlsProps> = ({
     return coordinates;
   };
 
-  const displayPrompt = (prompt: string) => config.mode === 'image' ? displayReferencePrompt(prompt, config.referenceImages, config.personGroups) : prompt;
-  const storePrompt = (prompt: string) => config.mode === 'image' ? storeReferencePrompt(prompt, config.referenceImages, config.personGroups) : prompt;
+  // Video prompts number their own media, so only the internal tags Image mode left behind get a readable name.
+  const nameStableTags = (prompt: string, stored = false) => mapUnquotedPrompt(prompt, text => config.referenceImages.reduce((result, ref, index) => {
+    const tag = getStableImageTag(ref.id), name = `@[${ref.isVideoContext ? 'Cover' : 'Reference'} ${index + 1}]`;
+    return stored ? result.replaceAll(name, tag) : result.replaceAll(tag, name);
+  }, text));
+  const displayPrompt = (prompt: string) => config.mode === 'image' ? displayReferencePrompt(prompt, config.referenceImages, config.personGroups) : nameStableTags(prompt);
+  const storePrompt = (prompt: string) => config.mode === 'image' ? storeReferencePrompt(prompt, config.referenceImages, config.personGroups) : nameStableTags(prompt, true);
 
   const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     if (!h3PromptSupported) return;
@@ -2513,7 +2553,11 @@ export const Controls: React.FC<ControlsProps> = ({
 
   // --- Render Helpers ---
 
-  const brainstormContextKey = JSON.stringify([brainstormCategory, brainstormIdeaCount, brainstormGenerationMode, providerRoute.choice, providerRoute.provider, settings.loading, settings.error]);
+  // Settings are read again on every window focus. A running or failed read says nothing new about the
+  // route, so it must not stop a sample that waits for approval; another choice or provider still does.
+  const brainstormRoute = useRef([providerRoute.choice, providerRoute.provider]);
+  if (!settings.loading && !settings.error && Object.keys(providerRoute.available).length) brainstormRoute.current = [providerRoute.choice, providerRoute.provider];
+  const brainstormContextKey = JSON.stringify([brainstormCategory, brainstormIdeaCount, brainstormGenerationMode, ...brainstormRoute.current]);
   const brainstormOwnerRef = useRef(updateBrainstormOwner(undefined, config, brainstormContextKey, isBrainstormPanelOpen));
   useLayoutEffect(() => {
     brainstormOwnerRef.current = updateBrainstormOwner(brainstormOwnerRef.current, config, brainstormContextKey, isBrainstormPanelOpen);
@@ -2631,9 +2675,9 @@ export const Controls: React.FC<ControlsProps> = ({
   const isSunburst = isOpenAIImageModel(config.imageModel);
   const routeInputError = routeMessage || (isVideoMode && config.videoProvider !== providerRoute.provider ? 'Updating video route…' : null);
   const videoInputError = isVideoMode ? videoDraftError({ ...config, videoProvider: providerRoute.provider }) : null;
-  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && hasBrainstormInput);
-  const canGenerate = !routeInputError && !isDraftLoading && !uploadingReferenceVideos && !hasStaleEnhancedPrompt && (isVideoMode
-    ? !videoInputError && !readingReferences
+  const canBrainstormGenerate = config.mode === 'image' && modelAvailable && textAvailable && !isDraftLoading && !readingReferences && Boolean(onBrainstormGenerate && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && hasBrainstormInput);
+  const canGenerate = !routeInputError && !isDraftLoading && !uploadingReferenceVideos && !readingReferences && !hasStaleEnhancedPrompt && (isVideoMode
+    ? !videoInputError
     : !isBrainstormActive && !referenceError && !seedreamError && !nanoBanana3Error && !sunburstError && !imageEditError && (config.prompt.trim().length > 0 || nb3PromptOptional || (!isSunburst && !isNanoBanana3 && config.referenceImages.length > 0)));
 
   const isKeyframeMode = isVideoMode && (
@@ -2647,17 +2691,16 @@ export const Controls: React.FC<ControlsProps> = ({
   const mentionCount = mentionOptions ? mentionOptions.groupItems.length + mentionOptions.filteredRefs.length
     + mentionOptions.filteredVideos.length + mentionOptions.filteredAudios.length : 0;
   const selectedMention = mentionCount ? mentionIndex % mentionCount : 0;
-  useComposerPopover(showMentions, textareaRef, mentionMenuRef, mentionState.position);
+  useComposerPopover(showMentions, textareaRef, mentionMenuRef, undefined, mentionState.position);
   useLayoutEffect(() => {
     if (!showMentions) return;
     mentionMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [showMentions, selectedMention, mentionState.query]);
 
-  const dropAttachments = isMuseVideo2 ? (event: React.DragEvent) => readAttachments(() => handleDrop(event)) : handleDrop;
   useGalleryAttachments(!hidden, {
     onDragOver: event => handleDragOver(event as unknown as React.DragEvent),
     onDragEnd: () => setIsDragging(false),
-    onDrop: event => { void dropAttachments(event as unknown as React.DragEvent); },
+    onDrop: event => { void handleDrop(event as unknown as React.DragEvent); },
     onPaste: event => { void handlePaste(event as unknown as React.ClipboardEvent); },
   });
 
@@ -2732,7 +2775,7 @@ export const Controls: React.FC<ControlsProps> = ({
   const busySpinnerClass = canGenerate ? 'text-white/80' : 'text-royal-300';
   const busyProgressFillClass = canGenerate ? 'bg-white/15' : 'bg-royal-500/20';
   const hasContentToClear = config.prompt.trim() !== ''
-    || (isMuseVideo2 && (readingReferences || uploadingReferenceVideos > 0))
+    || readingReferences || isMuseVideo2 && uploadingReferenceVideos > 0
     || config.referenceImages.length > 0
     || (config.referenceVideos?.length || 0) > 0
     || (config.referenceAudios?.length || 0) > 0;
@@ -2794,7 +2837,8 @@ export const Controls: React.FC<ControlsProps> = ({
           })[0];
           const next: GenerationConfig = { ...config, imageOperation: 'edit', aspectRatio, referenceImages: config.referenceImages.map(ref => ({ ...ref,
             isEditSource: ref.id === editAreaSourceId, editScope: undefined, editRegion: ref.id === editAreaSourceId ? region : undefined })),
-            ...(isNanoBanana3 ? { nanoBanana3Options: { ...nb3, mode: 'edit', outputFormat: 'png' } } : {}),
+            // Nano Banana 3 reads its own ratio; Auto keeps the source canvas.
+            ...(isNanoBanana3 ? { nanoBanana3Options: { ...nb3, mode: 'edit', outputFormat: 'png', aspectRatio: 'auto' } } : {}),
             openaiImageOptions: { ...getOpenAIImageOptions(config.openaiImageOptions, config.imageModel), outputFormat: 'png', size: 'custom' as const, width: canvas.width, height: canvas.height } };
           if (config.enhancedForImageContextKey && !isEnhancedPromptStale(config)) {
             try {
@@ -2835,7 +2879,8 @@ export const Controls: React.FC<ControlsProps> = ({
                           ? `${getH3MaxImageLabel(config, img.id)} — click for actions`
                           : `${img.isFirstFrame ? 'First frame' : img.isLastFrame ? 'Last frame' : 'Reference'} ${index + 1} — click for actions; drag to insert ${getPersonId(img) ? getPersonTag(getPersonId(img)!) : `@REF_IMAGE_${index + 1}`}`}
                     >
-                        <img src={img.data} alt={orderedMedia ? orderedImageLabel(index) : `Reference ${index + 1}`} className="w-full h-full object-cover pointer-events-none" />
+                        <img src={img.data} alt={orderedMedia ? orderedImageLabel(index) : `Reference ${index + 1}`} className="w-full h-full object-cover pointer-events-none"
+                          onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => { if (width && height) imageSizes.current.set(img.id, { width, height }); }} />
 
                         {/* Drag indicator */}
                         <div className="absolute bottom-0.5 right-0.5 opacity-0 group-hover:opacity-50 pointer-events-none">
@@ -3028,9 +3073,10 @@ export const Controls: React.FC<ControlsProps> = ({
                 } else if (!isVideoMode && !getPersonId(img) && !img.isVideoContext) {
                   if (supportsWholeImageEdit(config.imageModel)) items.push({ id: 'editImage', icon: Pencil, label: 'Edit whole image', active: img.editScope === 'image',
                     onClick: () => {
+                      const size = imageSizes.current.get(img.id);
                       onChange(current => {
-                        const toggled = toggleWholeImageEditSource(current, img.id);
-                        return isNanoBanana3 ? { ...toggled, nanoBanana3Options: { ...nb3, mode: toggled.imageOperation === 'edit' ? 'edit' : 'generate' } } : toggled;
+                        const toggled = toggleWholeImageEditSource(size ? { ...current, referenceImages: current.referenceImages.map(ref => ref.id === img.id ? { ...ref, ...size } : ref) } : current, img.id);
+                        return isNanoBanana3 ? { ...toggled, nanoBanana3Options: { ...nb3, ...(toggled.imageOperation === 'edit' ? { mode: 'edit', aspectRatio: 'auto' } : { mode: 'generate' }) } } : toggled;
                       });
                       closeRefPopover();
                       setGenerationError(null);
@@ -3101,10 +3147,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     label: 'Continue',
                     active: !!vid.isContinuation,
                     onClick: () => {
-                      const newVids = config.referenceVideos.map(v =>
-                        ({ ...v, isContinuation: v.id === vid.id && !vid.isContinuation })
-                      );
-                      onChange({ ...config, videoOperation: 'generate', referenceVideos: newVids });
+                      updateVideoOperation(vid.isContinuation ? 'generate' : 'continue', vid.id);
                       closeRefPopover();
                     },
                   }] : falMode === 'video_edit' || falMode === 'video_extend' || (isHappyWan && (happyWanMode === 'edit' || happyWanMode === 'extend')) || (isH3VideoConfig && ['insert_video', 'extend_video', 'recast', 'relight'].includes(h3State.mode)) ? [{
@@ -3411,27 +3454,27 @@ export const Controls: React.FC<ControlsProps> = ({
                           <ImageReferenceSummary references={brainstormInputImages} />
                           <p className="text-xs text-gray-400">{brainstormSummary(brainstormIdeaCount, imagesPerIdea, brainstormImageCount)}</p>
                           <fieldset className="min-w-0 rounded-2xl border border-royal-300/20 bg-royal-950/25 p-3">
-                            <legend className="px-1 text-xs font-medium text-gray-300">Üretim şekli</legend>
+                            <legend className="px-1 text-xs font-medium text-gray-300">How to generate</legend>
                             <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-200">
                               <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'sample_first'}
-                                onChange={() => setBrainstormGenerationMode('sample_first')} className="h-4 w-4 accent-royal-500" />Önce 1 görsel</label>
+                                onChange={() => setBrainstormGenerationMode('sample_first')} className="h-4 w-4 accent-royal-500" />1 image first</label>
                               <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="brainstorm-generation-mode" checked={brainstormGenerationMode === 'all'}
-                                onChange={() => setBrainstormGenerationMode('all')} className="h-4 w-4 accent-royal-500" />Hepsini üret</label>
+                                onChange={() => setBrainstormGenerationMode('all')} className="h-4 w-4 accent-royal-500" />Generate all</label>
                             </div>
-                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">İlk görsel ücretsiz önizleme değildir; seçili sağlayıcının ücretine veya plan kotasına tabidir. Toplam adede dahildir.{brainstormImageCount > 1 ? ' Kalanlar için galeride ayrıca onay verirsin.' : ''}</p>}
+                            {brainstormGenerationMode === 'sample_first' && <p className="mt-2 text-xs leading-relaxed text-gray-400">The first image is not a free preview: it uses the selected provider’s price or plan quota and counts toward the total.{brainstormImageCount > 1 ? ' You approve the rest in the gallery.' : ''}</p>}
                           </fieldset>
                           <button onClick={handleBrainstorm} aria-label="Generate brainstorm images"
                             disabled={!canBrainstormGenerate || !!brainstormSampleError || brainstormGenerationMode === 'sample_first' && (hasBrainstormSample || isBrainstormPreparing || !providerRoute.provider || !!providerRoute.error)}
-                            title={routeInputError || brainstormSampleError || (!textAvailable ? 'Enable a text model in workspace settings to brainstorm.' : brainstormCommitCostPreview.description)}
+                            title={routeInputError || (readingReferences ? 'Reading media…' : null) || brainstormSampleError || (!textAvailable ? 'Enable a text model in workspace settings to brainstorm.' : brainstormCommitCostPreview.description)}
                             className="pr-primary w-full px-3 py-3 text-sm disabled:cursor-not-allowed">
-                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? 'İlk görseli üret' : '1 görsel üret' : `Brainstorm & generate ${brainstormImageCount}`}</span>
+                            <span className="flex items-center justify-center gap-2"><Play className="h-4 w-4 shrink-0" />{brainstormGenerationMode === 'sample_first' ? brainstormImageCount > 1 ? 'Generate the first image' : 'Generate 1 image' : `Brainstorm & generate ${brainstormImageCount}`}</span>
                             <span className="mt-1 block text-xs font-medium">{brainstormCommitCostPreview.label}</span>
                           </button>
                           {brainstormSampleError && <p role="status" className="text-xs text-amber-200">{brainstormSampleError}</p>}
                           <p className="text-xs text-gray-400">Close Brainstorm to generate your prompt directly.</p>
                           {brainstormCostPreview.note && <p className="text-center text-[10px] text-gray-400">{brainstormCostPreview.note}</p>}
                           <p className="text-xs leading-relaxed text-gray-300">{brainstormCostPreview.basis === 'output' ? 'Output estimate. Prompt, references and Brainstorm text are billed separately.' : 'Image estimate. Brainstorm text usage is billed separately.'}</p>
-                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">İlk görsel akışı galeride. Yeni bir deneme için mevcut denemeyi tamamla veya durdur.</p>}
+                          {hasBrainstormSample && <p role="status" className="text-xs text-amber-200">The first image is waiting in the gallery. Finish or stop it to start a new one.</p>}
                           {isBrainstormPreparing && <p role="status" className="text-xs text-amber-300">Preparing in the gallery. Generate again to start another batch.</p>}
                           {!hasBrainstormInput && <p className="text-xs text-gray-500">{brainstormCategory === 'simple' ? 'Describe your concept or add reference images.' : 'Add reference images first.'}</p>}
                           {brainstormError && <p role="alert" className="text-xs text-amber-300">{brainstormError}</p>}
@@ -3486,7 +3529,7 @@ export const Controls: React.FC<ControlsProps> = ({
         data-expanded={expanded}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
-        onDrop={dropAttachments}
+        onDrop={handleDrop}
         onPaste={handlePaste}
     >
       {menuOpen && createPortal(
@@ -3711,7 +3754,7 @@ export const Controls: React.FC<ControlsProps> = ({
         </div>
 
         <div role="region" aria-label="Generation messages" data-testid="generation-messages" className="pr-create-messages">
-          {isMuseVideo2 && readingReferences && !uploadingReferenceVideos && <p role="status" className="text-xs text-royal-300">Reading media…</p>}
+          {readingReferences && !uploadingReferenceVideos && <p role="status" className="text-xs text-royal-300">Reading media…</p>}
           {!settings.loading && !settings.error && !textAvailable && <span role="status" className="text-xs text-amber-300">Enable a text model in workspace settings to use Enhance and Brainstorm.</span>}
           {modelInputError && modelInputError !== EMPTY_PROMPT_MESSAGE && <p role={sunburstError ? 'alert' : 'status'} className={`text-xs leading-5 ${config.prompt.trim() ? 'text-amber-200' : 'text-[var(--pr-light)]'}`}>{modelInputError}</p>}
           {generationError && generationError !== modelInputError && <p role="alert" className="pr-create-error">{generationError}</p>}
@@ -3721,11 +3764,11 @@ export const Controls: React.FC<ControlsProps> = ({
             <div className="flex min-w-0 items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-amber-100">Seçimler değişti — yeniden Enhance gerekli</p>
+                <p className="text-xs font-semibold text-amber-100">Settings changed — Enhance again</p>
                 <p className="mt-1 text-[11px] leading-5 text-amber-100/65">
                   {enhancedPromptTargetLabel !== currentPromptTargetLabel && <><span className="font-medium text-amber-200/80">{enhancedPromptTargetLabel}</span><span className="mx-1.5 text-amber-400/50">→</span></>}
                   <span className="font-medium text-white">{currentPromptTargetLabel}</span>
-                  . Mevcut prompt önceki seçimler için hazırlandı. Revert ile kendi promptuna dön, ardından yeniden Enhance yap.
+                  . This prompt was written for the earlier settings. Revert to your own prompt, then Enhance again.
                 </p>
               </div>
             </div>
@@ -3799,7 +3842,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       <SeedreamSettings options={seedream} onChange={updateSeedream} costPreview={imageCostPreview} error={seedreamError} />
                     </> : isNanoBanana3 ? <>
                       <Dropdown label="Action" value={nb3.mode} options={nanoBanana3Actions} onSelect={(mode: NanoBanana3Mode) => updateNanoBanana3({ mode })} icon={nb3.mode === 'edit' ? Pencil : Sparkles} compact />
-                      <NanoBanana3Settings options={nb3} referenceCount={config.referenceImages.length} onChange={updateNanoBanana3} />
+                      <NanoBanana3Settings options={nb3} draft={videoUploadDraft} referenceCount={config.referenceImages.length} onChange={updateNanoBanana3} />
                       <ImageCountControl count={config.count} onChange={value => updateConfig('count', value)} />
                     </> : <>
                     <Dropdown label="Action" value={imageOperation} options={IMAGE_OPERATION_OPTIONS} onSelect={updateImageOperation} icon={imageOperation === 'edit' ? Pencil : Sparkles} compact />
@@ -3833,6 +3876,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Use Brainstorm & generate in the open panel, or close Brainstorm to generate your prompt directly.'
                       : uploadingReferenceVideos > 0
                       ? `Uploading ${uploadingReferenceVideos} reference video${uploadingReferenceVideos === 1 ? '' : 's'}...`
+                      : readingReferences ? 'Reading media…'
                       : hasStaleEnhancedPrompt
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError

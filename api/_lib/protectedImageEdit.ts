@@ -1,10 +1,13 @@
 import { decodeRaster as decode, encodeRasterPNG } from './rasterCodec.js';
 import { editRegionPixels, type ImageEditRegion } from '../../src/lib/images/imageEditRegion.js';
-import { imageSha256 } from './imageStorage.js';
+import { imageSha256, isMissingStorageFile } from './imageStorage.js';
 import { buildBinaryEditMaskPixels, buildEditMarkupPixels, compositeEditPixels } from '../../src/lib/images/imageEditPixels.js';
 import { resizePixels } from '../../src/lib/images/resizePixels.js';
 
 const MAX_BYTES = 50 * 1024 * 1024;
+
+/** Storage did not answer; the same source can be read later. */
+export class EditSourceUnavailable extends Error {}
 
 /** Read through the caller's RLS-scoped Storage client, never fetch arbitrary URLs. */
 export const readEditSource = async (db: any, url: string, userId: string) => {
@@ -17,7 +20,8 @@ export const readEditSource = async (db: any, url: string, userId: string) => {
     throw new Error('Edit source must be an image uploaded to your account. Attach it again.');
   }
   const { data, error } = await db.storage.from('media').download(path);
-  if (error || !data || data.size > MAX_BYTES) throw new Error('Edit source could not be read. Attach it again before generating.');
+  if (error && !await isMissingStorageFile(error)) throw new EditSourceUnavailable('Edit source could not be read. Attach it again before generating.');
+  if (!data || data.size > MAX_BYTES) throw new Error('Edit source could not be read. Attach it again before generating.');
   const bytes = Buffer.from(await data.arrayBuffer());
   const decoded = await decode(bytes);
   return { ...decoded, sha256: imageSha256(bytes) };
@@ -28,7 +32,9 @@ export const readEditSource = async (db: any, url: string, userId: string) => {
 export const compositeProtectedEdit = async (
   source: Awaited<ReturnType<typeof readEditSource>>, generated: Buffer, region: ImageEditRegion, allowTierResize = false,
 ) => {
-  const output = await decode(generated);
+  const output = await decode(generated).catch(() => {
+    throw new Error('The returned image could not be opened. The protected edit was not saved; check usage before retrying.');
+  });
   const { width, height } = source.info;
   const differentSize = output.info.width !== width || output.info.height !== height;
   const sameRatio = Math.abs(output.info.width / output.info.height - width / height) / (width / height) <= .01;

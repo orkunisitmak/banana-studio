@@ -10,10 +10,12 @@ export const FolderCard: React.FC<{
   /** Direct media only; subfolders have their own count. */
   mediaCount: number;
   childFolderCount: number;
+  /** Contents are still loading or failed to load, so no count does not mean empty. */
+  isIncomplete?: boolean;
   cost: number;
   /** Set while something that can be dropped here is held over the card. */
   dropLabel?: string;
-}> = ({ name, media, mediaCount, childFolderCount, cost, dropLabel }) => {
+}> = ({ name, media, mediaCount, childFolderCount, isIncomplete, cost, dropLabel }) => {
   const [failedSources, setFailedSources] = useState<Set<string>>(() => new Set());
   const tiles = selectFolderPreviewTiles(media, failedSources);
   const contents = [
@@ -37,7 +39,7 @@ export const FolderCard: React.FC<{
     <div className="pr-folder-text">
       <span title={name} className="pr-title pr-folder-name">{name}</span>
       {dropLabel ? <span className="pr-folder-drop">{dropLabel}</span> : <span className="pr-folder-meta">
-        <span>{contents || 'Empty'}</span>
+        <span>{contents || (isIncomplete ? '\u00a0' : 'Empty')}</span>
         {cost > 0 && <span className="pr-folder-cost">~${cost.toFixed(2)}</span>}
       </span>}
     </div>

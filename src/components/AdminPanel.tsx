@@ -7,6 +7,7 @@ import { AdminUserSummary, VideoQuality, getEvoLinkVideoPricing } from '../types
 import {
   getAdminUsageSummary,
   getAuthorizedEmails,
+  getSession,
   addAuthorizedEmail,
   removeAuthorizedEmail,
   resetUsageLogs,
@@ -56,6 +57,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
   const [resetMessage, setResetMessage] = useState('');
 
   const [authorizedEmails, setAuthorizedEmails] = useState<AuthorizedEmail[]>([]);
+  const [ownEmail, setOwnEmail] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [isAddingEmail, setIsAddingEmail] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -108,8 +110,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
           const summaries = await getAdminUsageSummary(usageRange);
           if (current) setUserSummaries(summaries.sort((a, b) => b.total_cost - a.total_cost));
         } else {
-          const emails = await getAuthorizedEmails();
-          if (current) setAuthorizedEmails(emails);
+          const [emails, session] = await Promise.all([getAuthorizedEmails(), getSession()]);
+          if (current) {
+            setOwnEmail(session?.user.email?.trim().toLowerCase() ?? '');
+            setAuthorizedEmails(emails);
+          }
         }
       } catch (error) {
         if (!current) return;
@@ -127,7 +132,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
   const handleAddEmail = async () => {
     if (isAddingEmail) return;
     const email = newEmail.toLowerCase().trim();
-    if (!email || !email.includes('@')) return;
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+      setAccessError('Enter a valid email address.');
+      return;
+    }
     if (authorizedEmails.some(e => e.email === email)) {
       setAccessError('This email is already authorized.');
       return;
@@ -146,7 +154,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
     }
   };
 
+  // Access rules let only an active admin add emails back, so removing yourself could not be undone here.
+  const isOwnEntry = (entry: AuthorizedEmail) => entry.email.trim().toLowerCase() === ownEmail;
+
   const handleRemoveEmail = async (entry: AuthorizedEmail) => {
+    if (!window.confirm(`Remove access for ${entry.email}? They will no longer be able to open this workspace.`)) return;
     setRemovingId(entry.id);
     setAccessError(null);
     try {
@@ -175,7 +187,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
   if (!isOpen) return null;
 
   const resetLogs = async () => {
-    if (!window.confirm('Delete all app usage logs for every date? Provider billing history will remain available. This cannot be undone.')) return;
+    if (!window.confirm("Delete all app usage logs for every date? This also resets this month's spending for every limit. Provider billing history will remain available. This cannot be undone.")) return;
     setIsResetting(true);
     setResetMessage('');
     try {
@@ -287,7 +299,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
                     {entry.email}{!entry.is_active && <span className="ml-2 inline-block rounded-full bg-amber-400/10 px-2 py-0.5 text-xs text-amber-200">Inactive</span>}
                     <p className="mt-1 text-xs text-[var(--pr-muted)]">Added {new Date(entry.created_at).toLocaleDateString()}</p>
                   </div>
-                  <button type="button" aria-label={`Remove access for ${entry.email}`} title="Remove access" disabled={removingId === entry.id}
+                  <button type="button" aria-label={isOwnEntry(entry) ? `You cannot remove your own access (${entry.email})` : `Remove access for ${entry.email}`}
+                    title={isOwnEntry(entry) ? 'You cannot remove your own access' : 'Remove access'} disabled={isOwnEntry(entry) || removingId === entry.id}
                     onClick={() => handleRemoveEmail(entry)} className={iconButton + ' hover:border-red-300/40 hover:bg-red-500/10 hover:text-red-200'}>
                     {removingId === entry.id ? <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <Trash2 aria-hidden="true" className="size-4" />}
                   </button>
@@ -305,7 +318,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ activeTab, onTabChange, 
                 <ChevronDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-[var(--pr-muted)] group-open/reset:rotate-180" />
               </summary>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-300/20 bg-red-500/5 p-3 sm:p-4">
-                <p className="min-w-0 flex-[1_1_20rem] text-sm leading-relaxed text-[var(--pr-muted)]">Clear all app usage logs across all dates. Provider billing history is kept.</p>
+                <p className="min-w-0 flex-[1_1_20rem] text-sm leading-relaxed text-[var(--pr-muted)]">Clear all app usage logs across all dates. This also resets this month's spending for every limit. Provider billing history is kept.</p>
                 <button type="button" disabled={isResetting} onClick={resetLogs} className="min-h-11 rounded-full border border-red-300/40 bg-red-500/10 px-4 text-sm font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-50">{isResetting ? 'Resetting…' : 'Reset all usage logs'}</button>
                 {resetMessage && <p role="status" className="w-full text-sm">{resetMessage}</p>}
               </div>

@@ -8,6 +8,19 @@ const referenceTag = (ref: ReferenceImage) => {
   return person == null ? getStableImageTag(ref.id) : getPersonTag(person);
 };
 
+// In "make this image 9:16", 9 is an aspect ratio, not reference 9.
+// Apply the same boundary to list/range members so they cannot eat a size.
+const LISTED_NUMBER = String.raw`\d+\b(?![\t ]*[:x×][\t ]*\d)`;
+const LIST_SEPARATOR = String.raw`\s*(?:,\s*(?:and|or)\b|[,/&]|and|or|to|through|[–-])\s*`;
+// After a singular "image 1", a bare number is often a count or a measure
+// ("image 1, 3 people", "2-3 kişi", "to 50%", "2,5 metre"). It continues the list only
+// when no noun, decimal or percent sign follows it; a comma starts a decimal only before a
+// unit, so "image 1,2,3" stays a list. Plural "images 1, 2 and 3" is always a list.
+const UNIT = String.raw`[\t ]*(?:%|(?:m|cm|mm|km|px|kg|g|s|sn|sec|dk|min|ft|x|inch(?:es)?|feet|times|metre\p{L}*|meters?|saniye\p{L}*|seconds?|dakika\p{L}*|minutes?|saat\p{L}*|hours?|kat\p{L}*|derece\p{L}*|degrees?)(?!\p{L}))`;
+const AFTER_LIST = String.raw`(?:and|or|to|into|onto|in|on|with|as|at|by|from|for|through|together|side|is|are|was|were|have|has|had|can|will|would|should|must|need|both|look|looks|show|share|use|using|match|matches|like|but|then|so|while|only|combined|merged|blended|respectively|separately|ve|veya|ile|da|de|kullan\p{L}*|birlikte|beraber|birleş\p{L}*|karıştır\p{L}*|arası\p{L}*|gibi|için|aynı|olsun|olarak|göre|benz\p{L}*|ekle\p{L}*)(?!\p{L})`;
+const NOT_COUNTED = String.raw`(?!(?:[\t ]*(?:[–-]|to|through)[\t ]*\d+)?(?:\.\d|,\d+${UNIT}|[\t ]*%|(?:[\t ]+|-)(?!${AFTER_LIST})\p{L}))`;
+const IMAGE_LIST = new RegExp(String.raw`@REFERENCE\[[^\]\n]*\]|\bimages\s*${LISTED_NUMBER}(?:${LIST_SEPARATOR}(?:images?\s*)?${LISTED_NUMBER})*|\bimage\s*${LISTED_NUMBER}(?:${LIST_SEPARATOR}(?:images?\s*${LISTED_NUMBER}|${LISTED_NUMBER}${NOT_COUNTED}))*`, 'giu');
+
 /** Convert a generated/saved prompt using its ORIGINAL input snapshot, once.
  * Never run this against a changed photo list to guess old image numbers. */
 export const prepareEditableImagePrompt = (prompt: string, references: ReferenceImage[]): string => {
@@ -23,8 +36,6 @@ export const prepareEditableImagePrompt = (prompt: string, references: Reference
     return ids.length && ids[0] != null && ids.every(id => id === ids[0]) ? getPersonTag(ids[0]) : match;
   });
   editable = bindImageReferences(editable, references, referenceTag);
-  // In "make this image 9:16", 9 is an aspect ratio, not reference 9.
-  // Apply the same boundary to list/range members so they cannot eat a size.
   // A list may use an Oxford comma ("1, 2, and 3"), "or", and "to"/"through"/dash
   // ranges anywhere in it. Each range expands on its own, each gap keeps its
   // conjunction, and a bare comma takes the next explicit "and"/"or" in the series.
@@ -53,7 +64,7 @@ export const prepareEditableImagePrompt = (prompt: string, references: Reference
     return result;
   };
   editable = mapUnquotedPrompt(editable, text => text.replace(
-    /@REFERENCE\[[^\]\n]*\]|\bimages?\s*\d+\b(?![\t ]*[:x×][\t ]*\d)(?:\s*(?:,\s*(?:and|or)\b|[,/&]|and|or|to|through|[–-])\s*(?:images?\s*)?\d+\b(?![\t ]*[:x×][\t ]*\d))*/gi,
+    IMAGE_LIST,
     (mention: string) => {
       if (mention[0] === '@') return mention; // Stable tokens are case-insensitive; IDs are not.
       // "from image 2 to image 1" names a donor and destination, not a

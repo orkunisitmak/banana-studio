@@ -4,6 +4,7 @@ import { buildBrainstormWardrobeGuidance, buildConceptWardrobeGuidance, complete
 import { applyYouTubeCameraGaze, preserveYouTubeCameraGaze, stripYouTubeCameraGaze } from '../lib/youtube/youtubeCameraGaze';
 import { buildEditableReferenceGuidance, prepareEditableImagePrompt } from '../lib/references/dynamicReferences';
 import { getPersonId, getPersonGroups, buildPersonIdentityContract, buildPersonSeparationRule, normalizeReferencePrompt } from '../lib/references/personReferences';
+import { positionStableImageReferences } from '../lib/references/referenceTokens';
 import { GeneratedMedia, GenerationConfig, ReferenceImage, ReferenceVideo, ReferenceAudio, BrainstormCategory, BrainstormIdea, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getActiveImageModel, ImageModelId, VideoAspectRatio, VideoModelId, VideoOperation, VideoQuality } from "../types";
 import { getGeminiClient, getOpenAITextClient, Modality, ThinkingLevel, type TextTaskOptions } from "./geminiClient";
 import { createTaskDeadline, waitForTask } from '../lib/shared/asyncTask';
@@ -120,20 +121,20 @@ const fetchAsBase64 = async (img: ReferenceImage, signal?: AbortSignal): Promise
 };
 
 /**
- * Returns base64 for a reference image, downscaled and re-encoded as JPEG so
- * the combined payload stays under Vercel's 4.5 MB serverless function body
- * limit even when several references are bundled into a single request. The
- * mime type for every successful return is always `image/jpeg`, which is why
- * the call sites below hard-code that string instead of using `img.mimeType`.
+ * Returns a reference image as inline data, downscaled and re-encoded so the
+ * combined payload stays under Vercel's 4.5 MB serverless function body limit
+ * even when several references are bundled into a single request. The MIME type
+ * describes the returned bytes and can differ from `img.mimeType`. `data` is
+ * empty when the image could not be read.
  */
-const resolveReferenceImageData = async (img: ReferenceImage, signal?: AbortSignal): Promise<string> => {
-  const task = createTaskDeadline(20_000, signal, 'Referans görsel hazırlanamadı. Bağlantıyı kontrol edip referansı yeniden ekle.');
+const resolveReferenceImageData = async (img: ReferenceImage, signal?: AbortSignal): Promise<{ data: string; mimeType: string }> => {
+  const mimeType = img.mimeType || 'image/jpeg';
+  const task = createTaskDeadline(20_000, signal, 'A reference image could not be prepared. Check your connection and attach it again.');
   try {
     task.signal.throwIfAborted();
     const raw = await waitForTask(fetchAsBase64(img, task.signal), task.signal);
-    if (!raw) return '';
-    const compressed = await waitForTask(compressBase64Image(raw, img.mimeType || 'image/jpeg'), task.signal);
-    return compressed.data;
+    if (!raw) return { data: '', mimeType };
+    return await waitForTask(compressBase64Image(raw, mimeType), task.signal);
   } finally { task.dispose(); }
 };
 
@@ -282,10 +283,10 @@ const runImagePromptTask = async (
   if (roleChecks) parts.push({ text: roleChecks });
   const inputs = getSunburstReferences(references);
   for (const [index, ref] of inputs.entries()) {
-    const data = await resolveReferenceImageData(ref, options.signal);
+    const inlineData = await resolveReferenceImageData(ref, options.signal);
     // Silently skipping one input would shift the numbered reference contract.
-    if (!data) throw new Error(`Referans görsel ${index + 1} okunamadı. Yeniden ekleyip tekrar dene.`);
-    parts.push({ text: describeSunburstReference(ref, index) }, { inlineData: { data, mimeType: 'image/jpeg' } });
+    if (!inlineData.data) throw new Error(`Reference image ${index + 1} could not be read. Attach it again and retry.`);
+    parts.push({ text: describeSunburstReference(ref, index) }, { inlineData });
   }
   parts.push({ text: `${customInstructions ? `USER CREATIVE DIRECTION:\n${prepareTextStagePrompt(customInstructions, references)}\n\n` : ''}USER BRIEF:\n${prepareTextStagePrompt(prompt, references) || 'Use the attached visual concept and the selected reference roles.'}` });
   if (task === 'brainstorm' && settings.brainstormNoText) parts.push({ text: buildBrainstormTextInstruction(true) });
@@ -322,9 +323,9 @@ export const enhancePrompt = async (
   const conceptWardrobe = !localEdit ? buildConceptWardrobeGuidance(prompt) : '';
 
   for (const [index, img] of referenceImages.entries()) {
-    const base64Data = await resolveReferenceImageData(img);
-    if (!base64Data) throw new Error(`Referans ${index + 1} okunamadı; kişi eşleşmesini korumak için işlem durduruldu.`);
-    parts.push({ text: describeSunburstReference(img, index) }, { inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(img, options.signal);
+    if (!inlineData.data) throw new Error(`Reference ${index + 1} could not be read. The request was stopped to keep people matched to their photos.`);
+    parts.push({ text: describeSunburstReference(img, index) }, { inlineData });
   }
 
   let imageContext = buildPersonIdentityContract(referenceImages) + '\n' + buildEditableReferenceGuidance(referenceImages);
@@ -421,9 +422,9 @@ const runMuseVideo2PromptTask = async (
   options.onStage?.('preparing');
   const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [];
   for (const [index, image] of config.referenceImages.entries()) {
-    const data = await resolveReferenceImageData(image, options.signal);
-    if (!data) throw new Error(`Muse Video 2: could not read ${guide.imageLabels[index]}. Reattach the image and try again.`);
-    parts.push({ text: guide.imageLabels[index] }, { inlineData: { data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(image, options.signal);
+    if (!inlineData.data) throw new Error(`Muse Video 2: could not read ${guide.imageLabels[index]}. Reattach the image and try again.`);
+    parts.push({ text: guide.imageLabels[index] }, { inlineData });
   }
   parts.push({ text: guide.instructions });
   const prompt = config.prompt.trim() ? config.prompt : '[Muse Video 2 brainstorm]';
@@ -504,7 +505,7 @@ export const enhanceVideoPrompt = async (
   }
   const h3 = evoMode ? { mode: evoMode } : videoModel === 'minimax-h3' ? h3Context || { mode: resolveH3MaxMode('auto', { images: referenceImages.length, videos: referenceVideos.length, audios: referenceAudios.length }) } : undefined;
   if (h3 && !h3MaxAcceptsPrompt(h3.mode)) {
-    throw new Error('Bu H3 Max modu prompt kabul etmiyor. Görsel, video ve ses girdileri doğrudan kullanılır; prompt geliştirme gerekmiyor.');
+    throw new Error('This H3 Max mode does not take a prompt. It uses the attached images, videos and audio directly, so there is nothing to enhance.');
   }
   const seedanceProvider = isSeedanceModel(videoModel) ? await selectProvider(videoModel, taskOptions.signal) : undefined;
   const falSeedance = seedanceProvider === 'fal';
@@ -532,9 +533,9 @@ export const enhanceVideoPrompt = async (
       const label = mode === 'image_to_video'
         ? ((magi2Mode ? index === 0 : image.isFirstFrame) ? 'First frame' : 'Last frame')
         : omniMode === 'reference_to_video' ? `<IMAGE_REF_${index}>` : `Image ${index + 1}`;
-      const data = await resolveReferenceImageData(image, options.signal);
-      if (!data) throw new Error(`${name}: could not read ${label}.`);
-      parts.push({ text: label }, { inlineData: { data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(image, options.signal);
+      if (!inlineData.data) throw new Error(`${name}: could not read ${label}.`);
+      parts.push({ text: label }, { inlineData });
     }
     const normalize = (value: string) => magi2Mode ? getMagi2Prompt({ ...assets, magi2Mode, prompt: value }) : normalizeOmniPrompt(value, omniMode!, images);
     let guide: string;
@@ -573,9 +574,9 @@ User draft: ${normalize(prompt)}` });
         ]
       : referenceImages.map((image, index) => ({ label: `Image ${index + 1}`, image }));
     for (const { label, image } of labeledImages) {
-      const data = await resolveReferenceImageData(image, options.signal);
-      if (!data) throw new Error(`Happy Wan: could not read ${label}.`);
-      parts.push({ text: `=== ${label} ===` }, { inlineData: { data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(image, options.signal);
+      if (!inlineData.data) throw new Error(`Happy Wan: could not read ${label}.`);
+      parts.push({ text: `=== ${label} ===` }, { inlineData });
     }
     const sourceContext = referenceVideos.map((video, index) => ({
       video: index + 1, duration: video.duration, description: video.previousPrompt || undefined,
@@ -615,9 +616,9 @@ User draft: ${normalize(prompt)}` });
     const references = { images: referenceImages, videos: referenceVideos, audios: referenceAudios };
     const images = evoMode ? referenceImages.map((image, index) => ({ image, label: evoMode === 'image_to_video' ? (index === 0 ? 'First frame' : 'Last frame') : `Image ${index + 1}` })) : getH3MaxPromptImages(h3, referenceImages);
     for (const { label, image } of images) {
-      const data = await resolveReferenceImageData(image, options.signal);
-      if (!data) throw new Error(`H3 Max ${label} görseli okunamadı; prompt eksik referansla oluşturulmadı.`);
-      parts.push({ text: `=== ${label} ===` }, { inlineData: { data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(image, options.signal);
+      if (!inlineData.data) throw new Error(`H3 Max: could not read ${label}. The prompt was not written without it.`);
+      parts.push({ text: `=== ${label} ===` }, { inlineData });
     }
     const sourceContext = referenceVideos.map((video, index) => ({
       position: index + 1, duration: video.duration, description: video.previousPrompt || undefined,
@@ -637,11 +638,13 @@ User draft: ${normalize(prompt)}` });
     const enhanced = normalize(response.text || prompt);
     if (evoMode && exceedsCharacterLimit(enhanced, EVO_H3_CAPABILITIES.maxPromptLength)) throw new Error('The enhanced EvoLink H3 Max prompt exceeds 7000 characters.');
     if (h3.mode === 'recast' && enhanced.length > 2000) {
-      throw new Error('H3 Max için geliştirilen prompt 2000 karakteri aşıyor. Taslağı kısaltıp yeniden dene.');
+      throw new Error('The enhanced H3 Max prompt exceeds 2000 characters. Shorten the draft and try again.');
     }
     return enhanced;
   }
 
+  // A draft written in Image mode mentions images by stable ID; the labels below use editor positions.
+  prompt = positionStableImageReferences(prompt, referenceImages);
   const mainPersonImgs = referenceImages.filter(img => getPersonId(img) === 1 && !img.isFirstFrame && !img.isLastFrame);
   const secondPersonImgs = referenceImages.filter(img => getPersonId(img) === 2 && !img.isFirstFrame && !img.isLastFrame);
   const styleImgs = referenceImages.filter(img => getPersonId(img) == null && !img.isFirstFrame && !img.isLastFrame);
@@ -671,9 +674,9 @@ User draft: ${normalize(prompt)}` });
   if (mainPersonImgs.length > 0) {
     parts.push({ text: `=== @MAIN_PERSON (${mainPersonImgs.length} photo(s) of the first/main character) ===` });
     for (const img of mainPersonImgs) {
-      const base64Data = await resolveReferenceImageData(img);
-      if (!base64Data) throw new Error('Ana kişi referansı okunamadı; kişi eşleşmesini korumak için işlem durduruldu.');
-      parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(img, options.signal);
+      if (!inlineData.data) throw new Error('A photo of the main person could not be read. The request was stopped to keep people matched to their photos.');
+      parts.push({ inlineData });
     }
   }
 
@@ -681,9 +684,9 @@ User draft: ${normalize(prompt)}` });
   if (secondPersonImgs.length > 0) {
     parts.push({ text: `=== @SECOND_PERSON (${secondPersonImgs.length} photo(s) of the second character) ===` });
     for (const img of secondPersonImgs) {
-      const base64Data = await resolveReferenceImageData(img);
-      if (!base64Data) throw new Error('İkinci kişi referansı okunamadı; kişi eşleşmesini korumak için işlem durduruldu.');
-      parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(img, options.signal);
+      if (!inlineData.data) throw new Error('A photo of the second person could not be read. The request was stopped to keep people matched to their photos.');
+      parts.push({ inlineData });
     }
   }
 
@@ -691,9 +694,9 @@ User draft: ${normalize(prompt)}` });
   for (const group of additionalPeople) {
     parts.push({ text: `=== ${group.tag} (${group.images.length} photos of the SAME SINGLE person; label ${JSON.stringify(group.label)}) ===` });
     for (const img of group.images) {
-      const base64Data = await resolveReferenceImageData(img);
-      if (!base64Data) throw new Error('Kişi referansı okunamadı.');
-      parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(img, options.signal);
+      if (!inlineData.data) throw new Error(`A photo of ${group.label} could not be read. The request was stopped to keep people matched to their photos.`);
+      parts.push({ inlineData });
     }
   }
 
@@ -703,23 +706,23 @@ User draft: ${normalize(prompt)}` });
     const img = referenceImages[i];
     if (img.isFirstFrame || img.isLastFrame || getPersonId(img) != null) continue;
     parts.push({ text: `=== @REF_IMAGE_${i + 1} ===` });
-    const base64Data = await resolveReferenceImageData(img);
-    if (!base64Data) throw new Error(`Referans görsel ${i + 1} okunamadı; video promptu eksik kimlikle oluşturulmadı.`);
-    parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(img, options.signal);
+    if (!inlineData.data) throw new Error(`Reference image ${i + 1} could not be read. The video prompt was not written without it.`);
+    parts.push({ inlineData });
   }
 
   if (firstFrame) {
     parts.push({ text: "=== FIRST FRAME (video starts with this image) ===" });
-    const base64Data = await resolveReferenceImageData(firstFrame);
-    if (!base64Data) throw new Error('İlk kare referansı okunamadı; video promptu eksik kareyle oluşturulmadı.');
-    parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(firstFrame, options.signal);
+    if (!inlineData.data) throw new Error('The first frame could not be read. The video prompt was not written without it.');
+    parts.push({ inlineData });
   }
 
   if (lastFrame) {
     parts.push({ text: "=== LAST FRAME (video ends with this image) ===" });
-    const base64Data = await resolveReferenceImageData(lastFrame);
-    if (!base64Data) throw new Error('Son kare referansı okunamadı; video promptu eksik kareyle oluşturulmadı.');
-    parts.push({ inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(lastFrame, options.signal);
+    if (!inlineData.data) throw new Error('The last frame could not be read. The video prompt was not written without it.');
+    parts.push({ inlineData });
   }
 
   let imageContext = additionalPeople.map(group => `\n${group.tag}: ${group.images.length} photos of the SAME person, separate from every other group. Use ${group.tag} verbatim whenever this person is requested. Never expand this tag to individual photos or treat these photos as different people.`).join('');
@@ -929,9 +932,9 @@ export const generatePromptVariation = async (
   // All input roles matter, including an episode cover without any cast photos.
   if (referenceImages.length > 0) {
     for (const [index, img] of referenceImages.entries()) {
-      const base64Data = await resolveReferenceImageData(img);
-      if (!base64Data) throw new Error(`Referans ${index + 1} okunamadı; kişi eşleşmesini korumak için işlem durduruldu.`);
-      parts.push({ text: describeSunburstReference(img, index) }, { inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(img, options.signal);
+      if (!inlineData.data) throw new Error(`Reference ${index + 1} could not be read. The request was stopped to keep people matched to their photos.`);
+      parts.push({ text: describeSunburstReference(img, index) }, { inlineData });
     }
   }
 
@@ -1001,9 +1004,9 @@ const generateSingleImageContent = async (
     const refs = config.referenceImages || [];
     parts.push({ text: [normalizeReferencePrompt(prompt, refs), buildPersonIdentityContract(refs), buildYouTubeEditorialRule(prompt, refs, config), buildYouTubeWardrobeRule(prompt, refs, config), buildPersonSeparationRule(refs)].filter(Boolean).join('\n\n') });
     for (const [index, img] of refs.entries()) {
-      const base64Data = await resolveReferenceImageData(img);
-      if (!base64Data) throw new Error(`Referans ${index + 1} okunamadı.`);
-      parts.push({ text: describeSunburstReference(img, index) }, { inlineData: { data: base64Data, mimeType: img.mimeType || 'image/jpeg' } });
+      const inlineData = await resolveReferenceImageData(img);
+      if (!inlineData.data) throw new Error(`Reference ${index + 1} could not be read.`);
+      parts.push({ text: describeSunburstReference(img, index) }, { inlineData });
     }
 
     let response;
@@ -1223,7 +1226,7 @@ export const brainstormIdeas = async (
   userBrief?: string, customInstructions?: string, ideaCount: number = 5,
   settings?: ImagePromptSettings, options: TextTaskOptions = {},
 ): Promise<BrainstormIdea[]> => {
-  const task = createTaskDeadline(330_000, options.signal, 'Brainstorm zaman sınırını aştı. İstek otomatik olarak tekrarlanmadı.');
+  const task = createTaskDeadline(330_000, options.signal, 'Brainstorm took too long. The request was not repeated automatically.');
   try {
     task.signal.throwIfAborted();
     options.onStage?.('preparing');
@@ -1278,9 +1281,9 @@ const brainstormIdeasInternal = async (
   const styleReferenceImages = referenceImages.filter(img => getPersonId(img) == null && !img.isDraftImage && !img.isVideoContext);
   
   for (const [index, img] of referenceImages.entries()) {
-    const base64Data = await resolveReferenceImageData(img, options.signal);
-    if (!base64Data) throw new Error(`Referans ${index + 1} okunamadı; kişi eşleşmesini korumak için işlem durduruldu.`);
-    parts.push({ text: describeSunburstReference(img, index) }, { inlineData: { data: base64Data, mimeType: 'image/jpeg' } });
+    const inlineData = await resolveReferenceImageData(img, options.signal);
+    if (!inlineData.data) throw new Error(`Reference ${index + 1} could not be read. The request was stopped to keep people matched to their photos.`);
+    parts.push({ text: describeSunburstReference(img, index) }, { inlineData });
   }
 
   if (userBrief) userBrief = prepareTextStagePrompt(userBrief, referenceImages);
@@ -1385,7 +1388,7 @@ For EVERY idea with a person from a reference image:
 - You MUST describe SPECIFIC NEW CLOTHING (e.g., "wearing a tailored charcoal blazer over a white v-neck tee" NOT "in their outfit")
 - The clothing MUST be DIFFERENT from what they wear in the reference
 - NEVER say "same clothes", "similar outfit", or leave clothing unspecified
-- Each of the 5 ideas should have DIFFERENT clothing descriptions
+- Each of the ${normalizedIdeaCount} ideas should have DIFFERENT clothing descriptions
 ` : ''}
 ${draftImages.length > 0 ? `
 ⚠️ FINAL REMINDER - DRAFT IMAGE${userBrief && userBrief.trim() ? ' + TEXT INSTRUCTIONS' : ''}:

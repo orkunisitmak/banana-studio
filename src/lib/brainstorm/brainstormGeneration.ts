@@ -15,11 +15,11 @@ export type BrainstormGenerationMode = 'all' | 'sample_first';
 /** A native multi-output request cannot pause after its first output. */
 export const getBrainstormSampleError = (settings: Pick<GenerationConfig, 'imageModel' | 'seedreamOptions' | 'nanoBanana3Options'>): string | null => {
   if (settings.imageModel === NANO_BANANA_3_MODEL && getNanoBanana3OutputCountBounds(settings.nanoBanana3Options).max > 1) {
-    return 'Önce 1 görsel için Nano Banana 3 tek görsel üretmeli. Çoklu görsel veya katman çıktısı için Hepsini üret seçeneğini kullan.';
+    return '“1 image first” needs Nano Banana 3 to make a single image. Choose “Generate all” for several images or layers.';
   }
   const options = { ...DEFAULT_SEEDREAM_OPTIONS, ...settings.seedreamOptions };
   return settings.imageModel === SEEDREAM_MODEL && (options.mode === 'layerize' || options.numImages !== 1)
-    ? 'Önce 1 görsel için Seedream tek görsel üretmeli. Çoklu görsel veya katman çıktısı için Hepsini üret seçeneğini kullan.' : null;
+    ? '“1 image first” needs Seedream to make a single image. Choose “Generate all” for several images or layers.' : null;
 };
 export interface BrainstormBatchState {
   id: string;
@@ -63,13 +63,13 @@ export const createBrainstormBatch = (request: BrainstormGenerationRequest, fold
   const settings: GenerationConfig = resolveImageDraft(structuredClone({ ...request.settings, mode: 'image', imagePromptCategory: request.category, originalPrompt: undefined, promptPreparation: undefined }), true);
   const { ideaCount, textModel, reasoningEffort, thinkingLevel } = request;
   const generationMode = request.generationMode || 'all';
-  if (generationMode !== 'all' && generationMode !== 'sample_first') throw new Error('Geçerli bir Brainstorm üretim yöntemi seç.');
+  if (generationMode !== 'all' && generationMode !== 'sample_first') throw new Error('Choose how Brainstorm should generate.');
   const staged = generationMode === 'sample_first';
   const sampleError = staged && getBrainstormSampleError(settings);
   if (sampleError) throw new Error(sampleError);
   settings.imageProvider = request.imageProvider || settings.imageProvider;
   if (staged && (!settings.imageProvider || !MODEL_ROUTES[settings.imageModel]?.includes(settings.imageProvider))) {
-    throw new Error('Önce kullanılabilir bir görsel sağlayıcısı seç.');
+    throw new Error('Choose an available image provider first.');
   }
   if (!Number.isInteger(ideaCount) || ideaCount < 1 || ideaCount > 20) {
     throw new Error('Choose 1–20 ideas.');
@@ -187,7 +187,7 @@ export const createBrainstormBatch = (request: BrainstormGenerationRequest, fold
       if (cancelled && !submitted && !failed) {
         failed = initialPlaceholders.length;
         deps.patch(initialPlaceholders.map(item => item.id), { isLoading: false, status: 'failed', imageStage: undefined,
-          brainstormBatchId: undefined, error: 'Taslak değişti veya Brainstorm durduruldu. Görsel üretimi başlatılmadı.' });
+          brainstormBatchId: undefined, error: 'The draft changed or Brainstorm was stopped. No image was generated.' });
         settle();
       }
       phase = cancelled ? 'stopped' : failed ? 'failed' : 'completed';

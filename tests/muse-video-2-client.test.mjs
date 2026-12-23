@@ -127,6 +127,7 @@ for (const { mode, config, prompt, media, usd } of cases) {
     assert.equal(request.url, path);
     assert.equal(request.method, 'POST');
     assert.equal(request.headers.Authorization, 'Bearer synthetic');
+    assert.equal(request.headers['X-Usage-Recorded-By'], 'server', 'otherwise the server leaves this usage to an old tab');
     assert.deepEqual(request.body, {
       videoModel: model, mode, generationId: 'card', prompt, resolution: '720p',
       duration: input.videoDuration, aspectRatio: input.videoAspectRatio, ...media,

@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { pickTones } from '../lib/images/imageTones';
+import { useSteadyLink } from './useSteadyLink';
 
 const SAMPLE_SIZE = 48;
 
 /** The media's own colors. Stays a plain divider when the file cannot be read. */
 export const MediaTones: React.FC<{ src?: string }> = ({ src }) => {
   const [tones, setTones] = useState<string[]>([]);
+  const link = useSteadyLink(src || '');
   useEffect(() => {
     setTones([]);
-    if (!src) return;
+    if (!link.url) return;
     const image = new Image();
     image.crossOrigin = 'anonymous';
     image.onload = () => {
@@ -20,9 +22,10 @@ export const MediaTones: React.FC<{ src?: string }> = ({ src }) => {
       context.drawImage(image, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
       setTones(pickTones(context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE).data));
     };
-    image.src = src;
-    return () => { image.onload = null; };
-  }, [src]);
+    image.onerror = link.replaceFailed;
+    image.src = link.url;
+    return () => { image.onload = image.onerror = null; };
+  }, [link.url]);
   return <div className="pr-detail-tones" aria-hidden="true">
     {tones.map(color => <span key={color} style={{ backgroundColor: color }} />)}
   </div>;

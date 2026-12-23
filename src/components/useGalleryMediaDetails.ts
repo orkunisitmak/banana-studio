@@ -13,6 +13,8 @@ export const useGalleryMediaDetails = (
 ) => {
   const [loaded, setLoaded] = useState<LoadedDetail | null>(null);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const current = images.find(image => image.id === selectedId);
   const ownerKey = ownerId ? `admin:${ownerId}` : `self:${accountId || ''}`;
   const key = selectedId ? JSON.stringify([ownerKey, selectedId]) : null;
@@ -28,14 +30,20 @@ export const useGalleryMediaDetails = (
       return;
     }
     setLoadingKey(key);
+    // A retry keeps its message, and the focused button in it, until the answer arrives.
+    setFailedKey(failed => failed === key ? failed : null);
     getImageById(selectedId, ownerId)
-      .then(media => { if (active && media?.id === selectedId) setLoaded({ key, media, indexed }); })
-      .catch(() => {})
+      .then(media => {
+        if (!active) return;
+        if (media?.id === selectedId) setLoaded({ key, media, indexed });
+        else setFailedKey(key);
+      })
+      .catch(() => { if (active) setFailedKey(key); })
       .finally(() => { if (active) setLoadingKey(null); });
     return () => { active = false; };
     // Object identity changes on every progress poll. Only selection, owner,
-    // and this record becoming ready can start another hydration request.
-  }, [selectedId, key, ownerId, current?.isLoading, current?.status]);
+    // this record becoming ready and a retry can start another hydration request.
+  }, [selectedId, key, ownerId, current?.isLoading, current?.status, attempt]);
 
   let selectedMedia: GeneratedMedia | null = loaded?.key === key ? loaded.media : current || null;
   if (selectedMedia && current && loaded?.key === key) {
@@ -52,5 +60,9 @@ export const useGalleryMediaDetails = (
       }
     }
   }
-  return { selectedMedia, loadingDetails: Boolean(key && loadingKey === key) };
+  return {
+    selectedMedia, loadingDetails: Boolean(key && loadingKey === key),
+    detailsUnavailable: Boolean(key && failedKey === key && loaded?.key !== key),
+    retryDetails: () => setAttempt(value => value + 1),
+  };
 };

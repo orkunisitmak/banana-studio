@@ -173,6 +173,7 @@ test('a YouTube brief that finishes behind an open item applies the draft and op
   view.openItem(false);
   view.render();
   assert.ok(view.node(n => n.props['data-brainstorm-panel']), 'Brainstorm opens on return');
+  assert.equal(view.expanded, true, 'the folded box has no button for the panel to stand beside');
 });
 
 test('a new prompt load drops a Brainstorm opening deferred behind an item', () => {

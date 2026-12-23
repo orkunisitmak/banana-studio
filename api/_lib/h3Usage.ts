@@ -3,6 +3,7 @@ import type { GenerationConfig } from '../../src/types.js';
 import { H3_MAX_ENDPOINTS, normalizeH3MaxMode, type H3MaxMode } from '../../src/lib/video/h3Max.js';
 import { estimateH3MaxCost } from '../../src/lib/video/h3MaxPricing.js';
 import { fetchFalRequestCosts } from './falBillingCosts.js';
+import { updateVideo } from './videoClaim.js';
 
 const DAY = 86_400_000;
 const MODES = new Map(Object.entries(H3_MAX_ENDPOINTS).map(([mode, endpoint]) => [endpoint, mode as H3MaxMode]));
@@ -53,25 +54,10 @@ const estimateFor = (row: any, mode: H3MaxMode): number | undefined => {
   } catch { return undefined; }
 };
 
-/** A metadata compare-and-swap preserves unrelated prompt, gallery and save
- * updates. A concurrent edit is retried against its current saved contents. */
 const mergeGenerationMetadata = async (db: any, row: any, patch: Record<string, unknown>): Promise<boolean> => {
-  let current = row;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const snapshot = current.metadata;
-    let update = db.from('generations').update({ metadata: { ...metadataObject(snapshot), ...patch } })
-      .eq('id', row.id).eq('user_id', row.user_id).eq('type', 'video');
-    if (current.task_id) update = update.eq('task_id', current.task_id);
-    update = snapshot == null ? update.is('metadata', null) : update.eq('metadata', JSON.stringify(snapshot));
-    const result = await update.select('id').maybeSingle();
-    if (result.error) throw new Error('Saved H3 billing details could not be updated.');
-    if (result.data) return true;
-    const fresh = await db.from('generations').select('id,user_id,type,task_id,metadata').eq('id', row.id).eq('user_id', row.user_id).maybeSingle();
-    if (fresh.error) throw new Error('Saved H3 billing details could not be read.');
-    if (!fresh.data || fresh.data.type !== 'video' || (row.task_id && fresh.data.task_id !== row.task_id)) return false;
-    current = fresh.data;
-  }
-  return false;
+  const { saved, error } = await updateVideo(db, row.user_id, row.id, {}, patch, fresh => !row.task_id || fresh.task_id === row.task_id);
+  if (error) throw new Error('Saved H3 billing details could not be updated.');
+  return !!saved;
 };
 
 export interface H3UsageAdmission {
@@ -89,23 +75,27 @@ export const recordH3Usage = async (db: any, input: H3UsageAdmission): Promise<{
     if (task.error || !task.data || task.data.user_id !== input.userId) return { usageLogId, recorded: false };
     let row: any;
     if (input.generationId) {
-      const saved = await db.from('generations').select('id,user_id,type,task_id,metadata,prompt,resolution,reference_images,created_at')
+      const saved = await db.from('generations').select('id,user_id,type,status,task_id,metadata,prompt,resolution,reference_images,created_at')
         .eq('id', input.generationId).eq('user_id', input.userId).eq('type', 'video').maybeSingle();
-      if (saved.error) throw new Error('Saved H3 generation could not be read.');
       if (saved.data && (!saved.data.task_id || saved.data.task_id === input.taskId)) row = saved.data;
     }
-    // Persist the exact association even if a transient usage insert fails.
-    // A later admin refresh can then repair only this new server-owned record.
-    if (row) await mergeGenerationMetadata(db, row, {
-      videoUsageLogId: usageLogId, h3UsageVersion: 1, h3UsageSignature: admissionSignature(row, input.taskId, input.mode),
-    });
     const cost = nonnegative(input.estimatedCostUsd) ?? (row ? estimateFor(row, input.mode) : undefined);
-    const result = await db.from('usage_logs').upsert({
-      id: usageLogId, user_id: input.userId, action: 'video_generate', model: usageModel(input.mode),
-      prompt: String(input.prompt || '').slice(0, 500), image_count: 1, estimated_cost: cost ?? null,
-      ...(task.data.created_at ? { created_at: task.data.created_at } : {}),
-    }, { onConflict: 'id', ignoreDuplicates: true });
-    return { usageLogId, recorded: !result.error };
+    let recorded = false;
+    try {
+      const result = await db.from('usage_logs').upsert({
+        id: usageLogId, user_id: input.userId, action: 'video_generate', model: usageModel(input.mode),
+        prompt: String(input.prompt || '').slice(0, 500), image_count: 1, estimated_cost: cost ?? null,
+        ...(task.data.created_at ? { created_at: task.data.created_at } : {}),
+      }, { onConflict: 'id', ignoreDuplicates: true });
+      recorded = !result.error;
+    } finally {
+      // Persist the exact association even if a transient usage insert fails.
+      // A later admin refresh can then repair only this new server-owned record.
+      if (row) await mergeGenerationMetadata(db, row, {
+        videoUsageLogId: usageLogId, h3UsageVersion: 1, h3UsageSignature: admissionSignature(row, input.taskId, input.mode),
+      }).catch(() => console.warn('H3 billing could not be linked to its saved video', input.taskId));
+    }
+    return { usageLogId, recorded };
   } catch {
     // The provider has already accepted the task. A billing-write outage must
     // not masquerade as a failed generation or trigger another paid request.

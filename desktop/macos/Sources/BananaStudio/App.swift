@@ -14,6 +14,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     private let placement = WindowPlacementStore(url: WorkspaceProcess.dataDirectory.appendingPathComponent("window-placement.json"))
     private var normalWindowFrame: NSRect?
     private var fullscreenTransition = false
+    private var downloads: [WKDownload: PendingDownload] = [:]
 
     static func main() {
         if CommandLine.arguments.contains("--raster-codec") { exit(RasterCodec.run()) }
@@ -40,6 +41,7 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             self.webView.load(request)
         }
         workspace.failed = { [weak self] in self?.showFailure() }
+        workspace.keysUnreadable = { [weak self] in self?.showUnreadableKeys() }
         do { try workspace.start() } catch { workspace.stop(); showFailure() }
         if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String != nil, Bundle.main.object(forInfoDictionaryKey: "BananaDevelopmentBuild") as? Bool != true {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -75,30 +77,55 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
     @objc func showKeys() {
         let dialog = ProviderKeyDialog(availableSize: window.frame.size) { (try? KeyVault.read($0)) != nil }
+        var removed: [ProviderKey] = []
         do {
             defer { for row in dialog.rows { row.field.stringValue = "" } }
             guard dialog.alert.runModal() == .alertFirstButtonReturn else { return }
             for (key, field, remove) in dialog.rows {
                 if remove.state == .on {
                     try KeyVault.save(key, value: nil)
+                    removed.append(key)
                 } else {
                     let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !value.isEmpty { try KeyVault.save(key, value: value) }
                 }
             }
-            try workspace.refreshKeys()
         } catch {
             let failure = NSAlert()
             failure.alertStyle = .warning
             failure.icon = StudioStyle.badge("exclamationmark.triangle.fill")
-            failure.messageText = "The keys could not be saved or activated."
+            failure.messageText = "The keys could not be saved."
             failure.informativeText = "Unlock your login Keychain and try again. No key value is included in this message."
             failure.runModal()
         }
+        // A later key can fail to save after earlier changes went through.
+        workspace.refreshKeys(removed: removed)
+    }
+    private func showUnreadableKeys() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = StudioStyle.badge("key.fill")
+        alert.messageText = "Provider keys could not be read."
+        alert.informativeText = "Your gallery works without them, but new generations need a key. Unlock your login Keychain, choose Try Again and allow Banana Studio to use its saved keys."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Continue Without Keys").keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.workspace.refreshKeys() }
+        }
+    }
+    private func showDownloadFailure(_ error: Error, target: URL?) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = StudioStyle.badge("exclamationmark.triangle.fill")
+        alert.messageText = target.map { "“\($0.lastPathComponent)” could not be saved." } ?? "The file could not be saved."
+        let earlierFile = target.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        alert.informativeText = error.localizedDescription + (earlierFile ? " The earlier file with this name is unchanged." : "")
+        alert.beginSheetModal(for: window)
     }
     private func disconnectWorkspace() {
         workspace.ready = nil
         workspace.failed = nil
+        workspace.keysUnreadable = nil
         origin = nil
         confirmation?.cancel()
     }
@@ -110,7 +137,10 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
                              userInfo: [.announcement: failure.message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { disconnectWorkspace(); saveWindowPlacement(); workspace.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        disconnectWorkspace(); saveWindowPlacement(); workspace.stop()
+        downloads.values.forEach { $0.discard() }
+    }
     private func fitWindow(_ frame: NSRect) {
         let fitted = WindowPlacement.constrain(frame, to: NSScreen.screens.map(\.visibleFrame))
         window.minSize = NSSize(width: min(760, fitted.width), height: min(560, fitted.height))
@@ -179,7 +209,22 @@ final class BananaStudioApp: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let panel = NSSavePanel(); panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
-        panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.url : nil) }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard let self, result == .OK, let target = panel.url else { completionHandler(nil); return }
+            let file = PendingDownload(target: target)
+            self.downloads[download] = file
+            completionHandler(file.temporary)
+        }
+    }
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: download) else { return }
+        do { try file.save() } catch { showDownloadFailure(error, target: file.target) }
+    }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let file = downloads.removeValue(forKey: download)
+        file?.discard()
+        // Closing the save panel cancels the download on purpose.
+        if (error as? URLError)?.code != .cancelled { showDownloadFailure(error, target: file?.target) }
     }
 }
 

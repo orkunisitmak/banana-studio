@@ -21,7 +21,9 @@ try {
  if(digest(bytes)!==release.archiveSha256)throw new Error('Runtime archive checksum mismatch. Nothing was extracted.');
  const windows=process.platform==='win32';
  const archive=path.join(temporary,windows?'official-node.zip':'official-node.tar.gz');fs.writeFileSync(archive,bytes,{mode:0o600});
- execFileSync(windows?'tar':'/usr/bin/tar',['-xf',archive,'-C',temporary],{stdio:['ignore','pipe','pipe']});
+ // Git Bash finds GNU tar first in PATH, and that one cannot read ZIP files.
+ const tar=windows?path.join(process.env.SystemRoot,'System32/tar.exe'):'/usr/bin/tar';
+ execFileSync(tar,['-xf',archive,'-C',temporary],{stdio:['ignore','pipe','pipe']});
  const extracted=path.join(temporary,`node-v${lock.version}-${windows?'win':'darwin'}-${process.arch}`);
  if(digest(fs.readFileSync(path.join(extracted,windows?'node.exe':'bin/node')))!==release.binarySha256||digest(fs.readFileSync(path.join(extracted,'LICENSE')))!==release.licenseSha256)throw new Error('Extracted runtime or license checksum mismatch.');
  const target=path.join(root,'.build/node-runtime');fs.rmSync(target,{recursive:true,force:true});fs.renameSync(extracted,target);

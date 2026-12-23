@@ -74,7 +74,18 @@ internal static class KeyVault
         }
         finally { Array.Clear(bytes); }
     }
-    internal static Dictionary<string, string> All() => Providers.Select(p => (p.Name, Value: Read(p.Name))).Where(p => p.Value != null).ToDictionary(p => p.Name, p => p.Value!);
+    /// <summary>Every key that can be read. One damaged credential must not hide the others.</summary>
+    internal static (Dictionary<string, string> Keys, bool Complete) All()
+    {
+        var keys = new Dictionary<string, string>();
+        var complete = true;
+        foreach (var (name, _) in Providers)
+        {
+            try { if (Read(name) is { } value) keys[name] = value; }
+            catch (Exception error) when (error is Win32Exception or InvalidDataException) { complete = false; }
+        }
+        return (keys, complete);
+    }
     internal static void Test()
     {
         var prefix = "com.bananastudio.test/" + Guid.NewGuid() + "/";

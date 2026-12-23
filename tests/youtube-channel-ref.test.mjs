@@ -19,7 +19,7 @@ const compiled = await build({entryPoints:['src/components/YouTubeChannelRef.tsx
     b.onResolve({filter:/^(react|react\/jsx-runtime|react-dom|lucide-react)$|\/(youtubeService|youtubeBriefService|authService)$/},args=>({path:args.path.split('/').at(-1),namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'},args=>({loader:'js',resolveDir:root,contents:({react,authService:'export const supabase=null;','jsx-runtime':'export const jsx=(type,props)=>({type,props}),jsxs=jsx,Fragment="Fragment";',
       'react-dom':'export const createPortal=x=>x;','lucide-react':'export const Youtube="i",Loader2="i",X="i",Search="i",TrendingUp="i",Clock="i",Check="i",Eye="i",Download="i",AlertCircle="i",Sparkles="i";',
-      youtubeService:youtube,youtubeBriefService:'export const analyzeYouTubeVideo=async()=>{throw new Error("unused")};'})[args.path]}));
+      youtubeService:youtube,youtubeBriefService:'export const analyzeYouTubeVideo=async(...args)=>{if(!globalThis.__analyze)throw new Error("unused");return globalThis.__analyze(...args);};'})[args.path]}));
   }}]});
 const { YouTubeChannelRef } = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
@@ -284,4 +284,30 @@ test('Escape closes the open YouTube reference panel and ignores other keys', as
   assert.equal(listeners.filter(l => l[0] === 'keydown').length, 1, 'reopening does not stack a second keydown listener');
   ui.unmount();
   assert.equal(listeners.filter(l => l[0] === 'keydown').length, 0, 'unmounting removes the keydown listener');
+});
+
+test('hiding Create keeps a running video analysis, then applies it', async t => {
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, innerWidth: 1200, innerHeight: 800 };
+  let finish, signal;
+  globalThis.__analyze = (_video, _cover, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); };
+  t.after(() => { delete globalThis.__analyze; });
+  const prepared = [];
+  const ui = mount({ onAddReferences() {}, onPrepareBrainstorm: value => prepared.push(value), draftKey: 'k', remainingSlots: 14 });
+  t.after(ui.unmount);
+  await ui.click('YT'); await ui.type(`youtu.be/${videoId}`); await ui.click('Look up YouTube link');
+  await ui.click('Analyze full video');
+  assert.ok(signal, 'the analysis started');
+  const dialog = () => ui.nodes().find(n => n.props?.role === 'dialog');
+  ui.update({ hidden: true }); await ui.settle();
+  assert.equal(dialog(), undefined, 'the panel is not shown over Gallery');
+  assert.equal(signal.aborted, false);
+  ui.update({ hidden: false }); await ui.settle();
+  assert.match(ui.text(), /Analyzing|Preparing|Connecting|Downloading/, 'the running analysis is shown again in Create');
+  ui.update({ hidden: true }); await ui.settle();
+  finish({ source: 'video', brief: 'What happens', premise: 'The promise' }); await ui.settle();
+  assert.equal(prepared.length, 1);
+  assert.equal(prepared[0].video.id, videoId);
+  ui.update({ hidden: false }); await ui.settle();
+  assert.equal(dialog(), undefined, 'the applied brief closed the panel');
 });

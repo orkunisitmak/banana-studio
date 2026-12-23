@@ -228,5 +228,6 @@ test('the prompt resize handle is a vertical slider whose value follows the arro
   };
   assert.equal(press('ArrowUp'), 120);
   assert.equal(press('ArrowUp', 30), 600, 'the height stays within the announced maximum');
+  assert.equal(press('ArrowDown'), 576);
   assert.equal(press('ArrowDown', 30), 96, 'the height stays within the announced minimum');
 });

@@ -1,9 +1,9 @@
-import { estimateImageCost, type GeneratedMedia, type GenerationConfig, type OpenAIImageOptions } from '../../types';
-import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, GPT_IMAGE_26_SUNBURST_MODEL, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage';
-import { estimateNanoBanana21OutputCost, NANO_BANANA_21_MODEL } from './nanoBanana21';
-import { estimateNanoBanana3OutputCost, getNanoBanana3OutputCountBounds, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3';
-import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55';
-import { getSeedreamCostBounds } from './seedreamPricing';
+import { estimateImageCost, type GeneratedMedia, type GenerationConfig, type OpenAIImageOptions } from '../../types.js';
+import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, GPT_IMAGE_26_SUNBURST_MODEL, isOpenAIImageModel, validateOpenAIImageOptions, validateOpenAIImageSize } from './openaiImage.js';
+import { estimateNanoBanana21OutputCost, NANO_BANANA_21_MODEL } from './nanoBanana21.js';
+import { estimateNanoBanana3OutputCost, getNanoBanana3OutputCountBounds, NANO_BANANA_3_MODEL, normalizeNanoBanana3Options } from './nanoBanana3.js';
+import { DEFAULT_SEEDREAM_OPTIONS, SEEDREAM_MODEL } from './seedream55.js';
+import { getSeedreamCostBounds } from './seedreamPricing.js';
 
 const dollars = (value: number) => `$${value > 0 && value < 0.001 ? value.toPrecision(3) : value.toFixed(value > 0 && value < 1 ? 3 : 2)}`;
 export interface ImageCostPreview {

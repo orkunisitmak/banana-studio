@@ -216,7 +216,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
         referenceVideos: (body.videoUrls || []).map((_: unknown, index: number) => ({ ...body.mediaMetadata?.videos?.[index] })),
         referenceAudios: (body.audioUrls || []).map((_: unknown, index: number) => ({ ...body.mediaMetadata?.audios?.[index] })),
       } as GenerationConfig).usd;
-      guard = await startPaidRequest(req, res, user, 'image', 'fal.ai');
+      guard = await startPaidRequest(req, res, user, 'image', 'fal.ai', { model, usd: estimatedCostUsd });
       if (!guard) return;
       const startedKey = isH3 ? 'h3SubmissionStartedAt' : 'falSubmissionStartedAt', startedAt = Date.now();
       if (pending) {
@@ -239,7 +239,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
         redirect: 'error', signal: AbortSignal.timeout(55_000),
         body: JSON.stringify(input),
       });
-      await guard.finish(response.ok ? 'completed' : 'failed', null, response.status);
+      if (!response.ok) await guard.finish('failed', null, response.status);
       const data = await readJson(response);
       if (!response.ok) {
         const error = extractFalErrorMessage(data?.detail ?? data?.error ?? data?.message ?? data);
@@ -250,20 +250,25 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
         }
         return res.status(response.status).json({ error });
       }
-      if (typeof data?.request_id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(data.request_id)) return res.status(502).json({ error: 'fal.ai response missing request_id' });
+      if (typeof data?.request_id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(data.request_id)) {
+        await guard.finish('failed', null, response.status);
+        return res.status(502).json({ error: 'fal.ai response missing request_id' });
+      }
       const usagePrompt = typeof body.prompt === 'string' ? body.prompt : '', usageKey = 'fal:' + data.request_id;
       // Accepted provider requests are logged on the server, independently of
       // the browser receiving this acknowledgement or remaining open.
       const records = isH3 || serverRecordsUsage(req);
+      const linkUsage = guard.linkUsage;
       const recordUsage = async (unregistered = false) => isH3
         ? (await recordH3Usage(registry, { taskId: data.request_id, userId: user.id, mode: mode as H3MaxMode,
-          prompt: usagePrompt, generationId: galleryClaim?.id, estimatedCostUsd, unregistered })).recorded
+          prompt: usagePrompt, generationId: galleryClaim?.id, estimatedCostUsd, unregistered, linkUsage })).recorded
         : records && recordTaskUsage(registry, { owner: user.id, taskKey: usageKey, action: 'video_generate', prompt: usagePrompt, cost: estimatedCostUsd,
-          model: `${model}${tier === 'prime' ? '-prime' : ''}-${mode.replace(/_/g, '-')}`, fal: { requestId: data.request_id, generationId: galleryClaim?.id } });
+          model: `${model}${tier === 'prime' ? '-prime' : ''}-${mode.replace(/_/g, '-')}`, fal: { requestId: data.request_id, generationId: galleryClaim?.id }, linkUsage });
       try { await registerProviderTask(registry, 'fal', data.request_id, user.id); }
       catch (error) {
         // The task is billed even though it could not be registered, so its usage is still logged.
         await recordUsage(true);
+        await guard.finish('completed', null, response.status);
         throw error;
       }
       // The REST submit response is authoritative for lifecycle routing. Some
@@ -275,6 +280,7 @@ export async function handleFalVideo(req: VercelRequest, res: VercelResponse, pr
       const linked = !galleryClaim || !!(await updateVideo(registry, user.id, galleryClaim.id, { task_id: data.request_id },
         { falQueueEndpoint: queueEndpoint, ...(isH3 || !records ? {} : { videoUsageLogId: taskUsageId(user.id, usageKey) }) }, ownsClaim)).saved;
       const receipt = { taskId: data.request_id, endpoint, queueEndpoint, ...(await recordUsage() ? { usageRecorded: true } : {}) };
+      await guard.finish('completed', null, response.status);
       return linked ? res.status(200).json(receipt) : res.status(503).json({
         error: `fal.ai accepted this video, but its saved task could not be updated (Task: ${data.request_id}). Do not submit again; check task history or contact an administrator.`,
         ...receipt,

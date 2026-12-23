@@ -61,7 +61,7 @@ const post = async (route, { allowed = true, reason = 'daily', provider = accept
   globalThis.__prefs = { [route.model ?? route.body.model ?? route.body.videoModel]: choice };
   globalThis.__ledger = (name, args) => {
     ledger.push({ name, ...args });
-    return { data: name === 'start_openai_request' ? { allowed, reason, retry_after: 3600 } : null, error: null };
+    return { data: name === 'start_request_within_limit' ? { allowed, reason, retry_after: 3600 } : null, error: null };
   };
   const names = { FAL_KEY: 'k', EVOLINK_API_KEY: 'k', OPENROUTER_API_KEY: 'k', GEMINI_API_KEY: 'k', SUPABASE_SERVICE_ROLE_KEY: 'k', ...env };
   const saved = Object.fromEntries(Object.keys(names).map(name => [name, process.env[name]]));
@@ -76,7 +76,7 @@ const post = async (route, { allowed = true, reason = 'daily', provider = accept
     globalThis.fetch = savedFetch;
     for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
   }
-  return { res, calls, writes, started: ledger.filter(row => row.name === 'start_openai_request'), finished: ledger.filter(row => row.name === 'finish_openai_request') };
+  return { res, calls, writes, started: ledger.filter(row => row.name === 'start_request_within_limit'), finished: ledger.filter(row => row.name === 'finish_openai_request') };
 };
 
 for (const route of ROUTES) {

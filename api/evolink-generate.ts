@@ -203,7 +203,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!registry) return;
       if (generationId && !await requireSavedVideo(registry, res, generationId, user.id)) return;
       if (!await admitProvider(req, res, videoModel, 'evolink')) return;
-      guard = await startPaidRequest(req, res, user, 'image', 'EvoLink');
+      guard = await startPaidRequest(req, res, user, 'image', 'EvoLink', { model: usageLog.model, usd: usageLog.estimateUsd });
       if (!guard) return;
   
       if (generationId && !await claimVideo(registry, res, generationId, user.id, { generationProvider: 'evolink', videoModel, providerModel: model, falEndpoint: 'evolink/' + model })) {
@@ -219,13 +219,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         },
         body: JSON.stringify(requestBody),
       });
-      await guard.finish(response.ok ? 'completed' : 'failed', null, response.status);
-      if (!response.ok) await rejectVideoClaim(registry, generationId, user.id, response.status);
+      if (!response.ok) {
+        await guard.finish('failed', null, response.status);
+        await rejectVideoClaim(registry, generationId, user.id, response.status);
+      }
   
       let data: unknown;
       try {
         data = await response.json();
       } catch {
+        await guard.finish('failed', null, response.status);
         return res.status(502).json({
           error: `EvoLink ${model} returned an unreadable response (HTTP ${response.status}). No task ID was received; check provider task history before retrying.`,
         });
@@ -236,6 +239,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       if (!data || typeof data !== 'object' || !('id' in data)
         || typeof data.id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(data.id)) {
+        await guard.finish('failed', null, response.status);
         return res.status(502).json({ error: `EvoLink ${model} did not return a task ID. Check provider task history before retrying.` });
       }
   
@@ -246,7 +250,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
       // The task is billed even if it cannot be registered, so its usage is logged first.
       if (serverRecordsUsage(req) && await recordTaskUsage(registry, { owner: user.id, taskKey: 'evolink:' + receipt.taskId, action: 'video_generate', model: usageLog.model,
-        prompt: String(requestBody.prompt ?? ''), cost: reservedUsd(receipt.usage) ?? usageLog.estimateUsd })) receipt.usageRecorded = true;
+        prompt: String(requestBody.prompt ?? ''), cost: reservedUsd(receipt.usage) ?? usageLog.estimateUsd, linkUsage: guard.linkUsage })) receipt.usageRecorded = true;
+      await guard.finish('completed', null, response.status);
       await registerProviderTask(registry, receipt.provider, receipt.taskId, user.id);
       if (generationId && !await saveGenerationTask(registry, generationId, user.id, receipt.taskId)) {
         return res.status(503).json({

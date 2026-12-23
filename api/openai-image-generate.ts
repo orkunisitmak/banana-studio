@@ -18,6 +18,7 @@ import { readEditSource, compositeProtectedEdit, buildEditMarkup } from './_lib/
 import { readImageDimensions } from './_lib/imageDimensions.js';
 import { saveGeneratedImage, readStoredImage, imageSha256, signedMediaUrl, canonicalMediaUrl } from './_lib/imageStorage.js';
 import { startOpenAIRequest } from './_lib/openaiGuard.js';
+import { estimateImageRequest } from './_lib/spendingEstimate.js';
 import { openAIErrorMessage, safeOpenAIErrorCode, imageRateLimitDelay } from './_lib/openaiError.js';
 
 // Match the existing deployment's 300-second function budget. No automatic
@@ -39,7 +40,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 type ImageExecutionContext = {
   user: AuthenticatedUser;
   db: any;
-  guard?: { id:string; finish(outcome:'completed'|'failed'|'rejected',requestId?:string|null,status?:number):Promise<void> };
+  guard?: { id:string; linkUsage?(usageLogId:string):Promise<void>; finish(outcome:'completed'|'failed'|'rejected',requestId?:string|null,status?:number):Promise<void> };
   dispatch?: (metadata:Record<string,unknown>)=>Promise<boolean>;
   deferRateLimit?: (seconds:number,requestId:string|null,reason:'rate'|'quota')=>Promise<boolean>;
 };
@@ -131,7 +132,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid prompt references.' });
   }
   if (generationPrompt.length > 32000) return res.status(400).json({ error: 'Shorten the prompt to leave room for reference and canvas instructions (32,000 characters total).' });
-  const guard = context.guard || await startOpenAIRequest(req, res, user, 'image', body.id, PROVIDER_LABELS[provider]);
+  const guard = context.guard || await startOpenAIRequest(req, res, user, 'image', body.id, PROVIDER_LABELS[provider], estimateImageRequest({ ...body, provider, options }));
   if (!guard) return;
   let providerStatus: number | undefined;
   let providerErrorCode: string | undefined;
@@ -224,6 +225,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
     // fal's actual charge is filled in later from its billing records.
     try {
       const usageLogId = randomUUID();
+      await guard.linkUsage?.(usageLogId);
       const { error } = await db.from('usage_logs').insert({
         id: usageLogId, user_id: user.id, action: 'generate', model: body.model,
         prompt: storedPrompt.slice(0, 500), image_count: Array.isArray(data?.data) ? data.data.length : 0, estimated_cost: usd,

@@ -3,7 +3,8 @@ import { applyCors, createServiceRoleClient, createUserScopedClient, requireUser
 import { getOpenAISessionId } from './_lib/openaiGuard.js';
 import { ImageJobInputError, prepareImageJobPayload } from './_lib/imageJobPayload.js';
 import { publishImageJob } from './_lib/imageJobQueue.js';
-import { requireSpendingAllowance } from './_lib/spendingLimit.js';
+import { requireSpendingAllowance, reservationArgs, rpcWithinLimit, spendingLimitReached } from './_lib/spendingLimit.js';
+import { estimateImageRequest } from './_lib/spendingEstimate.js';
 import { admitProvider } from './_lib/providerConfiguration.js';
 
 export const config = { maxDuration: 60 };
@@ -45,13 +46,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { payload, metadata } = await prepareImageJobPayload({ ...body, provider },caller);
     let result;
     try {
-      result = await db.rpc('enqueue_image_job', { p_user_id:user.id, p_session_id:sessionId, p_id:id, p_payload:payload, p_metadata:metadata });
+      // Checks the limit and holds this image's cost in the same transaction that queues it.
+      result = await rpcWithinLimit((name, args) => db.rpc(name, args), 'enqueue_image_job_within_limit', 'enqueue_image_job',
+        { p_user_id:user.id, p_session_id:sessionId, p_id:id, p_payload:payload, p_metadata:metadata }, reservationArgs(estimateImageRequest(payload)));
     } catch { return unknownQueueState(res); }
     const { data, error } = result;
     // A rejected insert saved nothing: the folder is gone (foreign key) or the job is over the size limit.
     if (error?.code === '23503') return res.status(400).json({ error:'The selected folder no longer exists. Choose another folder. No generation was submitted.' });
     if (error?.code === 'P0001') return res.status(400).json({ error:'This image job is too large to save. Shorten the prompt or remove a reference. No generation was submitted.' });
     if (error || !data) return unknownQueueState(res);
+    if (data.error === 'limit') {
+      const denial = spendingLimitReached(data);
+      return res.status(denial.status).json(denial.body);
+    }
     if (data.error) return res.status(data.error==='session'?403:data.error==='full'?429:409).json({ error:data.error==='full'?'The saved image queue is full. Wait for existing jobs to finish.':'This generation could not be queued.', ...(data.error==='exists'?{code:'GENERATION_EXISTS'}:{}) });
     // Concurrent requests can both miss the read. Only the insert wakes the
     // worker; the hosted outbox and desktop pending scan recover missed sends.

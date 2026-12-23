@@ -10,6 +10,7 @@ import { serverRecordsUsage } from '../src/lib/video/usageRecorder.js';
 import { persistFalFailure } from './_lib/videoTerminal.js';
 import { isReferenceUrl } from './_lib/providerMedia.js';
 import { startPaidRequest, type PaidRequest } from './_lib/openaiGuard.js';
+import { estimateFalSeedanceRequest } from './_lib/spendingEstimate.js';
 import { isGenerationId, prepareTaskRegistry, registerProviderTask, requireProviderTask, requireSavedVideo, saveGenerationTask } from './_lib/providerTasks.js';
 import evolinkGenerate from './evolink-generate.js';
 import { signedMediaUrl } from './_lib/imageStorage.js';
@@ -48,7 +49,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } catch (err) { return res.status(400).json({ error: (err as Error).message }); }
       const registry = await prepareTaskRegistry(res); if (!registry) return;
       if (body.generationId && !await requireSavedVideo(registry, res, body.generationId, user.id)) return;
-      guard = await startPaidRequest(req, res, user, 'image', provider === 'fal' ? 'fal.ai' : 'OpenRouter');
+      guard = await startPaidRequest(req, res, user, 'image', provider === 'fal' ? 'fal.ai' : 'OpenRouter',
+        { model: body.videoModel, usd: provider === 'fal' ? estimateFalSeedanceRequest(body) : undefined });
       if (!guard) return;
       if (body.generationId && !await claimVideo(registry, res, body.generationId, user.id, { generationProvider: provider, videoModel: body.videoModel, providerModel: endpoint, falEndpoint: endpoint })) {
         await guard.finish('rejected');
@@ -58,8 +60,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55_000), headers: { Authorization: `${provider === 'fal' ? 'Key' : 'Bearer'} ${providerKey(provider)}`, 'Content-Type':'application/json' },
         body: JSON.stringify(input),
       });
-      await guard.finish(response.ok ? 'completed' : 'failed', null, response.status);
-      if (!response.ok) await rejectVideoClaim(registry, body.generationId, user.id, response.status);
+      if (!response.ok) {
+        await guard.finish('failed', null, response.status);
+        await rejectVideoClaim(registry, body.generationId, user.id, response.status);
+      }
       const data = await response.json().catch(() => null);
       if (response.status === 408 || response.status >= 500) return res.status(response.status).json({code:'SUBMISSION_UNKNOWN', error:'Video acceptance could not be confirmed. Check the original provider task history before submitting again.'});
       if (!response.ok) return res.status(response.status).json({ error: `${provider === 'fal' ? 'fal.ai' : 'OpenRouter'} rejected the video request (${response.status}). Check the prompt, media and account credit.` });
@@ -69,7 +73,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       acceptedTaskId = true;
       // The task is billed even if it cannot be registered, so its usage is logged first.
       const usageRecorded = (provider === 'fal' || serverRecordsUsage(req)) && await recordSeedanceUsage(registry, user.id, taskId, body.videoModel, body.mode, body.prompt || '',
-        provider === 'fal' ? { requestId: id, generationId: body.generationId } : undefined);
+        provider === 'fal' ? { requestId: id, generationId: body.generationId } : undefined, guard.linkUsage);
+      await guard.finish('completed', null, response.status);
       await registerProviderTask(registry, provider, taskId, user.id);
       const receipt = { taskId, provider, endpoint, ...(usageRecorded ? { usageRecorded } : {}) };
       if (body.generationId && !await saveGenerationTask(registry, body.generationId, user.id, taskId)) {

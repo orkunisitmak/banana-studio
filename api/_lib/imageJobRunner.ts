@@ -20,6 +20,7 @@ import { NATIVE_IMAGE_JOB_MODELS } from '../../src/lib/images/openaiImage.js';
 import { normalizeReferencePrompt } from '../../src/lib/references/personReferences.js';
 import { registerProviderTask, saveGenerationTask } from './providerTasks.js';
 import { recordTaskUsage } from './taskUsage.js';
+import { linkSpendingUsage } from './spendingLimit.js';
 import { providerImageUrl } from './providerMedia.js';
 import { readFalImageStatus } from './falImageStatus.js';
 
@@ -31,10 +32,15 @@ const rpc = async (db:any,name:string,args:Record<string,unknown>) => {
   if (error) throw new Error(`Image job ${name} could not be confirmed.`);
   return data;
 };
-const finishAudit = (db:any,id:string) => {
+interface JobAudit {
+  finish(outcome:'completed'|'failed'|'rejected',requestId?:string|null,status?:number):Promise<void>;
+  linkUsage(usageLogId:string):Promise<void>;
+}
+const finishAudit = (db:any,id:string,jobId?:string) => {
   let finished=false;
   return {
     id,
+    linkUsage: (usageLogId:string) => linkSpendingUsage(db,usageLogId,{jobId}),
     async defer(jobId:string,claim:string,seconds:number,requestId:string|null,reason:'rate'|'quota') {
       const safe = requestId && /^[a-zA-Z0-9_-]{1,128}$/.test(requestId)?requestId:null;
       const deferred=await rpc(db,'defer_refused_image_job',{p_id:jobId,p_claim:claim,p_retry_after:seconds,p_request_id:safe,p_wait_reason:reason});
@@ -126,7 +132,7 @@ const observeDispatchedJob = async (db:any,job:ImageJobMessage,claim:any) => {
 
 /** The one paid submission of a dispatched fal queue job. Once accepted, record its
  * owner and usage before anything else can fail, then follow the saved task. */
-const submitFalJob = async (db:any,job:ImageJobMessage,claim:any,guard:{finish(outcome:'failed',requestId:string|null,status:number):Promise<void>},label:string,
+const submitFalJob = async (db:any,job:ImageJobMessage,claim:any,guard:JobAudit,label:string,
   {endpoint,input}:{endpoint:string;input:Record<string,unknown>}) => {
   const response = await fetch('https://queue.fal.run/' + endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Key ' + process.env.FAL_KEY,'Content-Type':'application/json','X-Fal-No-Retry':'1'},body:JSON.stringify(input),signal:AbortSignal.timeout(45_000)});
   const id = (await response.json().catch(()=>null))?.request_id;
@@ -137,7 +143,7 @@ const submitFalJob = async (db:any,job:ImageJobMessage,claim:any,guard:{finish(o
   };
   if (!task) return fail(`Could not confirm the ${label} submission. Check provider usage before generating again.`);
   const recordUsage = () => recordTaskUsage(db,{owner:job.userId,taskKey:'fal:' + task,action:'generate',model:claim.payload.model,prompt:String(claim.payload.displayPrompt || ''),
-    imageCount:Number(input.num_images) || 1,fal:{requestId:task,generationId:job.id}});
+    imageCount:Number(input.num_images) || 1,fal:{requestId:task,generationId:job.id},linkUsage:guard.linkUsage});
   try { await registerProviderTask(db,'fal',task,job.userId); }
   catch (error) {
     await recordUsage();
@@ -159,7 +165,7 @@ export const runImageJob = async (db:any,job:ImageJobMessage) => {
   if (claim?.action==='wait') throw new ImageJobWait(Number(claim.retryAfter)||60);
   if (claim?.action==='observe') return observeDispatchedJob(db,job,claim);
   if (claim?.action!=='prepare' || !claim.audit || !claim.payload) throw new Error('Invalid saved image claim.');
-  const guard=finishAudit(db,claim.audit);
+  const guard=finishAudit(db,claim.audit,job.id);
   if (claim.payload.model !== SEEDREAM_MODEL && claim.payload.model !== NANO_BANANA_3_MODEL && !NATIVE_IMAGE_JOB_MODELS.includes(claim.payload.model)) {
     await guard.finish('rejected');
     await rpc(db,'finish_image_job',{p_id:job.id,p_claim:token,p_success:false,p_metadata:null,p_storage_path:null,

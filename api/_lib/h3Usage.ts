@@ -65,6 +65,8 @@ export interface H3UsageAdmission {
   generationId?: string; estimatedCostUsd?: number;
   /** The handler's own accepted task whose registry write failed: there is no registry row to confirm. */
   unregistered?: boolean;
+  /** Hands the estimate held for this request over to the usage row. */
+  linkUsage?: (usageLogId: string) => Promise<void>;
 }
 
 export const recordH3Usage = async (db: any, input: H3UsageAdmission): Promise<{ usageLogId: string; recorded: boolean }> => {
@@ -81,6 +83,7 @@ export const recordH3Usage = async (db: any, input: H3UsageAdmission): Promise<{
     }
     const cost = nonnegative(input.estimatedCostUsd) ?? (row ? estimateFor(row, input.mode) : undefined);
     let recorded = false;
+    await input.linkUsage?.(usageLogId);
     try {
       const result = await db.from('usage_logs').upsert({
         id: usageLogId, user_id: input.userId, action: 'video_generate', model: usageModel(input.mode),

@@ -5,8 +5,8 @@ import { createServiceRoleClient } from './auth.js';
 
 // The wrapped task handle (provider and logical model) is the usage key.
 export const recordSeedanceUsage = (db: SupabaseClient, owner: string, taskId: string, model: string, mode: string, prompt: string,
-  fal?: { requestId: string; generationId?: string }) =>
-  recordTaskUsage(db, { owner, taskKey: taskId, action: 'video_generate', model: model + '-' + mode.replaceAll('_','-'), prompt, fal });
+  fal?: { requestId: string; generationId?: string }, linkUsage?: (usageLogId: string) => Promise<void>) =>
+  recordTaskUsage(db, { owner, taskKey: taskId, action: 'video_generate', model: model + '-' + mode.replaceAll('_','-'), prompt, fal, linkUsage });
 
 /** Replace the unknown cost of an accepted task with its final charge, including a real zero. */
 export async function saveSeedanceCost(owner: string, taskId: string, usd: number) {

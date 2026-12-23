@@ -43,7 +43,7 @@ const { enqueue, gemini } = await bundle(`export { default as enqueue } from './
   '/auth.js': `export const applyCors=()=>{};export const requireUser=async()=>({id:'u1'});export const createServiceRoleClient=()=>globalThis.__reporting;export const createUserScopedClient=()=>globalThis.__reporting;`,
   '/openaiGuard.js': `export const getOpenAISessionId=()=>'s1';export const startPaidRequest=async()=>({id:'a1',finish:async()=>{}});export const startOpenAIRequest=startPaidRequest;`,
   '/providerConfiguration.js': `export const admitProvider=async()=>'fal';export const chooseProvider=()=>'fal';`,
-  '/spendingLimit.js': 'export const requireSpendingAllowance=async()=>true;',
+  '/spendingLimit.js': 'export const requireSpendingAllowance=async()=>true;export const reservationArgs=()=>({});export const spendingLimitReached=()=>{};export const rpcWithinLimit=(call,limited,plain,args)=>call(plain,args);',
 });
 test('a queue insert the database rejected names the problem instead of an unknown state', async t => {
   const row = { select: () => row, eq: () => row, maybeSingle: async () => ({ data: null, error: null }) };

@@ -150,7 +150,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (typeof input.video_url === 'string') input.video_url = await providerImageUrl(db, input.video_url);
       if (typeof input.pdf_url === 'string') input.pdf_url = await providerImageUrl(db, input.pdf_url);
     }
-    guard = await startPaidRequest(req, res, user, 'image', 'fal.ai');
+    guard = await startPaidRequest(req, res, user, 'image', 'fal.ai', { model, units: Number(input.num_images) || 1 });
     if (!guard) return;
     const response = await fetch(`${FAL_QUEUE_BASE}/${endpoint}`, {
       redirect: 'error', signal: AbortSignal.timeout(45_000),
@@ -194,11 +194,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     acceptedTaskId = data.request_id;
-    await guard.finish('completed', acceptedTaskId, response.status);
     const generationId = rawInputEndpoint ? randomUUID() : undefined;
     // The task is billed even if it cannot be registered, so its usage is logged first.
     if (rawInputEndpoint) await recordTaskUsage(registry, { owner: user.id, taskKey: 'fal:' + data.request_id, action: 'generate', model,
-      prompt: typeof input.prompt === 'string' ? input.prompt : '', imageCount: Number(input.num_images) || 1, fal: { requestId: data.request_id, generationId } });
+      prompt: typeof input.prompt === 'string' ? input.prompt : '', imageCount: Number(input.num_images) || 1, fal: { requestId: data.request_id, generationId }, linkUsage: guard.linkUsage });
+    await guard.finish('completed', acceptedTaskId, response.status);
     await registerProviderTask(registry, 'fal', data.request_id, user.id);
     // Low-level API callers also own a gallery manifest. Never persist wire
     // references here: they can contain data URIs or temporary access tokens.

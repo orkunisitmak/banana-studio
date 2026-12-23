@@ -168,7 +168,9 @@ Manage sign-in under **Access**; you cannot remove your own access there. **Sett
 
 Members and desktop users can see this month's estimated spend (calendar month, UTC) in **AI settings**. On desktop you can set a monthly budget there; leave it empty for no limit. In a hosted workspace, admins see their spend and set a default for members under **Workspace admin → Settings → Monthly spending**. They can give an account its own limit or exempt it. Admins are not limited by the default unless they set a limit for their own account.
 
-When the limit is reached, new generations, edits, videos, Enhance and Brainstorm requests stop with a *Spending Limit Reached* message. Jobs that were already accepted still finish, so the last request can take spend slightly past the limit.
+When the limit is reached, new generations, edits, videos, Enhance and Brainstorm requests stop with a *Spending Limit Reached* message. Queued and running images and videos count from the moment they are accepted, at the price shown in the composer, so several requests sent together cannot pass the limit between them. When one finishes, its recorded cost replaces the held amount; a failed or cancelled one gives it back. If a generation costs more than what is left, it is refused with the amounts in the message.
+
+Some models have no fixed price in advance (GPT Image and token-billed Nano Banana models, and videos whose clip length is unknown). They start while the total is below the limit and are held at the per-model reserve described below, so only the last one can finish slightly past the limit. Enhance and Brainstorm hold nothing; their actual cost is added when they finish.
 
 fal.ai publishes a request's charge after the result, so its images and Seedance videos first appear without a cost. The server reads the actual charge from fal billing a few minutes later and retries for up to about four days. The fal key must be allowed to read billing: on a hosted workspace, set `FAL_ADMIN_KEY` to a key with fal's **BILLING** preset. Without that access these costs stay unknown.
 

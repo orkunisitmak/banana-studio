@@ -25,6 +25,10 @@ export function SpendingMeter({ status, compact = false }: { status: SpendingSta
   const unknownNote = unknown > 0 && (compact
     ? `Includes ${unknown} estimated`
     : `Includes ${unknown === 1 ? '1 generation' : `${unknown} generations`} counted at an estimate.`);
+  // Held amounts matter only against a limit; an unlimited account sees its spend as before.
+  const held = status.limitUsd != null && status.reservedRequests > 0 && (compact
+    ? `${formatUsd(status.reservedUsd)} held`
+    : `${formatUsd(status.reservedUsd)} held for ${status.reservedRequests === 1 ? '1 queued or running generation' : `${status.reservedRequests} queued or running generations`}.`);
   return <div className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <p className={`font-medium ${compact ? 'text-xs leading-[14px]' : 'text-base leading-snug'} ${blocked ? 'text-red-200' : 'text-white'}`}>{label}</p>
@@ -34,6 +38,7 @@ export function SpendingMeter({ status, compact = false }: { status: SpendingSta
       className={`${compact ? 'mt-0.5 h-1' : 'mt-2.5 h-2'} w-full overflow-hidden rounded-full bg-white/10`}>
       <div className={`h-full rounded-full motion-safe:transition-[width] ${tone}`} style={{ width: `${percent}%` }} />
     </div>}
+    {held && <p className={`text-royal-200 ${compact ? 'text-[11px] leading-[14px]' : 'mt-2 text-xs leading-relaxed'}`}>{held}</p>}
     {unknownNote && <p className={`text-amber-200 ${compact ? 'text-[11px] leading-[14px]' : 'mt-2 text-xs leading-relaxed'}`}>{unknownNote}</p>}
   </div>;
 }
@@ -165,7 +170,7 @@ export function SpendingLimitSettings({ admin = false, refreshKey = 0 }: { admin
       <Wallet className="size-5 shrink-0 text-royal-300" aria-hidden="true" />Monthly spending
     </legend>
     <p className="mb-4 text-sm leading-relaxed text-[var(--pr-muted)]">
-      Estimated provider cost of generations this calendar month (UTC). Once the limit is reached, new generations stop; tasks that were already accepted still finish. Providers bill you separately, so their totals can differ slightly.
+      Estimated provider cost of generations this calendar month (UTC). Queued and running generations count at their expected cost until they finish. Once the limit is reached, new generations stop; tasks that were already accepted still finish. Providers bill you separately, so their totals can differ slightly.
     </p>
     <div className="space-y-4">
       {!status && !error && <p role="status" className="flex items-center gap-2 rounded-2xl border border-[var(--pr-line)] bg-royal-500/10 p-4 text-sm text-royal-200">

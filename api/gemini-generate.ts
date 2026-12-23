@@ -125,7 +125,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid chat input.' }); }
   }
   const guard = vendor === 'openrouter' ? await startOpenAIRequest(req, res, user, 'text', undefined, 'OpenRouter')
-    : await startPaidRequest(req, res, user, text ? 'text' : 'image', vendor);
+    : await startPaidRequest(req, res, user, text ? 'text' : 'image', vendor, text ? undefined : { model });
   if (!guard) return;
 
   const startedAt = Date.now();

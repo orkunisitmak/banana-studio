@@ -352,6 +352,41 @@ BEGIN
     'id','share-nb3','storagePath',primary_path,'thumbnailPath',NULL)) THEN
     RAISE EXCEPTION 'Nano Banana 3 share did not resolve primary webp';
   END IF;
+  -- GIF and the worker's own checked SVG resolve; every other way to name one stays closed.
+  RESET ROLE;
+  INSERT INTO public.folders(id,user_id,name,created_at) VALUES('other-folder',member,'Private',1);
+  SET ROLE service_role;
+  INSERT INTO storage.objects(bucket_id,name,owner_id,metadata) VALUES
+    ('media','openai/' || member || '/fmt-gif.gif',NULL,'{"mimetype":"image/gif"}'),
+    ('media','openai/' || member || '/fmt-svg.svg',NULL,'{"mimetype":"image/svg+xml"}'),
+    ('media','own.gif',member::text,'{"mimetype":"image/gif"}'),
+    ('media','own.svg',member::text,'{"mimetype":"image/svg+xml"}'),
+    ('media','foreign.gif',other_user::text,'{"mimetype":"image/gif"}'),
+    ('media','openai/' || other_user || '/fmt-foreign.svg',NULL,'{"mimetype":"image/svg+xml"}'),
+    ('media','openai/' || member || '/fmt-unaudited.svg',NULL,'{"mimetype":"image/svg+xml"}'),
+    ('media','openai/' || member || '/fmt-disguised.png',NULL,'{"mimetype":"image/svg+xml"}'),
+    ('media','openai/' || member || '/fmt-private.svg',NULL,'{"mimetype":"image/svg+xml"}');
+  INSERT INTO public.generations(id,user_id,folder_id,created_at,storage_path) VALUES
+    ('fmt-gif',member,'test-share',20,'openai/' || member || '/fmt-gif.gif'),
+    ('fmt-svg',member,'test-share',19,'openai/' || member || '/fmt-svg.svg'),
+    ('fmt-own-gif',member,'test-share',18,'own.gif'),
+    ('fmt-own-svg',member,'test-share',17,'own.svg'),
+    ('fmt-foreign-gif',member,'test-share',16,'foreign.gif'),
+    ('fmt-foreign',member,'test-share',15,'openai/' || other_user || '/fmt-foreign.svg'),
+    ('fmt-unaudited',member,'test-share',14,'openai/' || member || '/fmt-unaudited.svg'),
+    ('fmt-disguised',member,'test-share',13,'openai/' || member || '/fmt-disguised.png'),
+    ('fmt-private',member,'other-folder',12,'openai/' || member || '/fmt-private.svg');
+  RESET ROLE;
+  INSERT INTO private.openai_requests(id,user_id,session_id,kind,generation_id,outcome)
+    SELECT gen_random_uuid(),member,gen_random_uuid(),'image',id,'completed' FROM public.generations WHERE id LIKE 'fmt-%' AND id<>'fmt-unaudited';
+  SET ROLE service_role;
+  result := public.resolve_folder_share(token_hash);
+  IF (SELECT jsonb_agg(image->>'id') FROM jsonb_array_elements(result->'images') image WHERE image->>'id' LIKE 'fmt-%')
+    IS DISTINCT FROM '["fmt-gif","fmt-svg","fmt-own-gif"]'::jsonb THEN RAISE EXCEPTION 'Shared GIF and SVG access is incorrect: %',result; END IF;
+  FOREACH ext IN ARRAY ARRAY['fmt-own-svg','fmt-foreign-gif','fmt-foreign','fmt-unaudited','fmt-disguised','fmt-private'] LOOP
+    IF public.resolve_folder_share(token_hash,0,ext)->'images' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'Share opened % by ID',ext; END IF;
+  END LOOP;
+  IF public.resolve_folder_share(repeat('c',64),0,'fmt-gif') IS NOT NULL THEN RAISE EXCEPTION 'An unknown link opened a GIF'; END IF;
   UPDATE public.folder_shares SET expires_at = now() - interval '1 second' WHERE folder_id = 'test-share';
   IF public.resolve_folder_share(token_hash) IS NOT NULL OR public.resolve_folder_share(legacy_hash) IS NOT NULL THEN
     RAISE EXCEPTION 'Expired share resolved';
@@ -699,3 +734,65 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+-- Monthly limit reservations. Runs in a transaction that is rolled back.
+BEGIN;
+INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('00000000-0000-4000-8000-000000000009','limit@example.invalid',now());
+INSERT INTO public.authorized_emails(email) VALUES('limit@example.invalid');
+INSERT INTO auth.sessions(id,user_id) VALUES('00000000-0000-4000-8000-0000000000a9','00000000-0000-4000-8000-000000000009');
+INSERT INTO public.user_spending_limits(user_id,monthly_limit_usd) VALUES('00000000-0000-4000-8000-000000000009',1);
+DO $$
+DECLARE actor uuid:='00000000-0000-4000-8000-000000000009'; session uuid:='00000000-0000-4000-8000-0000000000a9';
+  payload jsonb:='{"model":"seedream-5.5","provider":"fal","prompt":"p","displayPrompt":"p","aspectRatio":"1:1","resolution":"1K"}';
+  r jsonb; t record; token uuid; log uuid:=gen_random_uuid(); request uuid:=gen_random_uuid(); job text;
+BEGIN
+  IF has_function_privilege('authenticated','public.enqueue_image_job_within_limit(uuid,uuid,text,jsonb,jsonb,numeric,integer)','EXECUTE')
+    OR has_function_privilege('authenticated','public.start_request_within_limit(uuid,uuid,uuid,text,text,text,numeric,integer)','EXECUTE')
+    OR has_function_privilege('authenticated','public.link_spending_usage(uuid,uuid,text)','EXECUTE')
+    OR has_any_column_privilege('authenticated','private.spending_reservations','SELECT,INSERT,UPDATE')
+    OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='private.spending_reservations'::regclass) THEN RAISE EXCEPTION 'Members can reach spending reservations'; END IF;
+  FOREACH job IN ARRAY ARRAY['hold-a','hold-b','hold-c'] LOOP
+    r:=public.enqueue_image_job_within_limit(actor,session,job,payload,'{}',0.3,1);
+    IF r->'created' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'Fitting job was refused: %',r; END IF;
+  END LOOP;
+  r:=public.enqueue_image_job_within_limit(actor,session,'hold-d',payload,'{}',0.3,1);
+  IF r->>'error' IS DISTINCT FROM 'limit' OR (r->>'reservedUsd')::numeric<>0.9 OR EXISTS(SELECT FROM public.generations WHERE id='hold-d')
+    THEN RAISE EXCEPTION 'Queue passed the limit: %',r; END IF;
+  IF public.enqueue_image_job_within_limit(actor,session,'hold-a',payload,'{}',0.3,1)->'created' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'Accepted retry was refused'; END IF;
+  -- Cancelled while waiting, failed after dispatch, completed with a pending and then a real charge.
+  DELETE FROM public.generations WHERE id='hold-a';
+  SELECT * INTO t FROM private.spending_totals(actor);
+  IF t.held<>0.6 OR t.held_count<>2 THEN RAISE EXCEPTION 'Cancelled job kept its hold: %',t; END IF;
+  token:=gen_random_uuid();PERFORM public.claim_image_job('hold-b',actor,token);PERFORM public.dispatch_image_job('hold-b',token,'{}');
+  PERFORM public.finish_image_job('hold-b',token,false);
+  SELECT * INTO t FROM private.spending_totals(actor);
+  IF t.held<>0.3 THEN RAISE EXCEPTION 'Failed job kept its hold: %',t; END IF;
+  token:=gen_random_uuid();PERFORM public.claim_image_job('hold-c',actor,token);PERFORM public.dispatch_image_job('hold-c',token,'{}');
+  PERFORM public.link_spending_usage(log,NULL,'hold-c');
+  SELECT * INTO t FROM private.spending_totals(actor);
+  IF t.held<>0.3 OR t.spent<>0 THEN RAISE EXCEPTION 'Link alone released the hold: %',t; END IF;
+  INSERT INTO public.usage_logs(id,user_id,action,model,image_count) VALUES(log,actor,'generate','seedream-5.5',1);
+  SELECT * INTO t FROM private.spending_totals(actor);
+  IF t.held<>0 OR t.spent<>0.3 OR t.unknown_cost<>1 THEN RAISE EXCEPTION 'Pending charge was double counted or lost its estimate: %',t; END IF;
+  UPDATE public.usage_logs SET estimated_cost=0.12 WHERE id=log;
+  PERFORM public.finish_image_job('hold-c',token,true);
+  SELECT * INTO t FROM private.spending_totals(actor);
+  IF t.held<>0 OR t.spent<>0.12 THEN RAISE EXCEPTION 'Actual charge did not replace the hold: %',t; END IF;
+  -- Direct requests: refused above the remainder, released by any ending and by age after a crash.
+  r:=public.start_request_within_limit(gen_random_uuid(),actor,session,'image',NULL,'minimax-h3',0.9,1);
+  IF r->>'reason' IS DISTINCT FROM 'spending' THEN RAISE EXCEPTION 'Direct request passed the limit: %',r; END IF;
+  r:=public.start_request_within_limit(request,actor,session,'image',NULL,'minimax-h3',0.8,1);
+  IF NOT (r->>'allowed')::boolean OR (SELECT held FROM private.spending_totals(actor))<>0.8 THEN RAISE EXCEPTION 'Direct request was not held: %',r; END IF;
+  UPDATE private.openai_requests SET started_at=now()-interval '11 minutes' WHERE id=request;
+  IF (SELECT held FROM private.spending_totals(actor))<>0 THEN RAISE EXCEPTION 'A crashed request kept its hold'; END IF;
+  -- No price: the existing per-model reserve, started while the total is below the limit.
+  payload:=payload||'{"model":"gemini-nano-banana-3"}';
+  FOREACH job IN ARRAY ARRAY['free-a','free-b','free-c'] LOOP r:=public.enqueue_image_job_within_limit(actor,session,job,payload,'{}'); END LOOP;
+  IF r->>'error' IS DISTINCT FROM 'limit' OR (r->>'reservedUsd')::numeric<>1 THEN RAISE EXCEPTION 'Unpriced jobs did not follow the existing reserve: %',r; END IF;
+  DELETE FROM public.user_spending_limits WHERE user_id=actor;
+  IF public.enqueue_image_job_within_limit(actor,session,'unlimited',payload,'{}',900,1)->'created' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'An account without a limit was refused'; END IF;
+  -- The functions an older server calls still work.
+  IF public.enqueue_image_job(actor,session,'older-server',payload,'{}')->'created' IS DISTINCT FROM 'true'::jsonb
+    OR NOT (public.start_openai_request(gen_random_uuid(),actor,session,'image')->>'allowed')::boolean THEN RAISE EXCEPTION 'An older server was refused'; END IF;
+END $$;
+ROLLBACK;

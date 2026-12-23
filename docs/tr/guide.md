@@ -168,7 +168,9 @@ Giriş izinlerini **Access** bölümünden yönetebilirsin; kendi erişimini bur
 
 Üyeler ve masaüstü kullanıcıları bu ayın tahmini harcamasını **AI settings** içinde görür (takvim ayı, UTC). Masaüstü uygulamasında aylık bütçeyi buradan belirlersin; boş bırakırsan limit olmaz. Web sürümünde yöneticiler kendi harcamalarını **Workspace admin → Settings → Monthly spending** bölümünde görür ve üyeler için varsayılan limiti buradan ayarlar. Bir hesaba ayrı limit verebilir ya da onu limitten muaf tutabilirler. Yöneticiler, kendi hesaplarına limit koymadıkça varsayılandan etkilenmez.
 
-Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kabul edilmiş işler yine tamamlanır; bu yüzden son istek harcamayı limitin biraz üzerine çıkarabilir.
+Limite ulaşıldığında yeni görsel, edit, video, Enhance ve Brainstorm istekleri *Spending Limit Reached* mesajıyla durur. Kuyruktaki ve süren görsel ile videolar kabul edildikleri andan itibaren, üretim kutusunda gösterilen fiyattan sayılır; aynı anda gönderilen istekler bu yüzden limiti birlikte aşamaz. İş bitince ayrılan tutarın yerine kaydedilen maliyet geçer; başarısız ya da iptal edilen iş tutarı geri verir. Bir üretim kalan tutardan pahalıysa, rakamları gösteren bir mesajla geri çevrilir.
+
+Bazı modellerin önceden belli bir fiyatı yoktur (GPT Image, token ile ücretlenen Nano Banana modelleri ve klip süresi bilinmeyen videolar). Bunlar toplam limitin altındayken başlar ve aşağıda anlatılan model ihtiyat tutarıyla sayılır; limitin biraz üzerine yalnızca sonuncusu çıkabilir. Enhance ve Brainstorm için tutar ayrılmaz, gerçek maliyetleri bitince eklenir.
 
 fal.ai bir isteğin ücretini sonuçtan sonra yayımlar; bu yüzden fal görselleri ve Seedance videoları önce maliyetsiz görünür. Sunucu gerçek ücreti birkaç dakika sonra fal faturasından okur, bulamazsa yaklaşık dört gün boyunca aralıklarla yeniden dener. Bunun için fal anahtarının fatura okuma izni olmalıdır: web kurulumunda `FAL_ADMIN_KEY` değişkenine fal'ın **BILLING** ön ayarıyla oluşturulmuş bir anahtar tanımla. Bu izin yoksa maliyetler bilinmiyor olarak kalır.
 

@@ -400,11 +400,37 @@ export class LocalWorkspace {
       if(!(time(row.created_at)>=periodStart))continue;
       const cost=row.estimated_cost==null||row.estimated_cost===''?NaN:Number(row.estimated_cost);
       if(Number.isFinite(cost))spent+=Math.max(0,cost);
-      else { unknownCostRequests++; spent+=unknownCostReserve(row); }
+      else { unknownCostRequests++; spent+=this.#linkedEstimate(row.id)??unknownCostReserve(row); }
     }
     if(Number.isFinite(spent))spent=Number(spent.toFixed(6));
+    const held=this.#openReservations(now).map(r=>r.estimated_cost??unknownCostReserve({model:r.model,image_count:r.units}));
+    const reservedUsd=Number(held.reduce((sum,usd)=>sum+usd,0).toFixed(6));
     const limit=this.setting('spendingLimit')?.monthlyLimitUsd??null;
-    return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&spent>=limit};
+    return {userId:this.user.id,limitUsd:limit,spentUsd:spent,unknownCostRequests,reservedUsd,reservedRequests:held.length,source:limit==null?'none':'workspace',workspaceLimitUsd:limit,periodStart:new Date(periodStart).toISOString(),blocked:limit!=null&&Number((spent+reservedUsd).toFixed(6))>=limit};
+  }
+  // Mirrors private.spending_reservations: a held estimate counts only while its
+  // own job or request is open and its usage record does not exist yet.
+  #openReservations(now) {
+    const open=this.db.prepare(`SELECT r.payload FROM jobs j JOIN records r ON r.collection='spending_reservations' AND r.id='job:'||j.id
+      WHERE json_extract(j.payload,'$.state')='dispatched' OR (json_extract(j.payload,'$.state') IN ('queued','preparing')
+        AND EXISTS(SELECT 1 FROM records g WHERE g.collection='generations' AND g.id=j.id))
+      UNION ALL SELECT r.payload FROM ledger l JOIN records r ON r.collection='spending_reservations' AND r.id='request:'||l.id
+      WHERE json_extract(l.payload,'$.state')='accepted' AND json_extract(l.payload,'$.at')>?`);
+    return open.all(now.getTime()-600_000).map(row=>JSON.parse(row.payload)).filter(r=>!r.usage_log_id||!this.get('usage_logs',r.usage_log_id));
+  }
+  #linkedEstimate(usageLogId) {
+    const row=this.db.prepare(`SELECT json_extract(payload,'$.estimated_cost') AS usd FROM records
+      WHERE collection='spending_reservations' AND json_extract(payload,'$.usage_log_id')=?`).get(String(usageLogId));
+    return row?.usd??null;
+  }
+  // As private.spending_denial: a known price must fit in what is left.
+  #spendingDenial(estimate) {
+    const status=this.spendingStatus();
+    if(status.limitUsd==null||(!status.blocked&&Number((status.spentUsd+status.reservedUsd+(estimate??0)).toFixed(6))<=status.limitUsd))return null;
+    return {...status,requestUsd:estimate??null};
+  }
+  #reserve(key,model,a) {
+    this.put('spending_reservations',key,{model,units:a.p_units??1,estimated_cost:a.p_estimated_cost??null,created_at:Date.now()});
   }
   job(id,value) {
     if(value!==undefined) {
@@ -431,6 +457,25 @@ export class LocalWorkspace {
   }
   workerRpc(name,a) { return this.#transaction(()=>this.workerOperation(name,a)); }
   workerOperation(name,a) {
+    if(name==='start_request_within_limit') {
+      const denial=this.#spendingDenial(a.p_estimated_cost);
+      if(denial)return {...denial,allowed:false,reason:'spending'};
+      const result=this.workerOperation('start_openai_request',a);
+      if(a.p_model&&result.allowed)this.#reserve(`request:${a.p_id}`,a.p_model,a);
+      return result;
+    }
+    if(name==='enqueue_image_job_within_limit') {
+      const denial=this.job(a.p_id)?null:this.#spendingDenial(a.p_estimated_cost);
+      if(denial)return {...denial,error:'limit'};
+      const result=this.workerOperation('enqueue_image_job',a);
+      if(result.created)this.#reserve(`job:${a.p_id}`,a.p_payload.model,a);
+      return result;
+    }
+    if(name==='link_spending_usage') {
+      const key=a.p_request_id?`request:${a.p_request_id}`:`job:${a.p_job_id}`,held=this.get('spending_reservations',key);
+      if(held&&!held.usage_log_id)this.put('spending_reservations',key,{...held,usage_log_id:a.p_usage_log_id});
+      return true;
+    }
     if(name==='start_openai_request') {
       if(a.p_kind==='image'&&a.p_generation_id) {
         const pending=this.db.prepare(`SELECT 1 FROM ledger WHERE json_extract(payload,'$.generationId')=?

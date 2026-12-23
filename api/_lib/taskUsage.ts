@@ -17,10 +17,13 @@ interface AcceptedTask {
   imageCount?: number; cost?: number | null;
   /** fal publishes the charge later; its billing check fills in the row. */
   fal?: { requestId: string; generationId?: string };
+  /** Hands the estimate held for this work over to the usage row. */
+  linkUsage?: (usageLogId: string) => Promise<void>;
 }
 /** Record a paid task at acceptance. True once its row exists, so nobody else has to log it. */
-export async function recordTaskUsage(db: SupabaseClient, { owner, taskKey, action, model, prompt, imageCount = 1, cost, fal }: AcceptedTask): Promise<boolean> {
+export async function recordTaskUsage(db: SupabaseClient, { owner, taskKey, action, model, prompt, imageCount = 1, cost, fal, linkUsage }: AcceptedTask): Promise<boolean> {
   const id = taskUsageId(owner, taskKey);
+  await linkUsage?.(id);
   try {
     const { error } = await db.from('usage_logs').upsert({ id, user_id: owner, action, model, prompt: prompt.slice(0,500), image_count: imageCount, estimated_cost: cost ?? null }, { onConflict: 'id', ignoreDuplicates: true });
     if (error) throw error;

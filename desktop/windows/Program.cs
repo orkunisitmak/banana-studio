@@ -221,8 +221,13 @@ internal sealed class StudioWindow : Form
     {
         if (healthReported) return;
         healthReported = true;
-        Updater.ReportHealthy();
-        _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => Updater.CleanFinishedStages(), TaskScheduler.Default);
+        _ = Task.Run(async () =>
+        {
+            await Updater.ReportHealthy();
+            // The updater still runs from its stage until it has seen the marker.
+            await Task.Delay(TimeSpan.FromSeconds(30));
+            Updater.CleanFinishedStages();
+        });
     }
 
     private void ShowFailure(string message) { if (!closed) status.ShowFailure(message); }

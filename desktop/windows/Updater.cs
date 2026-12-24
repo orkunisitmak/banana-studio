@@ -281,9 +281,23 @@ internal static partial class Updater
     }
 
     // Called once the workspace page has loaded: the updater can then discard the old install.
-    internal static void ReportHealthy()
+    internal static Task ReportHealthy()
     {
-        if (stageReportingHealth != null) try { File.WriteAllText(Path.Combine(stageReportingHealth, HealthyMarker), "ok"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        var stage = stageReportingHealth;
+        return stage == null ? Task.CompletedTask : WriteHealthy(() => File.WriteAllText(Path.Combine(stage, HealthyMarker), "ok"), HealthTimeout, TimeSpan.FromSeconds(1));
+    }
+
+    // The updater rolls back a version that leaves no marker, so a write that is blocked for a
+    // moment is retried for as long as the updater waits.
+    internal static async Task<bool> WriteHealthy(Action write, TimeSpan limit, TimeSpan pause)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try { write(); return true; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { if (waited.Elapsed >= limit) return false; }
+            await Task.Delay(pause).ConfigureAwait(false);
+        }
     }
 
     internal static void DiscardStage(string stage) { stageInProgress = null; TryDeleteDirectory(stage); }
@@ -493,6 +507,12 @@ internal static partial class Updater
             catch (InstallUnchangedException) { unchanged = true; }
             Require(unchanged && !launched && Marker(locked) == "old" && !Backups("locked"), "first move fails, install unchanged");
             Require(Marker(Path.Combine(directory, "deleteNew")) == "new", "deleteNew kept the new copy in place");
+
+            // One blocked write of the health marker must not roll back a working update.
+            var writes = 0;
+            Require(WriteHealthy(() => { if (++writes < 3) throw new IOException("held by antivirus"); }, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(10)).GetAwaiter().GetResult() && writes == 3, "health marker retried until written");
+            writes = 0;
+            Require(!WriteHealthy(() => { writes++; throw new UnauthorizedAccessException("denied"); }, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(10)).GetAwaiter().GetResult() && writes > 1, "health marker gives up at the limit");
         }
         finally { TryDeleteDirectory(directory); }
     }

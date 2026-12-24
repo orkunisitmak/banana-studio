@@ -255,8 +255,10 @@ internal static partial class Updater
             CopyDirectory(payloadApp, target);
             stop = launch();
             var deadline = Stopwatch.StartNew();
-            while (deadline.Elapsed < timeout)
+            while (true)
             {
+                // The time is read first, so a marker written during the last wait still counts.
+                var last = deadline.Elapsed >= timeout;
                 if (healthy())
                 {
                     // Antivirus often holds the just-closed old exe for a moment; a single attempt would leave a
@@ -264,6 +266,7 @@ internal static partial class Updater
                     try { delete(backup); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
                     return true;
                 }
+                if (last) break;
                 Thread.Sleep(250);
             }
         }
@@ -507,6 +510,12 @@ internal static partial class Updater
             catch (InstallUnchangedException) { unchanged = true; }
             Require(unchanged && !launched && Marker(locked) == "old" && !Backups("locked"), "first move fails, install unchanged");
             Require(Marker(Path.Combine(directory, "deleteNew")) == "new", "deleteNew kept the new copy in place");
+
+            // A marker written during the last wait still counts: it is read once more before rolling back.
+            var late = Install("late", "old");
+            var checks = 0;
+            Require(Apply(late, Install("lateNew", "new"), () => () => { }, () => ++checks > 1, TimeSpan.FromMilliseconds(100)), "marker written during the last wait");
+            Require(Marker(late) == "new" && !Backups("late"), "late marker kept the new version");
 
             // One blocked write of the health marker must not roll back a working update.
             var writes = 0;

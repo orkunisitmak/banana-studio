@@ -10,11 +10,15 @@
   color: var(--pr-text);
   color-scheme: dark;
   outline: none;
+  /* Every button, picker and icon button in the box takes its size from here. */
+  --pr-control: 44px;
+  --pr-control-pad: 14px;
+  --pr-control-gap: 8px;
 }
 
 .pr-create .pr-composer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 10px 16px;
   max-height: calc(100dvh - var(--pr-head) - var(--pr-bar-inset) - var(--pr-keyboard, 0px) - 12px);
   padding: 14px 18px;
@@ -25,16 +29,34 @@
   background: linear-gradient(138deg, #2a4474, var(--pr-panel) 47%, #122041);
   box-shadow: inset 0 1px 3px #e1f2ff12, 0 18px 60px -12px #010719f2;
 }
+.pr-composer :where(
+  .pr-compose-mode, .pr-compose-model > button, .pr-prompt-line > button, .pr-compose-fold, .pr-compose-unfold,
+  .pr-refs .pr-add, .pr-prompt-assist > button,
+  .pr-prompt-settings :is(.pr-secondary, .pr-field, .pr-chip, [aria-label="Image count"]), .pr-compose-generate
+) {
+  min-height: var(--pr-control);
+  font-size: .8125rem;
+}
+.pr-composer :where(
+  .pr-compose-mode > button, .pr-compose-model > button, .pr-prompt-line > :is(.pr-prompt-text-button, .pr-secondary), .pr-refs .pr-add,
+  .pr-prompt-assist > button, .pr-prompt-settings :is(.pr-secondary, .pr-field, .pr-chip), .pr-compose-generate
+) {
+  padding-inline: var(--pr-control-pad);
+  gap: 8px;
+}
+.pr-composer :where(.pr-prompt-line > .pr-icon, .pr-compose-fold, .pr-compose-unfold) { flex: none; width: var(--pr-control); }
+.pr-composer [aria-label="Image count"] > span { font-size: inherit; }
+
 /* The prompt tools share the first row with the mode and model. */
 .pr-compose-prompt { display: contents; }
-.pr-composer .pr-prompt-line { grid-area: 1 / 1 / 2 / -1; justify-self: end; margin: 0; flex-wrap: nowrap; }
+.pr-composer .pr-prompt-line { grid-area: 1 / 3; justify-self: end; margin: 0; flex-wrap: nowrap; }
 .pr-composer .pr-prompt-line > label { display: none; }
-.pr-compose-top { grid-area: 1 / 1 / 2 / -1; }
+.pr-compose-top { grid-area: 1 / 1 / 2 / 3; min-width: 0; }
 .pr-composer .pr-prompt-input, .pr-create-messages { grid-column: 1 / -1; }
 .pr-composer .pr-prompt-toolbar { grid-column: 1; align-self: center; }
-.pr-compose-dock { grid-column: 2; align-self: end; }
+.pr-compose-dock { grid-column: 2 / -1; align-self: end; }
 
-.pr-compose-fold, .pr-compose-unfold { display: none; flex: none; width: 40px; height: 40px; place-items: center; }
+.pr-compose-fold, .pr-compose-unfold { display: none; place-items: center; }
 
 .pr-drop-indicator {
   position: absolute;
@@ -59,13 +81,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--pr-control-gap);
 }
 
 .pr-compose-top { flex-wrap: nowrap; }
 .pr-compose-top h1 { margin-right: 6px; font-size: 1.25rem; line-height: 1.12; white-space: nowrap; }
 .pr-compose-heading { display: flex; flex: none; align-items: center; gap: 12px; }
-.pr-compose-provider { flex: none; white-space: nowrap; }
+.pr-compose-provider { flex: none; margin-left: 6px; font-size: .8125rem; white-space: nowrap; color: var(--pr-muted); }
 .pr-compose-mode {
   display: flex;
   flex: none;
@@ -77,28 +99,21 @@
 .pr-compose-mode button {
   display: flex;
   align-items: center;
-  min-height: 36px;
-  padding-inline: 13px;
-  gap: 6px;
-  font-size: .8125rem;
   font-weight: 500;
   border-radius: 999px;
 }
 .pr-compose-model { display: flex; min-width: 0; max-width: 100%; justify-content: flex-end; }
 .pr-compose-model > button {
   max-width: 100%;
-  min-height: 44px;
-  padding-inline: 15px;
   border-color: rgb(184 212 255 / 30%);
   background: rgb(8 22 50 / 56%);
   color: var(--pr-text);
 }
-.pr-compose-model > button span { font-size: .875rem; }
 .pr-model-orb {
   display: block;
   flex: none;
-  width: 19px;
-  height: 19px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background:
     radial-gradient(circle at 30% 23%, #fff, transparent 32%),
@@ -106,16 +121,11 @@
   box-shadow: inset 0 1px 2px #fff8, inset -2px -3px 4px #0a236460, 0 0 12px #5e92ff55;
 }
 
-.pr-prompt-line { min-height: 40px; }
 .pr-prompt-text-button {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
-  padding-inline: 6px;
-  gap: 6px;
-  font-size: .8125rem;
   color: var(--pr-muted);
-  border-radius: 8px;
+  border-radius: 999px;
 }
 .pr-prompt-text-button:hover:not(:disabled) { color: var(--pr-text); }
 .pr-composer .pr-prompt-input {
@@ -142,11 +152,9 @@
 .pr-composer #pr-prompt::placeholder { color: var(--pr-muted); }
 
 /* Everything that feeds the prompt sits on its own surface: media, then the ways to add more. */
-.pr-prompt-foot { display: flex; align-items: flex-end; gap: 8px; padding-top: 10px; }
-.pr-prompt-assist { display: flex; flex: none; gap: 6px; }
-.pr-prompt-assist button { min-height: 40px; height: 40px; }
-.pr-prompt-assist .pr-enhance { width: auto; padding-inline: 13px; gap: 7px; font-size: .8125rem; font-weight: 500; }
-.pr-refs { gap: 6px; }
+.pr-prompt-foot { display: flex; align-items: flex-end; gap: var(--pr-control-gap); padding-top: 10px; }
+.pr-prompt-assist { display: flex; flex: none; gap: var(--pr-control-gap); }
+.pr-prompt-assist .pr-enhance { width: auto; font-weight: 500; }
 .pr-refs:has(.pr-ref)::after { content: ''; flex-basis: 100%; height: 2px; order: 1; }
 .pr-refs > :not(.pr-ref) { order: 2; }
 .pr-refs .pr-ref {
@@ -159,10 +167,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 40px;
-  padding-inline: 12px;
-  gap: 6px;
-  font-size: .8125rem;
   font-weight: 500;
   white-space: nowrap;
   color: #d9e7ff;
@@ -221,7 +225,7 @@
 .pr-composer .pr-prompt-settings { width: 100%; }
 .pr-composer .pr-prompt-settings > * { flex: 1 1 auto; justify-content: space-between; max-width: 100%; }
 .pr-composer .pr-prompt-settings > button > svg + span { margin-right: auto; }
-/* Price and Generate stay in reach while the form scrolls behind them. */
+/* Price and Generate stay in reach while the form scrolls behind them; the blur shows only then. */
 .pr-compose-dock {
   position: sticky;
   bottom: 0;
@@ -229,31 +233,23 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 7px;
-  border: 1px solid #b8d4ff4d;
-  border-radius: 32px;
-  background: #101f44f5;
-  box-shadow: 0 14px 34px -12px #010719d9;
+  border-radius: 22px;
+  backdrop-filter: blur(16px);
 }
+/* Three lines of price still fit the height of a button. */
 .pr-compose-dock .pr-cost {
-  display: grid;
   flex: 1 1 auto;
   min-width: min-content;
-  padding-left: 16px;
   font-size: .6875rem;
   font-variant-numeric: tabular-nums;
   color: var(--pr-muted);
-  line-height: 1.35;
+  line-height: 14px;
 }
-.pr-cost strong { font-size: .9375rem; color: var(--pr-text); font-weight: 600; }
-.pr-compose-dock .pr-compose-generate {
-  flex: 0 1 auto;
-  min-width: 8rem;
-  min-height: 48px;
-  padding-inline: 20px;
-}
+.pr-cost strong { font-size: .875rem; color: var(--pr-text); font-weight: 600; }
+.pr-cost-note { display: block; }
+.pr-compose-dock .pr-compose-generate { flex: 0 1 auto; min-width: 8rem; }
 .pr-compose-dock .pr-compose-generate:only-child { flex: 1; }
-.pr-compose-dock .pr-compose-generate:disabled { opacity: 1; color: #c4d4ed; background-color: #accdff17; }
+.pr-compose-dock .pr-compose-generate:disabled { opacity: 1; color: #d9e7ff; border-color: #87adff66; background-color: #2455e673; }
 .pr-composer-popover {
   position: fixed;
   z-index: 220;
@@ -275,6 +271,8 @@
 
 @media (max-width: 1180px) {
   .pr-compose-top h1, .pr-compose-provider { display: none; }
+  /* Without the title the row starts at the mode switch. */
+  .pr-compose-heading { display: contents; }
 }
 
 @media (max-width: 940px) {
@@ -302,7 +300,7 @@
 
 @media (max-width: 660px) {
   /* One wrapping row flow: mode and tools, prompt, model and settings, price and Generate. */
-  .pr-create { width: calc(100% - 2 * max(8px, 2.6vw)); }
+  .pr-create { --pr-control-gap: 6px; width: calc(100% - 2 * max(8px, 2.6vw)); }
   .pr-create .pr-composer { flex-flow: row wrap; align-items: center; align-content: flex-start; padding: 10px; gap: 8px 6px; }
   .pr-composer :is(.pr-compose-top, .pr-prompt-toolbar, .pr-prompt-settings) { display: contents; }
   .pr-composer .pr-prompt-line { order: 1; margin-left: auto; gap: 4px; }
@@ -311,31 +309,38 @@
   .pr-compose-model, .pr-prompt-settings > [aria-label="Image count"] { order: 4; }
   .pr-compose-model { flex: 10 1 50%; }
   .pr-prompt-settings > * { order: 5; }
-  .pr-compose-dock { order: 6; flex: 1 0 100%; gap: 8px; padding: 6px; }
+  .pr-compose-dock {
+    order: 6;
+    flex: 1 0 100%;
+    gap: 8px;
+    padding: 6px;
+    border: 1px solid #b8d4ff4d;
+    border-radius: 32px;
+    background: #101f44f5;
+    box-shadow: 0 14px 34px -12px #010719d9;
+  }
 
-  .pr-compose-fold, .pr-compose-unfold, .pr-prompt-line > .pr-icon, .pr-prompt-text-button { width: 44px; height: 44px; }
-  .pr-prompt-text-button { justify-content: center; padding: 0; }
-  .pr-prompt-text-button svg { width: 18px; height: 18px; }
+  .pr-composer .pr-prompt-text-button { justify-content: center; width: var(--pr-control); padding: 0; }
+  .pr-prompt-line > button svg { width: 18px; height: 18px; }
   .pr-compose-mode { padding: 0; }
   .pr-compose-mode button { justify-content: center; min-width: 44px; min-height: 44px; padding-inline: 12px; }
   .pr-compose-mode svg { display: none; }
   .pr-compose-model > button, .pr-prompt-settings > button { padding-inline: 9px; gap: 3px; }
   .pr-compose-model > button { padding-inline: 11px 9px; }
-  .pr-compose-model > button span { font-size: .8125rem; }
   .pr-prompt-settings > button > span > svg, .pr-prompt-settings > button > svg:first-child { display: none; }
   .pr-prompt-settings > [aria-label="Image count"] { flex: 1 0 auto; justify-content: space-between; padding: 0; }
   .pr-prompt-settings > [aria-label="Image count"] button { width: 44px; height: 44px; margin-block: -1px; }
   .pr-composer .pr-prompt-input textarea { min-height: 48px; }
   .pr-composer .pr-prompt-foot { padding-top: 8px; }
-  .pr-composer .pr-prompt-assist button { min-width: 44px; height: 44px; }
-  .pr-composer .pr-prompt-assist .pr-enhance { width: 44px; padding: 0; }
+  .pr-composer .pr-prompt-assist button { min-width: var(--pr-control); }
+  .pr-composer .pr-prompt-assist .pr-enhance { width: var(--pr-control); padding: 0; }
   .pr-enhance span { display: none; }
-  .pr-refs .pr-add { min-width: 44px; height: 44px; padding-inline: 11px; }
+  .pr-refs .pr-add { min-width: var(--pr-control); padding-inline: 11px; gap: 6px; }
   /* Video adds two more buttons; without icons they still share one row. */
   .pr-refs:has([aria-label="Add audio input"]) { gap: 4px; }
   .pr-refs:has([aria-label="Add audio input"]) .pr-add { padding-inline: 8px; }
   .pr-refs:has([aria-label="Add audio input"]) .pr-add svg { display: none; }
-  .pr-compose-dock .pr-cost { flex: 1 1 0; padding-left: 10px; line-height: 1.3; }
+  .pr-compose-dock .pr-cost { flex: 1 1 0; padding-left: 10px; }
   .pr-cost > :first-child { display: none; }
   .pr-compose-dock .pr-compose-generate { flex: 0 0 auto; min-width: 0; max-width: 62%; padding-inline: 16px; }
   .pr-compose-dock .pr-compose-generate svg:last-child:not(.animate-spin) { display: none; }

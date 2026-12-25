@@ -64,8 +64,8 @@ export function MuseVideo2Settings({ config, onChange }: { config: GenerationCon
       onSelect={(videoAspectRatio: VideoAspectRatio) => onChange({ ...config, videoAspectRatio })} />
     <Dropdown label="Duration" icon={Clock} compact value={String(config.videoDuration ?? 5)} options={durations}
       onSelect={value => onChange({ ...config, videoDuration: Number(value) })} />
-    <span className="inline-flex min-w-0 items-center gap-2 py-1 text-xs text-[var(--pr-muted)]">
-      <span className="pr-chip px-2 py-1 font-medium tabular-nums">720p</span>
+    <span className="inline-flex min-w-0 items-center gap-2 text-[13px] text-[var(--pr-muted)]">
+      <span className="font-medium tabular-nums">720p</span>
       <span className="inline-flex items-center gap-1.5">
         <Volume2 className="h-4 w-4 shrink-0 text-royal-300" aria-hidden="true" /> Synchronized sound
       </span>

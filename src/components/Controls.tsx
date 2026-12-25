@@ -3213,9 +3213,9 @@ export const Controls: React.FC<ControlsProps> = ({
                     aria-haspopup="dialog"
                     aria-expanded={isTemplateMenuOpen}
                     aria-label="Templates"
-                    className="pr-icon grid h-10 w-10 shrink-0 place-items-center aria-expanded:bg-royal-500/30"
+                    className="pr-icon grid place-items-center aria-expanded:bg-royal-500/30"
                 >
-                    <LayoutTemplate className="h-[18px] w-[18px]" />
+                    <LayoutTemplate className="h-4 w-4" />
                 </button>
 
                 {/* Template Menu Dropdown */}
@@ -3351,12 +3351,12 @@ export const Controls: React.FC<ControlsProps> = ({
                     aria-label="Brainstorm Ideas"
                     aria-haspopup="dialog"
                     aria-expanded={isBrainstormPanelOpen}
-                    className="pr-icon grid h-10 w-10 shrink-0 place-items-center aria-expanded:bg-royal-500/30"
+                    className="pr-icon grid place-items-center aria-expanded:bg-royal-500/30"
                 >
                     {isBrainstormPreparing ? (
-                      <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <Lightbulb className="h-[18px] w-[18px]" />
+                      <Lightbulb className="h-4 w-4" />
                     )}
                 </button>
 
@@ -3587,7 +3587,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 : <Dropdown label="Model" value={config.imageModel} options={imageModelOptions} onSelect={updateImageModel} icon={ModelOrb} compact />}
             </div>
           )}
-          {modelAvailable && providerRoute.provider && <span className="pr-chip pr-compose-provider px-2.5 py-1 text-xs">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
+          {modelAvailable && providerRoute.provider && <span className="pr-compose-provider">Provider · {PROVIDER_LABELS[providerRoute.provider]}</span>}
         </div>
 
         <div className="pr-compose-prompt">
@@ -3595,7 +3595,7 @@ export const Controls: React.FC<ControlsProps> = ({
             <label htmlFor="pr-prompt" className="pr-label mr-auto">Prompt</label>
             {undoStack.length > 0 && (
               <button type="button" onClick={handleUndo} title="Undo" className="pr-prompt-text-button">
-                <RotateCcw className="h-3.5 w-3.5" /> <span className="max-[660px]:sr-only">Undo</span>
+                <RotateCcw className="h-4 w-4" /> <span className="max-[660px]:sr-only">Undo</span>
               </button>
             )}
             {hasContentToClear && (
@@ -3605,7 +3605,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 className="pr-prompt-text-button hover:text-red-300"
                 title={isMuseVideo2 ? 'Clear prompt and media' : 'Clear Prompt & Images'}
               >
-                <Eraser className="h-3.5 w-3.5" /> <span className="max-[660px]:sr-only">Clear</span>
+                <Eraser className="h-4 w-4" /> <span className="max-[660px]:sr-only">Clear</span>
               </button>
             )}
             {promptTools}
@@ -3758,7 +3758,7 @@ export const Controls: React.FC<ControlsProps> = ({
           {!settings.loading && !settings.error && !textAvailable && <span role="status" className="text-xs text-amber-300">Enable a text model in workspace settings to use Enhance and Brainstorm.</span>}
           {modelInputError && modelInputError !== EMPTY_PROMPT_MESSAGE && <p role={sunburstError ? 'alert' : 'status'} className={`text-xs leading-5 ${config.prompt.trim() ? 'text-amber-200' : 'text-[var(--pr-light)]'}`}>{modelInputError}</p>}
           {generationError && generationError !== modelInputError && <p role="alert" className="pr-create-error">{generationError}</p>}
-          {attachmentError && <div role="alert" className="pr-create-error flex items-start justify-between gap-3"><span className="whitespace-pre-line">{attachmentError}</span><button type="button" aria-label="Dismiss attachment message" onClick={() => setAttachmentError(null)} className="shrink-0 rounded-full p-1 text-gray-200 hover:text-white"><X className="h-4 w-4" /></button></div>}
+          {attachmentError && <div role="alert" className="pr-create-error flex items-start justify-between gap-3"><span className="whitespace-pre-line">{attachmentError}</span><button type="button" aria-label="Dismiss attachment message" onClick={() => setAttachmentError(null)} className="-my-2.5 -mr-3 grid h-11 w-11 shrink-0 place-items-center rounded-full text-gray-200 hover:text-white"><X className="h-4 w-4" /></button></div>}
         {hasStaleEnhancedPrompt && (
           <div className="flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between" role="alert">
             <div className="flex min-w-0 items-start gap-2.5">
@@ -3775,9 +3775,9 @@ export const Controls: React.FC<ControlsProps> = ({
             <button
               type="button"
               onClick={handleRevertEnhancedPrompt}
-              className="flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-300/50 hover:bg-amber-400/15 hover:text-white"
+              className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3.5 text-[13px] font-semibold text-amber-200 transition-colors hover:border-amber-300/50 hover:bg-amber-400/15 hover:text-white"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-4 w-4" />
               Revert first
             </button>
           </div>
@@ -3792,7 +3792,7 @@ export const Controls: React.FC<ControlsProps> = ({
         {enhanceError && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-3 text-xs text-amber-100" role="alert">
             <span>{enhanceError}</span>
-            <button type="button" onClick={() => setEnhanceError(null)} aria-label="Dismiss Enhance message" className="shrink-0 text-amber-200 hover:text-white">
+            <button type="button" onClick={() => setEnhanceError(null)} aria-label="Dismiss Enhance message" className="-my-3 -mr-3.5 grid h-11 w-11 shrink-0 place-items-center rounded-full text-amber-200 hover:text-white">
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -3863,7 +3863,7 @@ export const Controls: React.FC<ControlsProps> = ({
                 </button>
                 {showPrice && (
                   <div className="pr-cost" title={!isVideoMode ? imageCostPreview.description : undefined}>
-                    <span>{activeRequests > 0 ? 'Next estimate' : 'Estimate'}</span>
+                    <span>{activeRequests > 0 ? 'Next estimate' : 'Estimate'}</span>{' '}
                     <strong aria-hidden="true"><PriceText price={nextPrice} /></strong>
                     {!isVideoMode && imageCostPreview.note && <span className="pr-cost-note">{imageCostPreview.note}</span>}
                   </div>
@@ -3894,15 +3894,15 @@ export const Controls: React.FC<ControlsProps> = ({
                     )}
 
                     <div className="relative z-10 flex flex-col items-center gap-0.5 leading-tight">
-                      {isDraftLoading ? <span className={`flex items-center gap-1.5 text-xs ${busyLabelClass}`}><Loader2 className={`h-3.5 w-3.5 shrink-0 animate-spin ${busySpinnerClass}`} />Loading references...</span> : uploadingReferenceVideos > 0 ? (
-                          <span className={`flex items-center gap-1.5 text-xs ${busyLabelClass}`}>
-                            <Loader2 className={`h-3.5 w-3.5 shrink-0 animate-spin ${busySpinnerClass}`} />
+                      {isDraftLoading ? <span className={`flex items-center gap-2 ${busyLabelClass}`}><Loader2 className={`h-4 w-4 shrink-0 animate-spin ${busySpinnerClass}`} />Loading references...</span> : uploadingReferenceVideos > 0 ? (
+                          <span className={`flex items-center gap-2 ${busyLabelClass}`}>
+                            <Loader2 className={`h-4 w-4 shrink-0 animate-spin ${busySpinnerClass}`} />
                             Uploading video...
                           </span>
                       ) : activeRequests > 0 ? (
                           <>
-                            <span className={`flex items-center gap-1.5 whitespace-nowrap text-xs ${busyLabelClass}`}>
-                              <Loader2 className={`h-3.5 w-3.5 shrink-0 animate-spin ${busySpinnerClass}`} />
+                            <span className={`flex items-center gap-2 whitespace-nowrap ${busyLabelClass}`}>
+                              <Loader2 className={`h-4 w-4 shrink-0 animate-spin ${busySpinnerClass}`} />
                               {generationProgress
                                 ? `${generationProgress.completed}/${generationProgress.total}`
                                 : `Generating (${activeRequests})`
@@ -3910,7 +3910,7 @@ export const Controls: React.FC<ControlsProps> = ({
                             </span>
                           </>
                       ) : (
-                          <span className="flex items-center gap-2 text-sm">
+                          <span className="flex items-center gap-2">
                             {hasStaleEnhancedPrompt ? 'Re-enhance required' : isVideoMode ? videoActionLabel : 'Generate image'}
                             {hasStaleEnhancedPrompt
                               ? <AlertTriangle className="h-4 w-4 shrink-0" />

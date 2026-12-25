@@ -95,7 +95,7 @@ export const H3MaxTimeControl: React.FC<{ label: string; name: string; value: nu
             event.currentTarget.blur();
           }
         }}
-        className="h-10 w-20 min-w-0 bg-transparent text-right text-base font-medium tabular-nums text-[var(--pr-text)] caret-[var(--pr-focus)] sm:text-sm"
+        className="h-10 w-20 min-w-0 bg-transparent text-right text-base font-medium tabular-nums text-[var(--pr-text)] caret-[var(--pr-focus)] sm:text-[13px]"
       />
       <span className="text-[var(--pr-muted)]">s</span>
     </label>

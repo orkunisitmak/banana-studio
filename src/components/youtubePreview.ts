@@ -1,12 +1,25 @@
 export const DESKTOP_PREVIEW_WIDTHS = [1280, 1440, 1600, 1920, 2560] as const;
 export const MOBILE_PREVIEW_WIDTHS = [320, 360, 390, 430] as const;
-export type PreviewDevice = 'desktop' | 'mobile';
+export type PreviewDevice = 'desktop' | 'upnext' | 'mobile';
 
 /** Measured on youtube.com on 2026-09-25.
  * Wide home feeds retain three columns, capped at 700px per thumbnail.
+ * Watch-page "Up next" sidebar uses 168px × 94.5px (16:9) compact thumbnails inside a 402px secondary column.
  * Mobile models the responsive website, not a claim about the native app.
  */
 export function getPreviewLayout(device: PreviewDevice, width: number) {
+  if (device === 'upnext') {
+    const thumbnailWidth = 168;
+    return {
+      columns: 1,
+      sidebar: 0,
+      padding: 24,
+      gap: 8,
+      feedWidth: 402,
+      thumbnailWidth,
+      thumbnailHeight: thumbnailWidth * 9 / 16,
+    };
+  }
   const columns = device === 'mobile' ? 1 : 3;
   const sidebar = device === 'mobile' ? 0 : width > 1312 ? 240 : 72;
   const padding = device === 'mobile' ? 20 : 24;

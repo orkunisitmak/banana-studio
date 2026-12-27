@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Monitor, Smartphone, Sun, Moon, Menu, Search, Mic, Bell, Home, PlaySquare, Compass, MoreVertical, Shuffle, Crosshair, Youtube, CheckCircle2, History, ChevronLeft, ChevronRight, ChevronDown, Pencil, ImageOff, Loader2 } from 'lucide-react';
+import { X, Monitor, Smartphone, ListVideo, Sun, Moon, Menu, Search, Mic, Bell, Home, PlaySquare, Compass, MoreVertical, Shuffle, Crosshair, Youtube, CheckCircle2, History, ChevronLeft, ChevronRight, ChevronDown, Pencil, ImageOff, Loader2, Play } from 'lucide-react';
 import type { GeneratedMedia } from '../types';
 import { DESKTOP_PREVIEW_WIDTHS, MOBILE_PREVIEW_WIDTHS, PREVIEW_EXAMPLES, getPreviewLayout, type PreviewDevice } from './youtubePreview';
 import { youtubePreviewStyles } from './youtubePreviewStyles';
@@ -75,6 +75,7 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
   const [titleEdit, setTitleEdit] = useState<{ source: string; value: string } | null>(null);
   const title = titleEdit?.source === initialTitle ? titleEdit.value : initialTitle || 'Your next video';
   const [channel, setChannel] = useState(channelName || 'Your channel');
+  const [duration, setDuration] = useState('12:48');
   const [position, setPosition] = useState(() => window.innerWidth < 768 ? 0 : 1);
   const dialog = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -85,8 +86,9 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
   const hasNext = currentIndex >= 0 && currentIndex < totalImages - 1;
   const navigationRef = useRef({ onNavigate, hasPrevious, hasNext });
   navigationRef.current = { onNavigate, hasPrevious, hasNext };
-  const width = device === 'desktop' ? desktopWidth || (windowWidth >= 1024 ? windowWidth : 1440) : mobileWidth;
+  const width = device === 'mobile' ? mobileWidth : desktopWidth || (windowWidth >= 1024 ? windowWidth : 1440);
   const layout = getPreviewLayout(device, width);
+  const badgeDuration = duration.trim();
   const reveal = () => {
     const container = scroll.current; const card = selectedCard.current;
     if (!container || !card) return;
@@ -160,21 +162,25 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
     <div className="ytp-toolbar">
       <div className="ytp-controls pr-panel">
         <div className="ytp-switch" role="group" aria-label="Preview device">
-          {(['desktop', 'mobile'] as const).map(value => (
-            <button type="button" key={value} className={device === value ? 'pr-primary' : undefined} aria-pressed={device === value}
-              onClick={() => { if (device !== value) { setDevice(value); setPosition(value === 'mobile' ? 0 : 1); } }}>
-              {value === 'desktop' ? <Monitor size={17} /> : <Smartphone size={17} />}
-              {value === 'desktop' ? 'Desktop' : 'Mobile web'}
+          {([
+            { value: 'desktop', label: 'Desktop', icon: <Monitor size={17} /> },
+            { value: 'upnext', label: 'Up next', icon: <ListVideo size={17} /> },
+            { value: 'mobile', label: 'Mobile web', icon: <Smartphone size={17} /> },
+          ] as const).map(option => (
+            <button type="button" key={option.value} className={device === option.value ? 'pr-primary' : undefined} aria-pressed={device === option.value}
+              onClick={() => { if (device !== option.value) { setDevice(option.value); setPosition(option.value === 'mobile' ? 0 : 1); } }}>
+              {option.icon}
+              {option.label}
             </button>
           ))}
         </div>
         <div className="ytp-viewport">
           <label className="ytp-size-label">
             <span className="ytp-sr-only">Preview viewport width</span>
-            <select className="pr-field" aria-label="Preview viewport width" value={device === 'desktop' ? desktopWidth : mobileWidth}
-              onChange={event => device === 'desktop' ? setDesktopWidth(Number(event.target.value)) : setMobileWidth(Number(event.target.value))}>
-              {device === 'desktop' && <option value={0}>{windowWidth >= 1024 ? 'Current window' : 'Desktop reference'} · {windowWidth >= 1024 ? windowWidth : 1440}px</option>}
-              {(device === 'desktop' ? DESKTOP_PREVIEW_WIDTHS : MOBILE_PREVIEW_WIDTHS).map(value => <option key={value} value={value}>{`${value}px ${device === 'desktop' ? 'window' : 'phone'}`}</option>)}
+            <select className="pr-field" aria-label="Preview viewport width" value={device === 'mobile' ? mobileWidth : desktopWidth}
+              onChange={event => device === 'mobile' ? setMobileWidth(Number(event.target.value)) : setDesktopWidth(Number(event.target.value))}>
+              {device !== 'mobile' && <option value={0}>{windowWidth >= 1024 ? 'Current window' : 'Desktop reference'} · {windowWidth >= 1024 ? windowWidth : 1440}px</option>}
+              {(device === 'mobile' ? MOBILE_PREVIEW_WIDTHS : DESKTOP_PREVIEW_WIDTHS).map(value => <option key={value} value={value}>{`${value}px ${device === 'mobile' ? 'phone' : 'window'}`}</option>)}
             </select>
             <ChevronDown size={16} aria-hidden="true" />
           </label>
@@ -197,27 +203,62 @@ export const YouTubePreviewDialog: React.FC<Props> = ({ media, initialTitle, cha
           <div>
             <label>Video title<input className="pr-field" value={title} maxLength={100} onChange={event => setTitleEdit({ source: initialTitle, value: event.target.value })} /></label>
             <label>Channel<input className="pr-field" value={channel} maxLength={60} onChange={event => setChannel(event.target.value)} /></label>
+            <label>Duration<input className="pr-field" value={duration} maxLength={12} placeholder="12:48" onChange={event => setDuration(event.target.value)} /></label>
           </div>
         </details>
       </div>
     </div>
-    <div className="ytp-scroll" ref={scroll} tabIndex={0} aria-label="YouTube homepage mockup; scroll to explore at actual display size">
-      <div className="ytp-canvas" data-device={device} data-sidebar={layout.sidebar === 240 ? 'expanded' : 'mini'} data-theme={dark ? 'dark' : 'light'} style={{ width, '--ytp-columns': layout.columns, '--ytp-sidebar': `${layout.sidebar}px`, '--ytp-padding': `${layout.padding}px`, '--ytp-gap': `${layout.gap}px`, '--ytp-feed-width': `${layout.feedWidth}px` } as React.CSSProperties}>
-        <div className="ytp-masthead" aria-hidden="true"><Menu size={22} /><span className="ytp-logo"><Youtube fill="#ff0033" stroke="white" size={32} /><b>YouTube</b></span>{device === 'desktop' && <><span className="ytp-search">Search<Search size={21} /></span><Mic size={21} /></>}<span className="ytp-masthead-end"><Search size={21} /><Bell size={21} /><span className="ytp-account">Y</span></span></div>
+    <div className="ytp-scroll" ref={scroll} tabIndex={0} aria-label={device === 'upnext' ? 'YouTube watch page mockup; scroll to explore at actual display size' : 'YouTube homepage mockup; scroll to explore at actual display size'}>
+      <div className="ytp-canvas" data-device={device} data-sidebar={device === 'desktop' && layout.sidebar === 240 ? 'expanded' : 'mini'} data-theme={dark ? 'dark' : 'light'} style={{ width, '--ytp-columns': layout.columns, '--ytp-sidebar': `${layout.sidebar}px`, '--ytp-padding': `${layout.padding}px`, '--ytp-gap': `${layout.gap}px`, '--ytp-feed-width': `${layout.feedWidth}px` } as React.CSSProperties}>
+        <div className="ytp-masthead" aria-hidden="true"><Menu size={22} /><span className="ytp-logo"><Youtube fill="#ff0033" stroke="white" size={32} /><b>YouTube</b></span>{device !== 'mobile' && <><span className="ytp-search">Search<Search size={21} /></span><Mic size={21} /></>}<span className="ytp-masthead-end"><Search size={21} /><Bell size={21} /><span className="ytp-account">Y</span></span></div>
         {device === 'desktop' && <aside className="ytp-sidebar" aria-hidden="true"><span><Home /><span>Home</span></span><span><Compass /><span>Shorts</span></span><span><PlaySquare /><span>Subscriptions</span></span><span><span className="ytp-account">Y</span><span>You</span></span>{layout.sidebar === 240 && <><span><History /><span>History</span></span><hr /><strong>Explore</strong><span><Compass /><span>Trending</span></span><span><PlaySquare /><span>Music</span></span><span><PlaySquare /><span>Gaming</span></span></>}</aside>}
-        <div className="ytp-main"><div className="ytp-chips" aria-hidden="true">{['All', 'Entertainment', 'Travel', 'Food', 'Recently uploaded', 'Watched', 'New to you'].map((chip, index) => <span key={chip} data-active={index === 0}>{chip}</span>)}</div>
-          <div className="ytp-grid">{Array.from({ length: PREVIEW_EXAMPLES.length + 1 }, (_, index) => {
-            const isSelected = index === position;
-            const sampleIndex = isSelected ? 0 : neighborIndex++;
-            const sample = PREVIEW_EXAMPLES[sampleIndex];
-            const cardTitle = isSelected ? title || 'Your next video' : sample.title;
-            const cardChannel = isSelected ? channel || 'Your channel' : sample.channel;
-            return <article className="ytp-card" key={isSelected ? 'selected-preview' : `context-${sampleIndex}`} ref={isSelected ? selectedCard : undefined} data-selected-thumbnail={isSelected || undefined} aria-label={isSelected ? 'Your video preview' : 'Sample video'}>
-              <div className="ytp-thumbnail">{isSelected ? <PreviewImage key={`${media.id}:${media.url}`} media={media} refreshSource={refreshSource} /> : <ChannelThumbnail index={sampleIndex} />}<span className="ytp-duration">{isSelected ? '12:48' : sample.duration}</span></div>
-              <div className="ytp-card-details"><span className="ytp-avatar" aria-hidden="true">{isSelected ? cardChannel.charAt(0).toUpperCase() : <img src={`/youtube-preview/${sample.avatar}`} alt="" loading="lazy" />}</span><div className="ytp-card-copy"><h3>{cardTitle}</h3><p className="ytp-metadata"><span>{cardChannel}</span>{!isSelected && <CheckCircle2 size={13} aria-label="Verified channel" />}<span>▷ {isSelected ? '128K' : sample.views}</span><span>{isSelected ? '1d ago' : sample.age}</span></p></div><MoreVertical size={20} aria-hidden="true" /></div>
-            </article>;
-          })}</div>
-        </div>
+        {device === 'upnext' ? (
+          <div className="ytp-watch">
+            <div className="ytp-watch-primary" aria-hidden="true">
+              <div className="ytp-player">
+                <span className="ytp-player-play"><Play size={28} fill="currentColor" /></span>
+                <div className="ytp-player-bar"><span /></div>
+              </div>
+              <div className="ytp-watch-title">Currently watching: How creators test thumbnails</div>
+              <div className="ytp-watch-channel">
+                <span className="ytp-avatar">S</span>
+                <div><strong>Studio Atlas</strong><span>412K subscribers</span></div>
+                <span className="ytp-subscribe-pill">Subscribe</span>
+              </div>
+            </div>
+            <aside className="ytp-watch-secondary" aria-label="Up next">
+              <div className="ytp-chips" aria-hidden="true">{['All', 'From your channel', 'Related', 'Recently uploaded'].map((chip, index) => <span key={chip} data-active={index === 0}>{chip}</span>)}</div>
+              <div className="ytp-upnext-list">{Array.from({ length: PREVIEW_EXAMPLES.length + 1 }, (_, index) => {
+                const isSelected = index === position;
+                const sampleIndex = isSelected ? 0 : neighborIndex++;
+                const sample = PREVIEW_EXAMPLES[sampleIndex];
+                const cardTitle = isSelected ? title || 'Your next video' : sample.title;
+                const cardChannel = isSelected ? channel || 'Your channel' : sample.channel;
+                const cardDuration = isSelected ? badgeDuration : sample.duration;
+                return <article className="ytp-upnext-card" key={isSelected ? 'selected-preview' : `context-${sampleIndex}`} ref={isSelected ? selectedCard : undefined} data-selected-thumbnail={isSelected || undefined} aria-label={isSelected ? 'Your video preview' : 'Sample video'}>
+                  <div className="ytp-thumbnail">{isSelected ? <PreviewImage key={`${media.id}:${media.url}`} media={media} refreshSource={refreshSource} /> : <ChannelThumbnail index={sampleIndex} />}{cardDuration && <span className="ytp-duration">{cardDuration}</span>}</div>
+                  <div className="ytp-upnext-copy"><h3>{cardTitle}</h3><p className="ytp-metadata"><span>{cardChannel}</span>{!isSelected && <CheckCircle2 size={12} aria-label="Verified channel" />}</p><p className="ytp-metadata"><span>{isSelected ? '128K' : sample.views} views</span><span>·</span><span>{isSelected ? '1d ago' : sample.age}</span></p></div>
+                  <MoreVertical size={18} aria-hidden="true" />
+                </article>;
+              })}</div>
+            </aside>
+          </div>
+        ) : (
+          <div className="ytp-main"><div className="ytp-chips" aria-hidden="true">{['All', 'Entertainment', 'Travel', 'Food', 'Recently uploaded', 'Watched', 'New to you'].map((chip, index) => <span key={chip} data-active={index === 0}>{chip}</span>)}</div>
+            <div className="ytp-grid">{Array.from({ length: PREVIEW_EXAMPLES.length + 1 }, (_, index) => {
+              const isSelected = index === position;
+              const sampleIndex = isSelected ? 0 : neighborIndex++;
+              const sample = PREVIEW_EXAMPLES[sampleIndex];
+              const cardTitle = isSelected ? title || 'Your next video' : sample.title;
+              const cardChannel = isSelected ? channel || 'Your channel' : sample.channel;
+              const cardDuration = isSelected ? badgeDuration : sample.duration;
+              return <article className="ytp-card" key={isSelected ? 'selected-preview' : `context-${sampleIndex}`} ref={isSelected ? selectedCard : undefined} data-selected-thumbnail={isSelected || undefined} aria-label={isSelected ? 'Your video preview' : 'Sample video'}>
+                <div className="ytp-thumbnail">{isSelected ? <PreviewImage key={`${media.id}:${media.url}`} media={media} refreshSource={refreshSource} /> : <ChannelThumbnail index={sampleIndex} />}{cardDuration && <span className="ytp-duration">{cardDuration}</span>}</div>
+                <div className="ytp-card-details"><span className="ytp-avatar" aria-hidden="true">{isSelected ? cardChannel.charAt(0).toUpperCase() : <img src={`/youtube-preview/${sample.avatar}`} alt="" loading="lazy" />}</span><div className="ytp-card-copy"><h3>{cardTitle}</h3><p className="ytp-metadata"><span>{cardChannel}</span>{!isSelected && <CheckCircle2 size={13} aria-label="Verified channel" />}<span>▷ {isSelected ? '128K' : sample.views}</span><span>{isSelected ? '1d ago' : sample.age}</span></p></div><MoreVertical size={20} aria-hidden="true" /></div>
+              </article>;
+            })}</div>
+          </div>
+        )}
       </div>
     </div>
     <footer className="ytp-footer">YouTube web layout measured Sep 25, 2026 · The other videos are fictional examples · Your video's stats are placeholders. Layouts vary by account; use 100% browser zoom.</footer>

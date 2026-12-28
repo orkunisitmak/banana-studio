@@ -12,7 +12,7 @@ For a shared browser workspace, use a [self-hosted web deployment](deploy.md). I
 
 ## Write prompts from the gallery
 
-The gallery and the prompt box share one screen. Your results, folders and search fill the page; the box at the bottom holds the prompt, references, model, settings and cost estimate, and stays in place as you browse. On phones and very short windows it folds to the prompt and the generate button: tap the prompt or the arrow to open every setting, and tap the gallery to fold it again. While an item is open the box steps aside and keeps your draft. A read-only gallery has no prompt box.
+The gallery and the prompt box share one screen. Your results, folders and search fill the page; the box at the bottom holds the prompt, references, model, settings and cost estimate, and stays in place as you browse. The arrow in its top row folds it to a single line with the prompt, price and generate button; click the line or its arrow to open it again. Nothing in your draft is lost, and the choice is remembered on that browser. On phones and very short windows it starts folded: tap the prompt or the arrow to open every setting, and tap the gallery to fold it again. While an item is open the box steps aside and keeps your draft. A read-only gallery has no prompt box.
 
 ## Make your first image
 
@@ -20,7 +20,7 @@ The gallery and the prompt box share one screen. Your results, folders and searc
 2. Add the key for your intended route. For example, add a fal.ai key to use the default image routes.
 3. In the prompt box at the bottom of the gallery, select image generation and your model. If using an alternative such as direct OpenAI for Sunburst, select that provider in **AI settings → Provider routing**.
 4. Describe your idea: “A warm editorial illustration of a mountain cabin at sunrise, simple shapes, wide composition.”
-5. Choose aspect ratio, size, quality and image count where supported. The cost estimate is a guide, not a fixed price.
+5. Choose aspect ratio, size, quality and image count where supported. The amount beside the generate button is the estimated total; point at it, focus it or tap it to see how it was calculated. It is a guide, not a fixed price.
 6. Select **Generate image**. Follow the job in the gallery above, then open or download the result.
 
 You can write the prompt yourself. Enhance and Brainstorm are optional and may need a different provider key.
@@ -148,7 +148,7 @@ This is an existing MiniMax H3 clip, compressed and muted for documentation. [Do
 
 Use folders, favorites and search. Save references, people and templates. Details show available prompts, models, dimensions, cost and reference/edit metadata; older records may lack some fields.
 
-The gallery opens in **Mosaic**, a composed layout that may crop the edges of a preview. Open **Grid density** and choose **Original ratios** to see whole images at their own proportions. Changing the number of columns also switches to Original ratios; choose **Mosaic** to go back. The layout affects previews only, never the saved files.
+The gallery opens in **Original ratios**: whole images and videos at their own proportions. Open **Grid density** and choose **Mosaic** for a composed layout that may crop the edges of a preview. Your choice is remembered on that browser; changing the number of columns switches back to Original ratios. The layout affects previews only, never the saved files.
 
 Open an image to see it uncropped. Scroll/pinch to zoom, drag to pan and double-click to fit. The filmstrip shows nearby items; select one to jump to it, or use the left/right arrows outside text fields. Use the Details toggle or **Shift+B** to hide the details panel. On mobile, swipe left/right to navigate and down on the image to dismiss the viewer. Editing gestures stay dedicated to drawing the selection.
 

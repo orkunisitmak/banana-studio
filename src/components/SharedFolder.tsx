@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getGalleryCardStyle } from './galleryPresentation';
 import { readSharedFolderPage, SharedFolderAccessError, type SharedFolderImage as SharedImage, type SharedFolderPage as SharedPage } from '../lib/gallery/folderShareResponse';
 
 export function SharedFolder() {
@@ -6,6 +7,8 @@ export function SharedFolder() {
   const [page, setPage] = useState<SharedPage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The link does not carry image sizes; most are 16:9, and each card takes its own shape once its image loads.
+  const [ratios, setRatios] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<SharedImage | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -138,9 +141,12 @@ export function SharedFolder() {
         {page?.images.map((image, index) => <button
           className="shared-card" key={image.id} onClick={() => void open(image.id)}
           disabled={busy || (!!opening && opening !== image.id)} aria-disabled={opening === image.id || undefined}
-          aria-haspopup="dialog" aria-label={`Open image ${index + 1}`}
+          aria-haspopup="dialog" aria-label={`Open image ${index + 1}`} style={getGalleryCardStyle(ratios[image.id] ?? 16 / 9, 200)}
         >
-          <img src={image.url} alt={`Shared image ${index + 1}`} referrerPolicy="no-referrer" />
+          <img src={image.url} alt={`Shared image ${index + 1}`} referrerPolicy="no-referrer"
+            onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+              if (naturalWidth && naturalHeight) setRatios(previous => ({ ...previous, [image.id]: naturalWidth / naturalHeight }));
+            }} />
           <span className="shared-caption">{opening === image.id ? 'Opening…' : `Image ${index + 1}`}</span>
           {index === 0 && <span className="shared-inspect" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11" /></svg>

@@ -184,3 +184,30 @@ test('a new prompt load drops a Brainstorm opening deferred behind an item', () 
   view.render();
   assert.equal(view.node(n => n.props['data-brainstorm-panel']), undefined);
 });
+
+test('only the total stands beside Generate, in Image and Video; how it was calculated stays one focus away', () => {
+  for (const [draft, amount] of [[{ count: 4 }, /^~\$\d+\.\d\d$/], [{ mode: 'video' }, /^~\$0\.40$/], [{ imageModel: 'gpt-image-2.6-sunburst', count: 4 }, /^Price unknown$/]]) {
+    const price = mount(draft).node(n => n.props.className === 'pr-cost').props;
+    assert.match(price.children, amount);
+    assert.ok(price['aria-label'].startsWith(`Cost estimate: ${price.children}. `) && price['aria-label'].length > 60, price['aria-label']);
+    assert.equal(typeof price.onFocus, 'function');
+  }
+});
+
+test('folding keeps the draft, and a click on the folded line opens the box while its buttons keep their own action', () => {
+  const view = mount({ referenceImages: [{ id: 'a', data: 'data:image/png;base64,AA', mimeType: 'image/png' }] });
+  const box = () => view.node(n => n.type === 'article').props;
+  const click = button => { const target = { closest: () => button }; box().onClick({ target, currentTarget: { contains: () => true } }); view.render(); };
+  assert.equal(view.node(n => n.props['aria-label'] === 'Open prompt box').props['aria-expanded'], false);
+  assert.ok(view.node(n => n.props['aria-label'] === '1 reference'));
+  click({});
+  assert.equal(view.expanded, false);
+  const draft = view.config;
+  click(null);
+  assert.equal(view.expanded, true);
+  assert.equal(box().onClick, undefined);
+  view.node(n => n.props['aria-label'] === 'Fold prompt box').props.onClick();
+  view.render();
+  assert.equal(view.config, draft);
+  assert.equal(view.node(n => n.props.id === 'pr-prompt').props.value, 'Cosy studio');
+});

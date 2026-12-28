@@ -3,6 +3,7 @@ import { WorkspaceSettingsDialog, useSpendingStatus } from './components/Workspa
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { Controls, galleryVideoDuration, getH3ReferenceLimits } from './components/Controls';
+import { useComposerFold } from './components/useComposerDock';
 import { getReferenceImageLimit } from './lib/images/imageReferences';
 import { Gallery } from './components/Gallery';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -241,25 +242,19 @@ const AuthorizedWorkspace: React.FC<{
   // later must not save the video again.
   const deletedMediaIdsRef = useRef(new Set<string>());
 
-  // The prompt box is always on the gallery; `expanded` only matters on small screens, where it folds.
-  // Each change is distinct: a slow submission must not fold a box opened again since.
-  const [composer, setComposer] = useState({ expanded: false, focusRequest: 0 });
+  // The prompt box is always on the gallery, open or folded to one line.
+  const { composer, setExpanded: setComposerExpanded, openComposer: showComposer, foldOnSmallScreen } = useComposerFold();
   const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const openComposer = useCallback(() => {
     if (adminGalleryUser) return;
-    setComposer(current => ({ expanded: true, focusRequest: current.focusRequest + 1 }));
+    showComposer();
     setSelectedImageId(null);
     setIsHistoryOpen(false);
-  }, [adminGalleryUser]);
-  const setComposerExpanded = useCallback((expanded: boolean) => {
-    setComposer(current => current.expanded === expanded ? current : { ...current, expanded });
-  }, []);
-  const showAcceptedGeneration = () => {
-    setComposer(current => current === composer ? { ...current, expanded: false } : current);
-  };
+  }, [adminGalleryUser, showComposer]);
+  const showAcceptedGeneration = () => foldOnSmallScreen(composer);
 
   // A shared link may be unstamped. Never restore a previous account's gallery entry.
   const isInitialMount = useRef(true);
@@ -272,7 +267,7 @@ const AuthorizedWorkspace: React.FC<{
         const url = foreign ? window.location.pathname + window.location.search : window.location.href;
         window.history.replaceState({ ...window.history.state, bananaAccount: userId }, '', url);
       }
-      setComposerExpanded(false);
+      foldOnSmallScreen();
       setIsHistoryOpen(false);
       setCurrentFolderId(foreign ? null : params.get('folder') || null);
       setSelectedImageId(foreign ? null : params.get('image') || null);
@@ -505,11 +500,11 @@ const AuthorizedWorkspace: React.FC<{
   }, [isAuthenticated]);
 
   const resetGalleryNavigation = useCallback(() => {
-    setComposerExpanded(false);
+    foldOnSmallScreen();
     setCurrentFolderId(null);
     setSelectedImageId(null);
     setIsHistoryOpen(false);
-  }, [setComposerExpanded]);
+  }, [foldOnSmallScreen]);
 
   const handleExitAdminGallery = useCallback(() => {
     adminGalleryLoadIdRef.current += 1;

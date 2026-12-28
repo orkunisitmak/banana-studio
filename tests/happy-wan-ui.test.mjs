@@ -269,11 +269,11 @@ test('Happy Wan controls expose every action, ratio, resolution, duration, audio
   assert.deepEqual(panel.dropdown('Duration').props.options.map(o => o.value), ['-1', ...Array.from({ length: 44 }, (_, i) => String(i + 2))]);
   assert.deepEqual(panel.dropdown('Audio').props.options.map(o => o.value), ['on', 'off']);
   assert.equal(panel.all(n => n.props?.['aria-label'] === 'Safety checker').length, 0);
-  // Auto duration shows Price unavailable
+  // Auto duration has no price yet
   panel.dropdown('Duration').props.onSelect('-1');
   const autoView = mountControls(panel.config);
   assert.equal(autoView.config.videoDuration, -1);
-  assert.match(textOf(autoView.generate()), /Price unavailable/);
+  assert.match(textOf(autoView.generate()), /Price unknown/);
 
   // Image to video with start/end frame roles
   const i2v = mountControls({

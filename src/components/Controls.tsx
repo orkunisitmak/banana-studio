@@ -19,7 +19,7 @@ import { getImageCostPreview, type ImageCostSample } from '../lib/images/imageCo
 import { Dropdown } from './ControlDropdown';
 import { useComposerDock, useGalleryAttachments } from './useComposerDock';
 import { beforeActionSwitch, beforeModelSwitch, recordVideoSwitch, type VideoSwitches } from './videoSwitchSettings';
-import { ImageCountControl, PriceText, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
+import { compactPrice, ImageCountControl, PriceTag, PROMPT_PANEL_CLASS, PROMPT_INPUT_CLASS, PROMPT_TEXTAREA_CLASS, PROMPT_TOOLBAR_CLASS, PROMPT_SETTINGS_CLASS, PROMPT_REVERT_CLASS, promptResizeClass, promptEnhanceClass, promptGenerateClass } from './PromptComposerUI';
 import { OpenAIImageSettings } from './OpenAIImageSettings';
 import { H3MaxDuration, H3MaxSettings, getH3MaxImageLabel, getH3MaxUIState } from './H3MaxSettings';
 import { estimateH3MaxCost } from '../lib/video/h3MaxPricing';
@@ -83,7 +83,7 @@ interface ControlsProps {
   config: GenerationConfig;
   /** An open gallery item covers the box; its panels keep running. */
   hidden?: boolean;
-  /** Small screens fold the box to its prompt and Generate until this is set. */
+  /** False folds the box to one line: its prompt, the price and Generate. */
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   /** Each new number moves the focus to the box. */
@@ -452,7 +452,7 @@ const RefActionPopover: React.FC<RefActionPopoverProps> = ({ anchor, items, comp
 export const Controls: React.FC<ControlsProps> = ({
   config,
   hidden = false,
-  expanded = false,
+  expanded = true,
   onExpandedChange,
   focusRequest = 0,
   imageCostHistory = [],
@@ -2761,7 +2761,6 @@ export const Controls: React.FC<ControlsProps> = ({
   const imageCostConfig = { ...config, imageProvider: providerRoute.provider };
   const imageRequestCount = isSeedream ? 1 : config.count;
   const imageCostPreview = getImageCostPreview(imageCostConfig, imageRequestCount, imageCostHistory);
-  const imageCostLabel = imageCostPreview.label;
   const imagesPerIdea = isSeedream ? isLayerize ? seedream.maxImages : seedream.numImages : isNanoBanana3 ? config.count * (nb3Bounds?.max ?? 1) : config.count;
   const brainstormImageCount = brainstormIdeaCount * imagesPerIdea;
   const brainstormCostPreview = isBrainstormActive && brainstormIdeaCount > 1
@@ -2811,8 +2810,8 @@ export const Controls: React.FC<ControlsProps> = ({
       ? `$${falSeedanceRange.min.toFixed(2)}–$${falSeedanceRange.max.toFixed(2)}`
       : null;
   // The video workflow submits one clip; config.count belongs to image batches.
-  const videoPrice = videoCostLabel ? `${activeRequests > 0 ? '+' : '~'}${videoCostLabel}${isMuseVideo2 ? ' · 1 video' : ''}`
-    : isHappyWan || isMuseVideo2 ? 'Price unavailable' : 'Provider usage-based';
+  const videoPrice = videoCostLabel ? `~${videoCostLabel}${isMuseVideo2 ? ' · 1 video' : ''}`
+    : isHappyWan || isMuseVideo2 ? 'Price unavailable.' : 'Provider usage-based. The actual cost is shown when the provider returns it.';
   const videoActionLabel = isMuseVideo2 ? museVideo2Mode === 'continue_video' ? 'Continue' : 'Generate' : isH3VideoConfig
     ? h3State.mode === 'lip_sync' ? 'Lip Sync' : h3State.mode === 'recast' ? 'Recast' : h3State.mode === 'relight' ? 'Relight' : h3State.mode === 'extend_video' ? 'Extend' : h3State.mode === 'insert_video' ? 'Insert' : 'Generate'
     : selectedVideoOperation === 'edit'
@@ -2821,9 +2820,29 @@ export const Controls: React.FC<ControlsProps> = ({
         ? 'Extend'
         : selectedVideoOperation === 'upscale' ? 'Upscale' : getVideoPromptIntent(config) === 'continue' ? 'Continue' : 'Generate';
 
-  const nextPrice = isVideoMode ? videoPrice : activeRequests > 0 ? `+${imageCostLabel}` : imageCostLabel;
+  const costBasis = isMuseVideo2 ? 'One video at $0.08 per output second, plus $0.08 per processed source second for Video to Video or Continue Video (last 30s only).'
+    : !isVideoMode ? imageCostPreview.description
+    : isFalSeedance ? 'Estimated from fal US Seedance 2.5 token rates using nominal resolution and total video seconds.'
+    : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).'
+    : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined;
+  const price = !isVideoMode ? compactPrice(imageCostPreview.min, imageCostPreview.max)
+    : videoUsd != null ? compactPrice(videoUsd) : compactPrice(falSeedanceRange?.min, falSeedanceRange?.max);
+  const priceDetail = [
+    activeRequests > 0 && 'For the next generation, on top of those already running.',
+    ...(isVideoMode ? [videoPrice] : [imageCostPreview.label, imageCostPreview.note]),
+    costBasis,
+  ].filter((line): line is string => !!line);
   const showPrice = !hasStaleEnhancedPrompt && (!activeRequests || canGenerate);
   const menuOpen = isTemplateMenuOpen || isBrainstormActive || !!activeRefPopover;
+  const attachmentCount = config.referenceImages.length + (config.referenceVideos?.length || 0) + (config.referenceAudios?.length || 0);
+  const openFolded = (event: React.MouseEvent<HTMLElement>) => {
+    const target = event.target as Element;
+    // Portals bubble here too, and the buttons of the folded box keep their own action.
+    if (!event.currentTarget.contains(target) || target.closest('button')) return;
+    onExpandedChange?.(true);
+    // On touch screens this would open the keyboard over the box.
+    if (!window.matchMedia?.('(pointer: coarse)')?.matches) textareaRef.current?.focus({ preventScroll: true });
+  };
   const references = (
     <>
       {!isVideoMode && editAreaSourceId && config.referenceImages.find(ref => ref.id === editAreaSourceId) && <ImageEditArea
@@ -3542,7 +3561,7 @@ export const Controls: React.FC<ControlsProps> = ({
           {isDraggingSavedRef ? 'Drop to Add Saved Reference' : isMuseVideo2 ? 'Drop to add media' : 'Drop Image to Add Reference'}
         </div>
       )}
-      <article className={`${PROMPT_PANEL_CLASS} pr-composer`}>
+      <article className={`${PROMPT_PANEL_CLASS} pr-composer`} onClick={expanded ? undefined : openFolded}>
         <div className="pr-compose-top">
           <div className="pr-compose-heading">
             <button
@@ -3550,6 +3569,7 @@ export const Controls: React.FC<ControlsProps> = ({
               onClick={() => onExpandedChange?.(false)}
               className="pr-icon pr-compose-fold"
               aria-label="Fold prompt box"
+              aria-expanded={expanded}
               title="Fold"
             >
               <ChevronDown className="h-5 w-5" />
@@ -3642,6 +3662,7 @@ export const Controls: React.FC<ControlsProps> = ({
                     title={promptDisabledMessage}
                     value={displayPrompt(config.prompt)}
                     onChange={handleTextareaChange}
+                    tabIndex={expanded ? undefined : -1}
                     onFocus={() => onExpandedChange?.(true)}
                     onKeyDown={handleTextareaKeyDown}
                     onBlur={() => setMentionState(previous => previous.active ? { ...previous, active: false } : previous)}
@@ -3857,17 +3878,16 @@ export const Controls: React.FC<ControlsProps> = ({
             </div>
         </div>
         <div className="pr-compose-dock">
-                <button type="button" onClick={() => onExpandedChange?.(true)} aria-label="Show all prompt settings" title="Settings"
+                <button type="button" onClick={() => onExpandedChange?.(true)} aria-label="Open prompt box" aria-expanded={expanded} title="Open"
                   className="pr-icon pr-compose-unfold">
                   <ChevronUp className="h-5 w-5" />
                 </button>
-                {showPrice && (
-                  <div className="pr-cost" title={!isVideoMode ? imageCostPreview.description : undefined}>
-                    <span>{activeRequests > 0 ? 'Next estimate' : 'Estimate'}</span>{' '}
-                    <strong aria-hidden="true"><PriceText price={nextPrice} /></strong>
-                    {!isVideoMode && imageCostPreview.note && <span className="pr-cost-note">{imageCostPreview.note}</span>}
-                  </div>
+                {attachmentCount > 0 && (
+                  <span role="img" className="pr-compose-refs" aria-label={`${attachmentCount} reference${attachmentCount === 1 ? '' : 's'}`} title="References">
+                    <ImageIcon className="h-4 w-4" />{attachmentCount}
+                  </span>
                 )}
+                {showPrice && <PriceTag price={price} detail={priceDetail} />}
                 <button
                     onClick={handleGenerate}
                     disabled={!canGenerate}
@@ -3881,8 +3901,7 @@ export const Controls: React.FC<ControlsProps> = ({
                       ? 'Revert and enhance again for the selected model, action, or references'
                       : modelInputError
                         ? modelInputError
-                      : isMuseVideo2 ? 'One video at $0.08 per output second, plus $0.08 per processed source second for Video to Video or Continue Video (last 30s only).'
-                        : !isVideoMode ? imageCostPreview.description : isFalSeedance ? 'Estimated from fal US Seedance 2.5 token rates using nominal resolution and total video seconds.' : isHappyWan ? happyWanTier === 'prime' ? 'Happy Wan Prime bills output seconds (480p $0.068/s, 720p $0.14/s, 1080p $0.28/s) plus input reference/source video seconds at 60% ($0.0408/s, $0.084/s, $0.168/s).' : 'Happy Wan bills output seconds plus input reference/source video seconds at the selected resolution (480p $0.05/s, 720p $0.10/s, 1080p $0.20/s).' : isH3VideoConfig ? 'Published estimate including reference processing; final billing depends on the generated output and supplied media.' : undefined}
+                        : costBasis}
                     className={`${promptGenerateClass(canGenerate)} pr-compose-generate`}
                 >
                     {/* Progress Bar Background */}
@@ -3917,7 +3936,7 @@ export const Controls: React.FC<ControlsProps> = ({
                               : <Sparkles className="h-4 w-4 shrink-0" />}
                           </span>
                       )}
-                      {showPrice && <span className="sr-only">{nextPrice}</span>}
+                      {showPrice && <span className="sr-only">Cost estimate: {price}</span>}
                     </div>
                 </button>
         </div>

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Minus, Plus } from 'lucide-react';
 
 // Main generation and gallery edits share the same composer surfaces/actions.
@@ -20,11 +21,36 @@ export const promptGenerateClass = (enabled: boolean) => `relative flex min-h-12
   enabled ? 'pr-primary text-white' : 'cursor-not-allowed border border-[color:var(--pr-line)] bg-royal-400/10 text-[color:var(--pr-muted)]'
 }`;
 
-/** The amount never breaks; what it covers may wrap below it, so a long estimate cannot run under Generate. */
-export const PriceText: React.FC<{ price: string }> = ({ price }) => {
-  const end = price.indexOf(' ');
-  return end < 0 ? <span className="whitespace-nowrap">{price}</span>
-    : <><span className="whitespace-nowrap">{price.slice(0, end)}</span><span className="pr-cost-detail">{price.slice(end)}</span></>;
+const amount = (usd: number) => usd < .01 ? '<$0.01' : `$${usd.toFixed(2)}`;
+
+/** The whole estimate in one short amount. An unknown price never reads as free, nor a tiny one as $0.00. */
+export const compactPrice = (min?: number | null, max: number | null | undefined = min): string => {
+  if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max) || max <= 0) return 'Price unknown';
+  const low = amount(min), high = amount(max);
+  return `${low.startsWith('<') ? '' : '~'}${low}${low === high ? '' : `–${high}`}`;
+};
+
+const TIP_WIDTH = 320;
+
+/** Shows only the amount; pointing at it, focusing or tapping it explains the estimate. */
+export const PriceTag: React.FC<{ price: string; detail: string[] }> = ({ price, detail }) => {
+  const [tip, setTip] = useState<{ left: number; bottom: number } | null>(null);
+  const show = (event: React.SyntheticEvent<HTMLElement>) => {
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    setTip({ left: Math.max(8, Math.min(left, window.innerWidth - TIP_WIDTH - 8)), bottom: window.innerHeight - top + 6 });
+  };
+  const hide = () => setTip(null);
+  return <>
+    <button type="button" className="pr-cost" aria-label={`Cost estimate: ${price}. ${detail.join(' ')}`}
+      onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide} onClick={show}
+      onKeyDown={event => { if (event.key === 'Escape') hide(); }}>{price}</button>
+    {tip && createPortal(
+      <div className="pr-popover pr-cost-tip" aria-hidden="true" style={{ ...tip, maxWidth: `min(${TIP_WIDTH}px, 100vw - 16px)` }}>
+        {detail.map(line => <p key={line}>{line}</p>)}
+      </div>,
+      document.body,
+    )}
+  </>;
 };
 
 const COUNT_BUTTON_CLASS = 'flex h-full w-10 items-center justify-center rounded-full text-royal-200 transition-colors enabled:hover:bg-royal-400/20 enabled:hover:text-white enabled:active:bg-royal-500/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-royal-300 disabled:cursor-not-allowed disabled:opacity-40';

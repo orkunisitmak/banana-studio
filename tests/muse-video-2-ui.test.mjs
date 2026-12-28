@@ -169,7 +169,7 @@ test('switching to Muse resets incompatible model settings and exposes only its 
   assert.deepEqual(view.dropdown('Duration').options.map(o => o.value), Array.from({ length: 27 }, (_, i) => String(i + 4)));
   for (const label of ['Action', 'Audio', 'Quality', 'Tier', 'Draft preview', 'Output format', 'MAGI-2 action']) assert.equal(view.dropdown(label), undefined);
   assert.match(view.text, /720p.*Synchronized sound/);
-  assert.match(text(view.generate), /\$0\.40 · 1 video/, 'image batch count does not multiply video price');
+  assert.match(text(view.generate), /~\$0\.40$/, 'image batch count does not multiply video price');
   assert.equal(view.label('Add reference images').props.disabled, true);
   assert.equal(view.label('Add mixed media'), undefined);
   const fixed = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
@@ -266,7 +266,7 @@ test('rejects an over-capacity mixed drop before any upload and does not invent 
   assert.equal(view.config.referenceImages.length, 0);
   assert.match(text(view.label('Generation messages')), /Remove attachments or choose another action/);
   const unknown = mount({ museVideo2Mode: 'video_to_video', referenceVideos: [video('unmeasured')] });
-  assert.match(text(unknown.generate), /Price unavailable/);
+  assert.match(text(unknown.generate), /Price unknown/);
   const tooLong = mount({ museVideo2Mode: 'video_to_video', referenceVideos: [video('first', 16), video('second', 15)] });
   assert.equal(tooLong.generate.props.disabled, true);
   assert.match(text(tooLong.label('Generation messages')), /30 seconds/);

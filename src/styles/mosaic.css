@@ -70,11 +70,15 @@
   .pr-mosaic > :nth-child(10n + 8):nth-last-child(-n + 2), .pr-mosaic > :nth-child(10n + 9):last-child { grid-column: span 12; }
 }
 
-/* The density view retains each file's natural framing and justified rows. */
+/* The default: whole files in justified rows. The filler takes the free width of the last row, so its cards keep their size. */
 .pr-natural { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--pr-gap); }
-.pr-natural::after { content: ''; flex-grow: 10; }
-.pr-natural > .pr-tile { min-width: min(100%, 144px); min-height: 144px; }
-.pr-natural > .pr-tile:has(.pr-tile-state) { min-height: min-content; }
+.pr-natural::after { content: ''; flex: 1000 0 0px; }
+.pr-natural > .pr-tile { min-width: min(100%, 96px); }
+.pr-natural > .pr-tile:not(.pr-tile-pending):has(.pr-tile-state) { min-width: min(100%, 144px); }
+@container gallery (max-width: 560px) {
+  /* A last card that already fills most of a phone row fills all of it, like the rows above. */
+  .pr-natural::after { flex-basis: 50%; }
+}
 .pr-tile {
   container: tile / inline-size;
   isolation: isolate;

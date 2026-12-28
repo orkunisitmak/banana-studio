@@ -1,7 +1,40 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-// Same limit as the folded layout in composer.css.
-const isCompact = () => !!window.matchMedia?.('(max-width: 660px), (max-height: 620px)')?.matches;
+// Same limit as the small-screen layout in composer.css.
+const COMPACT = '(max-width: 660px), (max-height: 620px)';
+const isCompact = () => !!window.matchMedia?.(COMPACT)?.matches;
+
+const FOLD_KEY = 'banana:prompt-box:v1';
+const wasFolded = () => {
+  try { return localStorage.getItem(FOLD_KEY) === 'folded'; } catch { return false; }
+};
+
+/** Small screens start folded and fold again by themselves; larger ones keep what the user chose, also after a reload. */
+export function useComposerFold() {
+  const [composer, setComposer] = useState(() => ({ expanded: !isCompact() && !wasFolded(), focusRequest: 0 }));
+  const { expanded } = composer;
+  const setExpanded = useCallback((next: boolean) => {
+    if (next === expanded) return;
+    setComposer(current => ({ ...current, expanded: next }));
+    if (isCompact()) return;
+    try { localStorage.setItem(FOLD_KEY, next ? 'open' : 'folded'); } catch { /* The box still folds. */ }
+  }, [expanded]);
+  const openComposer = useCallback(() => {
+    setComposer(current => ({ expanded: true, focusRequest: current.focusRequest + 1 }));
+  }, []);
+  /** Pass the state an action started from, so a slow one cannot fold a box opened again since. */
+  const foldOnSmallScreen = useCallback((since?: typeof composer) => {
+    if (isCompact()) setComposer(current => (since && current !== since) || !current.expanded ? current : { ...current, expanded: false });
+  }, []);
+  useEffect(() => {
+    const media = window.matchMedia?.(COMPACT);
+    if (!media?.addEventListener) return;
+    const restore = () => { if (!media.matches) setComposer(current => ({ ...current, expanded: !wasFolded() })); };
+    media.addEventListener('change', restore);
+    return () => media.removeEventListener('change', restore);
+  }, []);
+  return { composer, setExpanded, openComposer, foldOnSmallScreen };
+}
 
 /** Keeps the prompt box docked over the gallery: the gallery reserves its height, and it stays above the on-screen keyboard. */
 export function useComposerDock(bar: React.RefObject<HTMLElement | null>, { hidden, expanded, focusRequest, onExpandedChange }: {
@@ -52,10 +85,19 @@ export function useComposerDock(bar: React.RefObject<HTMLElement | null>, { hidd
   useLayoutEffect(() => {
     const element = bar.current;
     if (!element) return;
+    const active = document.activeElement as HTMLElement | null;
     if (!expanded) {
-      if (isCompact() && element.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      // The one visible line is the first one.
+      const field = element.querySelector('textarea');
+      if (field) field.scrollTop = 0;
+      if (active && element.contains(active)) {
+        if (isCompact()) active.blur();
+        else if (!active.closest('.pr-compose-dock')) element.querySelector<HTMLElement>('.pr-compose-unfold')?.focus({ preventScroll: true });
+      }
       return;
     }
+    // Each toggle hides itself; keyboard focus moves to the other one.
+    if (active?.matches?.('.pr-compose-unfold')) element.querySelector<HTMLElement>('.pr-compose-fold')?.focus({ preventScroll: true });
     // Capture: the tap that opens the box must not reach this and fold it again.
     const fold = (event: MouseEvent) => {
       if (isCompact() && (event.target as Element | null)?.closest?.('.pr-gallery-scroll')) onExpandedChange?.(false);

@@ -56,7 +56,8 @@
 .pr-composer .pr-prompt-toolbar { grid-column: 1; align-self: center; }
 .pr-compose-dock { grid-column: 2 / -1; align-self: end; }
 
-.pr-compose-fold, .pr-compose-unfold { display: none; place-items: center; }
+.pr-compose-fold { display: grid; place-items: center; }
+.pr-compose-unfold, .pr-compose-refs { display: none; place-items: center; }
 
 .pr-drop-indicator {
   position: absolute;
@@ -225,6 +226,8 @@
 .pr-composer .pr-prompt-settings { width: 100%; }
 .pr-composer .pr-prompt-settings > * { flex: 1 1 auto; justify-content: space-between; max-width: 100%; }
 .pr-composer .pr-prompt-settings > button > svg + span { margin-right: auto; }
+/* The pickers share out the row; a stretched counter would only move its buttons apart. */
+.pr-prompt-settings > [aria-label="Image count"] { flex: 0 0 auto; }
 /* Price and Generate stay in reach while the form scrolls behind them; the blur shows only then. */
 .pr-compose-dock {
   position: sticky;
@@ -232,21 +235,35 @@
   z-index: 5;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 14px;
   border-radius: 22px;
   backdrop-filter: blur(16px);
 }
-/* Three lines of price still fit the height of a button. */
 .pr-compose-dock .pr-cost {
-  flex: 1 1 auto;
-  min-width: min-content;
-  font-size: .6875rem;
+  flex: none;
+  min-height: var(--pr-control);
+  padding-inline: 6px;
+  border-radius: 999px;
+  font-size: .9375rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--pr-muted);
-  line-height: 14px;
+  white-space: nowrap;
+  color: var(--pr-text);
+  cursor: help;
 }
-.pr-cost strong { font-size: .875rem; color: var(--pr-text); font-weight: 600; }
-.pr-cost-note { display: block; }
+.pr-cost-tip {
+  position: fixed;
+  z-index: 240;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  font-size: .8125rem;
+  line-height: 1.45;
+  color: var(--pr-muted);
+  pointer-events: none;
+}
+.pr-cost-tip > :first-child { color: var(--pr-text); }
 .pr-compose-dock .pr-compose-generate { flex: 0 1 auto; min-width: 8rem; }
 .pr-compose-dock .pr-compose-generate:only-child { flex: 1; }
 .pr-compose-dock .pr-compose-generate:disabled { opacity: 1; color: #d9e7ff; border-color: #87adff66; background-color: #2455e673; }
@@ -264,10 +281,6 @@
   color: var(--pr-text);
 }
 
-.pr-cost .pr-cost-detail { font-size: .6875rem; font-weight: 500; color: var(--pr-muted); }
-@media (min-width: 941px) {
-  .pr-cost { max-width: 264px; }
-}
 
 @media (max-width: 1180px) {
   .pr-compose-top h1, .pr-compose-provider { display: none; }
@@ -285,17 +298,32 @@
   .pr-compose-model > button { width: 100%; }
 }
 
-/* Small screens fold the box to the prompt and Generate (useComposerDock has the same limit). */
+/* Folded: one line of the prompt, the price and Generate. */
+.pr-create[data-expanded="false"] {
+  .pr-compose-unfold { display: grid; }
+  .pr-compose-top, .pr-prompt-line, .pr-prompt-foot, .pr-prompt-toolbar, [role="slider"] { display: none; }
+  textarea { height: 1.5em !important; min-height: 0 !important; overflow: hidden; white-space: nowrap; }
+}
+@media (min-width: 661px) and (min-height: 621px) {
+  .pr-create[data-expanded="false"] {
+    .pr-composer { display: flex; flex-flow: row wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; cursor: pointer; }
+    .pr-compose-dock { display: contents; }
+    .pr-compose-unfold { order: -1; }
+    .pr-prompt-input { display: flex; flex: 1 1 0; align-items: center; height: var(--pr-control); padding: 0 16px; border-radius: 999px; }
+    /* A click opens the whole box first, so the field cannot grow under a pressed pointer and select text. */
+    textarea { font-size: 1rem; pointer-events: none; mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
+    .pr-compose-refs { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--pr-muted); }
+    /* Hints wait for the open box; a problem still shows. */
+    .pr-create-messages { order: -2; flex: 1 0 100%; }
+    .pr-create-messages:not(:has([role="alert"])), .pr-create-messages > :not([role="alert"]) { display: none; }
+  }
+}
+
+/* Small screens fold by themselves (useComposerDock has the same limit). */
 @media (max-width: 660px), (max-height: 620px) {
   .pr-create .pr-composer { display: flex; }
   .pr-compose-dock { align-self: stretch; }
-  .pr-compose-fold { display: grid; }
-  .pr-create[data-expanded="false"] {
-    .pr-compose-unfold { display: grid; }
-    .pr-compose-top, .pr-prompt-line, .pr-prompt-foot, .pr-prompt-toolbar, [role="slider"] { display: none; }
-    .pr-prompt-input { padding-block: 10px; }
-    textarea { height: 1.5em !important; min-height: 0 !important; overflow: hidden; white-space: nowrap; }
-  }
+  .pr-create[data-expanded="false"] .pr-prompt-input { padding-block: 10px; }
 }
 
 @media (max-width: 660px) {
@@ -340,11 +368,9 @@
   .pr-refs:has([aria-label="Add audio input"]) { gap: 4px; }
   .pr-refs:has([aria-label="Add audio input"]) .pr-add { padding-inline: 8px; }
   .pr-refs:has([aria-label="Add audio input"]) .pr-add svg { display: none; }
-  .pr-compose-dock .pr-cost { flex: 1 1 0; padding-left: 10px; }
-  .pr-cost > :first-child { display: none; }
+  .pr-compose-dock .pr-cost { flex: 1 1 0; padding-left: 10px; text-align: left; }
   .pr-compose-dock .pr-compose-generate { flex: 0 0 auto; min-width: 0; max-width: 62%; padding-inline: 16px; }
   .pr-compose-dock .pr-compose-generate svg:last-child:not(.animate-spin) { display: none; }
-  .pr-create[data-expanded="false"] .pr-cost-note { display: none; }
 }
 
 @media (max-width: 374px) {

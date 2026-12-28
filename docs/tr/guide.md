@@ -12,7 +12,7 @@ Tarayıcıdan ortak bir alan kullanmak için [web sürümünü kur](deploy.md). 
 
 ## Galeriden prompt yaz
 
-Galeri ve prompt kutusu aynı ekrandadır. Sonuçların, klasörlerin ve arama sayfayı kaplar; alttaki kutu promptu, referansları, modeli, ayarları ve ücret tahminini içerir, sen gezinirken yerinde kalır. Telefonda ve çok kısa pencerelerde kutu yalnız promptu ve üretim düğmesini gösterecek kadar küçülür: bütün ayarları açmak için prompta veya oka, yeniden küçültmek için galeriye dokun. Bir çalışma açıkken kutu gizlenir, taslağın korunur. Salt okunur galeride prompt kutusu yoktur.
+Galeri ve prompt kutusu aynı ekrandadır. Sonuçların, klasörlerin ve arama sayfayı kaplar; alttaki kutu promptu, referansları, modeli, ayarları ve ücret tahminini içerir, sen gezinirken yerinde kalır. Üst satırındaki ok kutuyu prompt, fiyat ve üretim düğmesinden oluşan tek satıra küçültür; yeniden açmak için satıra veya oka tıkla. Taslağından hiçbir şey kaybolmaz ve seçimin o tarayıcıda hatırlanır. Telefonda ve çok kısa pencerelerde kutu küçük başlar: bütün ayarları açmak için prompta veya oka, yeniden küçültmek için galeriye dokun. Bir çalışma açıkken kutu gizlenir, taslağın korunur. Salt okunur galeride prompt kutusu yoktur.
 
 ## İlk görselini üret
 
@@ -20,7 +20,7 @@ Galeri ve prompt kutusu aynı ekrandadır. Sonuçların, klasörlerin ve arama s
 2. Kullanacağın rotanın anahtarını ekle. Örneğin varsayılan görsel rotaları için fal.ai anahtarı ekle.
 3. Galerinin altındaki prompt kutusunda görsel üretimini ve modelini seç. Sunburst için doğrudan OpenAI gibi alternatif bir rota kullanacaksan **AI settings → Provider routing** içinde o sağlayıcıyı seç.
 4. İstediğini yaz: “Gün doğumunda bir dağ evinin sıcak tonlarda editoryal illüstrasyonu; sade şekiller, geniş kompozisyon.”
-5. Modelin desteklediği en-boy oranı, boyut, kalite ve görsel sayısını seç. Ücret tahmini yol gösterir; sabit fiyat değildir.
+5. Modelin desteklediği en-boy oranı, boyut, kalite ve görsel sayısını seç. Üretim düğmesinin yanındaki tutar tahmini toplamdır; nasıl hesaplandığını görmek için üzerine gel, odaklan veya dokun. Yol gösterir; sabit fiyat değildir.
 6. **Generate image** düğmesine bas. İşi hemen üstteki galeriden takip et; sonucu aç veya indir.
 
 Promptu kendin yazabilirsin. Enhance ve Brainstorm isteğe bağlıdır; farklı bir servis anahtarı gerektirebilir.
@@ -148,7 +148,7 @@ Bu, dokümantasyon için küçültülmüş ve sesi çıkarılmış mevcut bir Mi
 
 Klasörleri, favorileri ve aramayı kullan. Referans, kişi ve şablon kaydet. Detaylarda mevcut prompt, model, boyut, maliyet, referans ve maske bilgileri gösterilir; eski kayıtlarda bazı alanlar bulunmayabilir.
 
-Galeri **Mosaic** düzeninde açılır; bu düzen önizlemelerin kenarlarını kırpabilir. Görsellerin tamamını kendi oranında görmek için **Grid density** menüsünden **Original ratios** seç. Sütun sayısını değiştirdiğinde de Original ratios düzenine geçilir; geri dönmek için **Mosaic** seç. Düzen yalnızca önizlemeleri etkiler, kayıtlı dosyaları değiştirmez.
+Galeri **Original ratios** düzeninde açılır: görseller ve videolar kırpılmadan, kendi oranında görünür. Önizlemelerin kenarlarını kırpabilen sıkı düzen için **Grid density** menüsünden **Mosaic** seç. Seçimin o tarayıcıda hatırlanır; sütun sayısını değiştirdiğinde Original ratios düzenine dönülür. Düzen yalnızca önizlemeleri etkiler, kayıtlı dosyaları değiştirmez.
 
 Kırpılmamış halini görmek için görseli aç. Tekerlek/pinch ile yakınlaştır, sürükleyerek gez, çift tıklayıp sığdır. Film şeridi yakındaki çalışmaları gösterir; birine geçmek için üzerine tıkla veya metin alanı dışında sol/sağ okları kullan. Details düğmesi veya **Shift+B** ile detay panelini gizle. Mobilde sola/sağa kaydırarak gezin, görseli aşağı kaydırarak detaydan çık. Edit hareketleri alan seçimine ayrılır.
 

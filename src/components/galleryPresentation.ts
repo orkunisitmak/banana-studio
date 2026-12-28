@@ -15,9 +15,19 @@ export const getGalleryAspectRatio = (media: GeneratedMedia, detectedRatio?: num
   return width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 1;
 };
 
+const LAYOUT_KEY = 'banana:gallery-layout:v1';
+/** The gallery shows whole images in their own proportions unless the user chose Mosaic. */
+export const readGalleryMosaic = (): boolean => {
+  try { return localStorage.getItem(LAYOUT_KEY) === 'mosaic'; } catch { return false; }
+};
+export const saveGalleryMosaic = (mosaic: boolean): void => {
+  try { localStorage.setItem(LAYOUT_KEY, mosaic ? 'mosaic' : 'original'); } catch { /* The layout still changes. */ }
+};
+
+/** Cards share out the free width of their row by ratio, so a row keeps one height. A card alone in a row at most doubles. */
 export const getGalleryCardStyle = (aspectRatio: number, targetRowHeight: number) => ({
   width: targetRowHeight * aspectRatio,
-  maxWidth: '100%',
+  maxWidth: `min(100%, ${2 * targetRowHeight * aspectRatio}px)`,
   aspectRatio,
   flexGrow: aspectRatio,
   flexShrink: 0,

@@ -52,7 +52,7 @@ import { groupBrainstormImages } from './galleryOrdering';
 import { LazyDialogErrorBoundary } from './LazyDialogErrorBoundary';
 import { fetchMediaBlob, originalDownloadExtension, shouldOpenDownloadFallback } from '../lib/gallery/mediaDownload';
 import { galleryCardLabel, handleCardActivationKey } from '../lib/gallery/cardKeyboard';
-import { getGalleryAspectRatio, getGalleryCardStyle, getGallerySwipeDirection, isGalleryDismissSwipe, getNavigableGalleryMedia, type GallerySwipeStart } from './galleryPresentation';
+import { getGalleryAspectRatio, getGalleryCardStyle, getGallerySwipeDirection, isGalleryDismissSwipe, getNavigableGalleryMedia, readGalleryMosaic, saveGalleryMosaic, type GallerySwipeStart } from './galleryPresentation';
 import { GALLERY_DRAG_TYPE, GALLERY_DRAG_ID, GALLERY_DRAG_MEDIA_IDS, getDraggedMediaIds, readGalleryDragPayload, getMediaIdsForMove, canMoveGalleryFolder, type GalleryDragPayload } from './galleryDragDrop';
 
 const GalleryImageEditor = React.lazy(() => import('./GalleryImageEditor').then(module => ({ default: module.GalleryImageEditor })));
@@ -815,9 +815,13 @@ export const Gallery: React.FC<GalleryProps> = ({
   const selectedMediaIdRef = useRef(selectedMediaId);
   selectedMediaIdRef.current = selectedMediaId;
   const [gridCols, setGridCols] = useState<number>(4);
-  const [isMosaic, setIsMosaic] = useState(true);
+  const [isMosaic, setIsMosaic] = useState(readGalleryMosaic);
+  const chooseMosaic = (mosaic: boolean) => {
+    setIsMosaic(mosaic);
+    saveGalleryMosaic(mosaic);
+  };
   const setGridDensity = (columns: number) => {
-    setIsMosaic(false);
+    chooseMosaic(false);
     setGridCols(columns);
   };
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
@@ -2480,8 +2484,8 @@ export const Gallery: React.FC<GalleryProps> = ({
                       onClick={() => { setIsGridMenuOpen(false); gridMenuRef.current?.querySelector('button')?.focus(); }}><X size={15} /></button>
                   </div>
                   <div className="flex gap-2" role="group" aria-label="Gallery layout">
-                    <button type="button" aria-pressed={isMosaic} className="pr-layout-option" onClick={() => setIsMosaic(true)}>Mosaic</button>
-                    <button type="button" aria-pressed={!isMosaic} className="pr-layout-option" onClick={() => setIsMosaic(false)}>Original ratios</button>
+                    <button type="button" aria-pressed={!isMosaic} className="pr-layout-option" onClick={() => chooseMosaic(false)}>Original ratios</button>
+                    <button type="button" aria-pressed={isMosaic} className="pr-layout-option" onClick={() => chooseMosaic(true)}>Mosaic</button>
                   </div>
                   <div className="mb-1 mt-4 text-xs text-gray-300">{gridCols} columns</div>
                   <div className="flex items-center gap-2">

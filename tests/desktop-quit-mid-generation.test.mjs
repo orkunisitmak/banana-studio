@@ -103,10 +103,16 @@ async function openApp(t) {
   };
 }
 
-const until = async check => { while (!await check()) await new Promise(resolve => setTimeout(resolve, 20)); };
-const finished = async app => {
+// Stops with the test: a loop left running after a timeout would keep the process alive.
+const until = async (check, signal) => {
+  while (!await check()) {
+    signal.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+};
+const finished = async (app, signal) => {
   let image;
-  await until(async () => !['pending', 'processing'].includes((image = await app.image()).status));
+  await until(async () => !['pending', 'processing'].includes((image = await app.image()).status), signal);
   return image;
 };
 
@@ -114,7 +120,7 @@ for (const how of ['quit', 'crash']) test(`an image the provider accepted before
   const app = await openApp(t);
   app.enqueue();
   await app.open();
-  await until(() => app.provider.checks > 0);
+  await until(() => app.provider.checks > 0, t.signal);
   assert.equal((await app.image()).status, 'processing');
   const took = await app[how]();
   if (how === 'quit') assert.ok(took < SHELL_EXIT_LIMIT_MS, `the server took ${took} ms to exit`);
@@ -122,7 +128,7 @@ for (const how of ['quit', 'crash']) test(`an image the provider accepted before
   app.provider.status = 'COMPLETED';
   app.wait(60_000);
   await app.open();
-  const image = await finished(app);
+  const image = await finished(app, t.signal);
   assert.equal(image.status, 'completed', image.metadata.error);
   assert.ok((await app.file(image)).equals(Buffer.from(PNG, 'base64')));
   assert.equal(app.provider.submissions, 1);
@@ -133,7 +139,7 @@ test('quitting while the paid request is unanswered exits in time, and reopening
   app.provider.answersSubmissions = false;
   app.enqueue();
   await app.open();
-  await until(() => app.provider.submissions === 1);
+  await until(() => app.provider.submissions === 1, t.signal);
   const took = await app.quit();
   assert.ok(took < SHELL_EXIT_LIMIT_MS, `the server took ${took} ms to exit`);
 
@@ -146,7 +152,7 @@ test('quitting while the paid request is unanswered exits in time, and reopening
 
   app.wait(10 * 60_000);
   await app.open();
-  const image = await finished(app);
+  const image = await finished(app, t.signal);
   assert.equal(image.status, 'failed');
   assert.match(image.metadata.error, /generation was not repeated/);
   assert.equal(app.provider.submissions, 1);
@@ -160,7 +166,7 @@ test('an image still being prepared when the app closed is submitted once after 
   app.withStore(store => assert.equal(store.workerRpc('claim_image_job', { p_id: ID, p_claim: 'closed-app' }).action, 'prepare'));
   app.wait(3 * 60_000);
   await app.open();
-  const image = await finished(app);
+  const image = await finished(app, t.signal);
   assert.equal(image.status, 'completed', image.metadata.error);
   assert.equal(app.provider.submissions, 1);
 });

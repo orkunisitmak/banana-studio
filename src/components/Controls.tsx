@@ -369,7 +369,7 @@ const keepComposerMenuFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
 
 const openTileOnKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
   // Ctrl/Cmd+Enter generates, also while a tile has the focus.
-  if (event.key !== 'Enter' && event.key !== ' ' || event.metaKey || event.ctrlKey) return;
+  if (event.key !== 'Enter' && event.key !== ' ' || event.altKey || event.metaKey || event.ctrlKey) return;
   event.preventDefault();
   if (!event.repeat) event.currentTarget.click();
 };

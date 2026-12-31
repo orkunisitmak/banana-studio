@@ -729,7 +729,7 @@ const VariationButton = ({ media, onGenerate }: { media: GeneratedMedia; onGener
 
 const RecoverImageButton = ({ media, onRecover }: { media: GeneratedMedia; onRecover?: (image: GeneratedMedia) => Promise<void> }) => {
   const [checking, setChecking] = useState(false);
-  if (!onRecover || !media.imageModel || !RECOVERABLE_IMAGE_MODELS.includes(media.imageModel)) return null;
+  if (!onRecover || media.imageNotSubmitted || !media.imageModel || !RECOVERABLE_IMAGE_MODELS.includes(media.imageModel)) return null;
   return <button disabled={checking} onClick={async event => {
     event.stopPropagation();
     if (checking) return;

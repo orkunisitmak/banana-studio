@@ -107,6 +107,22 @@ test('one failed concurrent variation leaves the other result intact and retry g
   assert.equal(f.media().filter(media => media.status === 'completed').length, 2);
   assert.equal(f.active(), 0);
 });
+test('only an image the server accepted can offer saved-file recovery after it fails', async t => {
+  const f = setup(t, 'Variation of refused');
+  await f.run('refused');
+  assert.equal(f.media()[0].status, 'failed');
+  assert.equal(f.media()[0].imageNotSubmitted, true);
+  const accept = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const response = await accept(url, init), { id } = JSON.parse(init.body);
+    fixture.rows.set(id, { ...fixture.rows.get(id), url: '', status: 'failed', error: 'Synthetic provider failure' });
+    return response;
+  });
+  await f.run('accepted');
+  const failed = f.media().find(media => media.prompt === 'Variation of accepted');
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.imageNotSubmitted, false);
+});
 test('variation on a video does nothing: no prompt rewrite, no provider request, no image generation', async t => {
   const f = setup(t);
   await f.run('image-control');

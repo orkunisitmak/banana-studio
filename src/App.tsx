@@ -880,6 +880,7 @@ const AuthorizedWorkspace: React.FC<{
     folderId: string | null,
   ): Promise<{ ok: boolean; error?: string }> => {
     ownImageJobsRef.current.add(placeholder.id);
+    let accepted = false;
     try {
       await assertWorkspaceSession();
       const editSource = batchConfig.imageModel === SEEDREAM_MODEL ? null : await prepareProtectedImageSource(batchConfig);
@@ -894,6 +895,7 @@ const AuthorizedWorkspace: React.FC<{
         },
         undefined,
         { id: placeholder.id, folderId, onStage: (imageStage,imageQueueWaitReason) => {
+          if (imageStage === 'queued' || imageStage === 'generating') accepted = true;
           setGeneratedMedia(previous => previous.map(item => item.id === placeholder.id
             ? { ...item, imageStage, imageQueueWaitReason, imageProgress: undefined, status: imageStage === 'generating' ? 'processing' : 'pending' } : item));
         } },
@@ -929,7 +931,7 @@ const AuthorizedWorkspace: React.FC<{
       setGeneratedMedia(prev => prev.map(item =>
         item.id === placeholder.id
           // Clear the submission stage too: Gallery hides Recover while it reads 'preparing'.
-          ? { ...item, isLoading: false, url: '', status: 'failed', error: message, imageProgress: undefined, imageStage: undefined, imageQueueWaitReason: undefined }
+          ? { ...item, isLoading: false, url: '', status: 'failed', error: message, imageNotSubmitted: !accepted, imageProgress: undefined, imageStage: undefined, imageQueueWaitReason: undefined }
           : item
       ));
       return { ok: false, error: message };

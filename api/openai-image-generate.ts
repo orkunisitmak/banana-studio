@@ -8,6 +8,7 @@ import { isReferenceUrl, providerImageUrl } from './_lib/providerMedia.js';
 import { getPersonId, cleanPersonName } from '../src/lib/references/personReferences.js';
 import { normalizePromptPreparation } from '../src/lib/prompts/promptPreparation.js';
 import { normalizeYouTubeSource } from '../src/lib/youtube/youtubeSource.js';
+import { isValidReferenceId } from '../src/lib/references/referenceImages.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { applyCors, createServiceRoleClient, createUserScopedClient, requireUser, type AuthenticatedUser } from './_lib/auth.js';
 import { calculateOpenAIImageCost, getOpenAIImageOptions, getOpenAIImageSize, validateOpenAIImageOptions, validateOpenAIImageSize, getOpenAIImageOutputError, NATIVE_IMAGE_JOB_MODELS, isOpenAIImageModel } from '../src/lib/images/openaiImage.js';
@@ -73,6 +74,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
   if (optionError) return res.status(400).json({ error: optionError });
   const refs = body.referenceImages ?? [];
   if (!Array.isArray(refs) || refs.length > (isOpenAIImageModel(model) ? 16 : 14) || refs.some(r => !r || !isImageUrl(r.data))) return res.status(400).json({ error: 'Invalid reference images.' });
+  if (refs.some(r => !isValidReferenceId(r.id)) || new Set(refs.map(r => r.id)).size !== refs.length) return res.status(400).json({ error: 'Reference image IDs must be valid and unique. No generation was submitted.' });
   const imageOperation = getRequestedImageOperation(body.imageOperation,refs);
   if (!imageOperation || refs.some(r => r.editScope != null && r.editScope !== 'image')) return res.status(400).json({error:'Invalid image action or edit scope.'});
   const outputError = getOpenAIImageOutputError(options,imageOperation,refs.length);
@@ -87,7 +89,7 @@ export async function executeOpenAIImage(req:VercelRequest,res:VercelResponse,co
   if (body.imagePromptCategory != null && !['youtube_thumbnail', 'product_shot', 'portrait', 'social_media', 'custom', 'simple'].includes(body.imagePromptCategory)) return res.status(400).json({ error: 'Invalid image category.' });
   const storedPrompt = typeof body.displayPrompt === 'string' && body.displayPrompt.length <= 32000 ? body.displayPrompt : body.prompt;
   let safeRefs = refs.map((r) => ({
-    id: String(r.id || '').slice(0, 128), data: r.data, mimeType: typeof r.mimeType === 'string' ? r.mimeType.slice(0, 100) : 'image/png',
+    id: r.id, data: r.data, mimeType: typeof r.mimeType === 'string' ? r.mimeType.slice(0, 100) : 'image/png',
     personId: getPersonId(r), personName: cleanPersonName(r.personName || '') || undefined,
     isSubjectImage: getPersonId(r) === 1, isSecondPerson: getPersonId(r) === 2, isDraftImage: !!r.isDraftImage, isVideoContext: !!r.isVideoContext, isEditSource: !!r.isEditSource, isThumbnailStyle: !!r.isThumbnailStyle,
     ...(r.editScope === 'image' ? {editScope:'image' as const} : {}),

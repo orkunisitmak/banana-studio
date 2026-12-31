@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { LocalWorkspace } from '../desktop/server/store.mjs';
 
 // Packages stay external as absolute URLs so the bundle can load from memory.
-const compiled = await build({entryPoints:['api/_lib/imageJobRunner.ts'],absWorkingDir:fileURLToPath(new URL('..',import.meta.url)),bundle:true,write:false,format:'esm',platform:'node',
+const compiled = await build({stdin:{contents:"export * from './api/_lib/imageJobRunner.ts';export {prepareImageJobPayload,ImageJobInputError} from './api/_lib/imageJobPayload.ts';",resolveDir:fileURLToPath(new URL('..',import.meta.url)),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',
   plugins:[{name:'packages',setup(b){b.onResolve({filter:/^[^./]/},args=>args.path.startsWith('node:')?undefined:{path:import.meta.resolve(args.path),external:true});}}]});
-const {runImageJob,ImageJobWait} = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const {runImageJob,ImageJobWait,prepareImageJobPayload,ImageJobInputError} = await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 
 test('a queued image whose reference was removed fails once without dispatch; temporary storage errors stay retryable',async()=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'banana-jobs-')),store=new LocalWorkspace(directory),oldUrl=process.env.SUPABASE_URL,oldEnv=process.env.VERCEL_ENV;
@@ -87,6 +87,39 @@ const withJobs = async run => {
   }
 };
 const expireLease=(store,id)=>{const job=store.job(id);job.claimedAt=0;job.retryAt=0;store.job(id,job);};
+
+const referenceJob=(id,prompt,referenceImages)=>({id,model:'gpt-image-2.6-sunburst',provider:'openai',prompt,aspectRatio:'1:1',resolution:'1K',referenceImages});
+
+test('long Library photo IDs keep their mentions and images from acceptance through the provider request',()=>withJobs(async({store,db})=>{
+  const person='11111111-1111-4111-8111-111111111111',prefix=`saved-person:${person}:saved-person:${person}:`;
+  const refs=['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaabbbb']
+    .map(photo=>({id:prefix+photo,mimeType:'image/png',data:`https://photos.example.test/${photo}.png`})),ids=refs.map(ref=>ref.id);
+  assert.equal(ids[0].length,136);
+  assert.equal(ids[0].slice(0,128),ids[1].slice(0,128),'shortened IDs would merge the two photos');
+  const prompt=`A new scene with @REFERENCE[${encodeURIComponent(ids[0])}] on the left and @REFERENCE[${encodeURIComponent(ids[1])}] on the right.`;
+  const {payload,metadata}=await prepareImageJobPayload(referenceJob('library',prompt,refs),db);
+  store.workerRpc('enqueue_image_job',{p_id:'library',p_payload:payload,p_metadata:metadata});
+  const sent=[];
+  globalThis.fetch=async(_url,init)=>{
+    sent.push(JSON.parse(init.body));
+    return Response.json({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='}],usage:{output_tokens:1}});
+  };
+  await runImageJob(db,{id:'library',userId:store.user.id});
+  const row=store.get('generations','library');
+  assert.equal(row.status,'completed');
+  assert.deepEqual(row.metadata.imageGenerationReferenceIds,ids);
+  assert.deepEqual(row.reference_images.map(ref=>ref.id),ids);
+  assert.equal(sent.length,1);
+  assert.match(sent[0].prompt,/image 1 on the left and image 2 on the right/);
+  assert.deepEqual(sent[0].images.map(image=>image.image_url),refs.map(ref=>ref.data));
+}));
+
+test('missing, oversized and repeated reference IDs are refused before an image job exists',()=>withJobs(async({db})=>{
+  const ref=id=>({id,mimeType:'image/png',data:'https://photos.example.test/photo.png'});
+  for(const refs of [[ref('')],[ref(null)],[ref(3)],[ref('a'.repeat(1025))],[ref('same'),ref('same')]])
+    await assert.rejects(prepareImageJobPayload(referenceJob('refused','p',refs),db),ImageJobInputError);
+  await prepareImageJobPayload(referenceJob('longest','p',[ref('a'.repeat(1024))]),db);
+}));
 
 test('a pre-retirement GPT payload cannot start a new provider request or change its saved model',()=>withJobs(async({store,db,provider,enqueue})=>{
   for(const [index,model] of ['gpt-image-2.5-sunburst','gpt-image-2.6-flare'].entries()){

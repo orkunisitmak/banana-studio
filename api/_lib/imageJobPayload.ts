@@ -18,6 +18,7 @@ import { normalizePromptPreparation } from '../../src/lib/prompts/promptPreparat
 import { normalizeYouTubeSource } from '../../src/lib/youtube/youtubeSource.js';
 import { canonicalMediaUrl, signedMediaUrl } from './imageStorage.js';
 import { MediaAccessError } from '../../src/lib/references/mediaAccess.js';
+import { isValidReferenceId } from '../../src/lib/references/referenceImages.js';
 
 export class ImageJobInputError extends Error {}
 const invalid = (message: string): never => { throw new ImageJobInputError(message); };
@@ -61,8 +62,9 @@ export const prepareImageJobPayload = async (body: any, callerDb: any) => {
   const references = body.referenceImages ?? [];
   const maxRefs = isOpenAIImageModel(body.model) ? 16 : seedream ? 10 : nb3 ? getNanoBanana3MaxReferences(nanoBanana3Options!.mode) : 14;
   if (!Array.isArray(references) || references.length > maxRefs || body.mask != null || body.maskUrl != null) invalid('Invalid reference images.');
-  let refs: ReferenceImage[] = references.map((ref: any) => {
-    if (!ref || typeof ref.id !== 'string' || !ref.id || ref.id.length > 128 || typeof ref.data !== 'string' || ref.data.length > 4000) invalid('Invalid reference image.');
+  let refs: ReferenceImage[] = references.map((ref: any, index: number) => {
+    if (!ref || !isValidReferenceId(ref.id)) invalid(`Reference ${index + 1} has an invalid image ID. Attach that image again. No generation was submitted.`);
+    if (typeof ref.data !== 'string' || ref.data.length > 4000) invalid(`Reference ${index + 1} was not uploaded correctly. Attach that image again. No generation was submitted.`);
     let url: URL;
     try { url = new URL(ref.data); } catch { return invalid('References must use HTTPS.'); }
     if (!isSecureReferenceUrl(url) || url.username || url.password || ref.mask != null) invalid('References must use HTTPS without embedded credentials.');

@@ -712,6 +712,8 @@ export interface GeneratedMedia {
   imageProgress?: number;
   preparationBatch?: string;
   imageStage?: 'sending' | 'preparing' | 'queued' | 'generating';
+  /** The server never accepted this image, so no saved file can exist. */
+  imageNotSubmitted?: boolean;
   imageQueue?: { version: 1; queuedAt: number };
   imageQueueWaitReason?: 'rate' | 'quota';
   brainstormBatchId?: string;

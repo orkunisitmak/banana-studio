@@ -11,11 +11,50 @@ A green public build tests the code in this repository; it cannot detect a featu
 
 ## Windows community archive
 
-The verification workflow builds Windows x64 on `windows-2022`, tests the shared workspace and an isolated Credential Manager entry, runs the packaged mocked generation/protected edit, then uploads `prepared-windows-x64`. The archive includes the self-contained .NET application, pinned Node runtime, shared web/server build and sharp's installed runtime dependencies with licenses. No user data or provider key is included. The archive is unsigned; do not claim Authenticode validation or automatic updates.
+The verification workflow builds Windows x64 on `windows-2022`, tests the shared workspace and an isolated Credential Manager entry, runs the packaged mocked generation/protected edit, then uploads `prepared-windows-x64`. The archive includes the self-contained .NET application, pinned Node runtime, shared web/server build and sharp's installed runtime dependencies with licenses. No user data or provider key is included. The archive is not Authenticode-signed; do not claim Authenticode validation. Automatic updates need a signed `windows-update.json`; see [Verified Windows updates](#verified-windows-updates).
 
 Download the artifact from the verified source commit. Confirm `verification-windows-x64.json` matches the zip hash and commit before attaching both to the release. Test interactive clipboard, keyboard, Library and image/video preview in a Windows session. CI does not claim to perform that interactive acceptance test. A tester needing only Windows can download the portable zip, extract all files together and run `BananaStudio.exe`. Document the WebView2 Runtime requirement.
 
 Keep Mac assets and signed feeds on the latest release too; publishing a Windows-only latest release would interrupt the Mac update URL.
+
+### Verified Windows updates
+
+**File → Check for Updates…** installs an update only after verifying `windows-update.json`, its signature, and the archive's size and SHA-256. Until a public key is tracked, the app keeps opening the releases page.
+
+Set up once. Keep the private key outside the repository and back it up; if it is lost, every Windows user has to install the next version by hand:
+
+```powershell
+node scripts/sign-windows-update.mjs --generate-key C:\secure\banana-windows-update.pem
+```
+
+Commit the resulting `desktop/windows/WindowsUpdatePublicKey.txt`. Builds made after that commit trust the key.
+
+For each release, put the verified zip and `verification-windows-x64.json` together in `.build` and sign from the repository root. The script writes `windows-update.json` next to them; attach all three files to the same release:
+
+```powershell
+node scripts/sign-windows-update.mjs .build\Banana-Studio-<version>-windows-x64.zip --key C:\secure\banana-windows-update.pem
+```
+
+The app only reads `releases/latest`, so the menu cannot reach a candidate that is not published yet. Before publishing, run the same install step with the candidate zip, from the repository root in PowerShell. Use a copy of an older version outside `%LOCALAPPDATA%\Banana Studio`. Open it, check its gallery and keys, then quit it before continuing:
+
+```powershell
+$app = 'C:\path\to\older\Banana Studio'
+$stage = "$env:LOCALAPPDATA\Banana Studio\updates\$([guid]::NewGuid().ToString('N'))"
+Expand-Archive .build\Banana-Studio-<version>-windows-x64.zip "$stage\payload"
+$candidate = "$stage\payload\Banana Studio\BananaStudio.exe"
+
+# 0 means the signed information is accepted.
+(Start-Process $candidate -ArgumentList '--test-update-manifest', '.build\windows-update.json', 'desktop\windows\WindowsUpdatePublicKey.txt' -Wait -PassThru).ExitCode
+
+# Replaces the older version and opens the new one. 999999 stands for the already closed app.
+Start-Process $candidate -ArgumentList '--apply-update', "`"$app`"", '999999', "`"$stage`""
+```
+
+Confirm that the new version opens from the same folder with the same gallery and Credential Manager keys. This covers the signature, the swap and the restart, but not the download. After publishing, run **File → Check for Updates…** once from an older version that has the key.
+
+Versions built before the key was tracked only open the releases page. Users install the first version with a key by hand, and the menu can install updates from the next release on.
+
+This update signature proves the release came from this project. It is not Authenticode: Windows may still show an unrecognized-publisher warning.
 
 ## macOS release procedure
 

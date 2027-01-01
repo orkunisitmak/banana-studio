@@ -15,6 +15,11 @@ internal static class Program
     {
         if (args.Contains("--test-vault")) { try { KeyVault.Test(); return 0; } catch { return 1; } }
         if (args.Contains("--test-window-placement")) { try { WindowPlacement.Test(); return 0; } catch { return 1; } }
+        if (args.Contains("--test-startup-surface")) { try { StartupSurface.Test(); return 0; } catch { return 1; } }
+        if (args.Contains("--test-updater")) { try { Updater.Test(); return 0; } catch { return 1; } }
+        if (args.Length == 3 && args[0] == "--test-update-manifest") { try { Updater.TestManifest(args[1], args[2]); return 0; } catch { return 1; } }
+        if (args.Length == 4 && args[0] == "--apply-update") { ApplicationConfiguration.Initialize(); return Updater.RunApply(args[1], args[2], args[3]); }
+        Updater.ReportHealthWhenReady(args);
         ApplicationConfiguration.Initialize();
         using var instance = new Mutex(true, "Local\\BananaStudio.Workspace", out var first);
         if (!first)
@@ -57,6 +62,8 @@ internal sealed class StudioWindow : Form
     private Rectangle normalWindowBounds;
     private bool placementReady;
     private bool fullscreenTransition;
+    private bool updateInProgress;
+    private bool healthReported;
     private FormWindowState lastVisibleState = FormWindowState.Normal;
     private readonly StartupSurface status = new() { Dock = DockStyle.Fill };
 
@@ -71,7 +78,7 @@ internal sealed class StudioWindow : Form
         var keyItem = new ToolStripMenuItem("Provider API Keys…", null, async (_, _) => await ShowKeys()) { ShortcutKeys = Keys.Control | Keys.Oemcomma, ShortcutKeyDisplayString = "Ctrl+," };
         file.DropDownItems.Add(keyItem);
         file.DropDownItems.Add("Open Local Data Folder", null, (_, _) => OpenDataFolder());
-        file.DropDownItems.Add("Check for Updates…", null, (_, _) => OpenExternal("https://github.com/orkunisitmak/banana-studio/releases/latest"));
+        file.DropDownItems.Add("Check for Updates…", null, async (_, _) => await CheckForUpdates());
         file.DropDownItems.Add("Exit", null, (_, _) => Close());
         var view = new ToolStripMenuItem("View");
         view.DropDownItems.Add("Full Screen (F11, Esc to exit)", null, (_, _) => ToggleFullScreen());
@@ -183,6 +190,47 @@ internal sealed class StudioWindow : Form
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { MessageBox.Show(this, failure, "Banana Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
+    private async Task CheckForUpdates()
+    {
+        var publicKey = Updater.PublicKey;
+        var current = Updater.CurrentVersion;
+        if (publicKey == null || current == null || updateInProgress) { if (!updateInProgress) OpenExternal(Updater.ReleasesPage); return; }
+        updateInProgress = true;
+        try
+        {
+            using var checking = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            var update = await Updater.Check(publicKey, current, checking.Token);
+            if (update == null) { MessageBox.Show(this, $"Banana Studio {current} is the latest version.", "Check for Updates"); return; }
+            if (MessageBox.Show(this, $"Banana Studio {update.Version} is available. You have {current}.\n\nInstall it now? Let running jobs finish first. The app closes, updates and reopens. Your gallery and keys are kept.", "Check for Updates", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            status.ShowProgress($"Downloading and verifying Banana Studio {update.Version}…");
+            using var downloading = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            var stage = await Updater.Prepare(update, publicKey, downloading.Token);
+            try { Updater.StartApply(stage); } catch { Updater.DiscardStage(stage); throw; }
+            Close();
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            status.EndProgress();
+            if (MessageBox.Show(this, "The update could not be completed, and nothing was changed. " + error.Message + "\n\nOpen the releases page to download it manually?", "Check for Updates", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) OpenExternal(Updater.ReleasesPage);
+        }
+        finally { updateInProgress = false; }
+    }
+
+    // Only a loaded workspace page proves an update works; a started server alone does not.
+    // NavigationCompleted fires for every navigation, so this runs once.
+    private void ReportWorkspaceOpened()
+    {
+        if (healthReported) return;
+        healthReported = true;
+        _ = Task.Run(async () =>
+        {
+            await Updater.ReportHealthy();
+            // The updater still runs from its stage until it has seen the marker.
+            await Task.Delay(TimeSpan.FromSeconds(30));
+            Updater.CleanFinishedStages();
+        });
+    }
+
     private void ShowFailure(string message) { if (!closed) status.ShowFailure(message); }
     private async Task StartWorkspace()
     {
@@ -249,7 +297,11 @@ internal sealed class StudioWindow : Form
             var ready = await workspace.Start();
             if (closed) return;
             origin = ready.Origin;
-            core.NavigationCompleted += (_, args) => { if (args.IsSuccess && Local(core.Source)) status.Visible = false; else if (!args.IsSuccess) ShowFailure("The workspace could not open. Reopen Banana Studio."); };
+            core.NavigationCompleted += (_, args) =>
+            {
+                if (args.IsSuccess && Local(core.Source)) { status.WorkspaceOpened(); ReportWorkspaceOpened(); }
+                else if (!args.IsSuccess) ShowFailure("The workspace could not open. Reopen Banana Studio.");
+            };
             var request = environment.CreateWebResourceRequest(new Uri(origin, "/local/bootstrap").AbsoluteUri, "GET", null, "X-Banana-Bootstrap: " + ready.Bootstrap + "\r\n");
             core.NavigateWithWebResourceRequest(request);
             ReportUnreadableKeys();
@@ -373,6 +425,11 @@ internal static class Prizma
 internal sealed class StartupSurface : Control
 {
     private bool failed;
+    // What the workspace last reported. Update progress covers it for a while and never replaces it.
+    private string workspaceMessage = "Opening your local workspace…";
+    private bool workspaceFailed;
+    private bool workspaceOpened;
+    private bool progressShown;
     private Icon? mark;
     private int markSize;
 
@@ -382,14 +439,31 @@ internal sealed class StartupSurface : Control
         SetStyle(ControlStyles.Selectable, false);
         TabStop = false; BackColor = Prizma.Background; ForeColor = Prizma.Text;
         AccessibleRole = AccessibleRole.StaticText;
-        Text = "Opening your local workspace…";
+        Text = workspaceMessage;
+    }
+    internal void ShowProgress(string message) { progressShown = true; Present(message, false); }
+    internal void EndProgress()
+    {
+        if (!progressShown) return;
+        progressShown = false;
+        if (workspaceOpened) Visible = false; else Present(workspaceMessage, workspaceFailed);
     }
     internal void ShowFailure(string message)
     {
-        failed = true; AccessibleRole = AccessibleRole.Alert;
+        workspaceMessage = message; workspaceFailed = true; workspaceOpened = false; progressShown = false;
+        Present(message, true);
+    }
+    internal void WorkspaceOpened()
+    {
+        workspaceOpened = true; workspaceFailed = false;
+        if (!progressShown) Visible = false;
+    }
+    private void Present(string message, bool failure)
+    {
+        failed = failure; AccessibleRole = failure ? AccessibleRole.Alert : AccessibleRole.StaticText;
         Text = message; Visible = true; BringToFront(); Invalidate();
         AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
-        AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantMostRecent, message);
+        if (failure) AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantMostRecent, message);
     }
     protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -432,6 +506,42 @@ internal sealed class StartupSurface : Control
         return mark = Icon.ExtractIcon(Application.ExecutablePath, 0, size);
     }
     protected override void Dispose(bool disposing) { if (disposing) mark?.Dispose(); base.Dispose(disposing); }
+
+    internal static void Test()
+    {
+        static void Require(bool value, string name) { if (!value) throw new InvalidOperationException("Startup surface test failed: " + name); }
+        const string failure = "The workspace could not open.";
+        const string progress = "Downloading an update…";
+        static bool Failing(StartupSurface surface) => surface.Visible && surface.Text == failure && surface.AccessibleRole == AccessibleRole.Alert;
+
+        // A failed update check or download returns to what the workspace last reported.
+        using (var surface = new StartupSurface())
+        {
+            surface.ShowFailure(failure); surface.EndProgress();
+            Require(Failing(surface), "a failure stays when the update check fails");
+            surface.ShowProgress(progress);
+            Require(surface.Visible && surface.Text == progress && surface.AccessibleRole == AccessibleRole.StaticText, "progress covers a failure");
+            surface.EndProgress();
+            Require(Failing(surface), "a failure returns after a failed download");
+        }
+        using (var surface = new StartupSurface())
+        {
+            surface.ShowProgress(progress); surface.ShowFailure(failure); surface.EndProgress();
+            Require(Failing(surface), "a failure during the download stays");
+        }
+        using (var surface = new StartupSurface())
+        {
+            var opening = surface.Text;
+            surface.ShowProgress(progress); surface.EndProgress();
+            Require(surface.Visible && surface.Text == opening, "an opening workspace stays covered");
+            surface.ShowProgress(progress); surface.WorkspaceOpened();
+            Require(surface.Visible && surface.Text == progress, "progress stays when the workspace opens");
+            surface.EndProgress();
+            Require(!surface.Visible, "an open workspace is uncovered");
+            surface.ShowProgress(progress); surface.EndProgress();
+            Require(!surface.Visible, "an open workspace is uncovered again");
+        }
+    }
 }
 
 /// <summary>Collects provider keys. It receives only whether a key is saved, and never reads or writes the vault.</summary>

@@ -41,6 +41,7 @@ import { canGenerateVariation, getVideoReferenceImages } from '../lib/gallery/re
 import { Toast } from './Toast';
 import { HelpCenter } from './HelpCenter';
 import { getCountLabel } from '../lib/gallery/countLabel';
+import { formatUsd } from '../lib/shared/formatUsd';
 import { getGenerationsInProgressLabel } from '../lib/gallery/generationLabel';
 import { collectBatchDownload, describeBatchDownloadFailure } from '../lib/gallery/batchDownload';
 import { buildBatchManifest, loadManifestMedia } from '../lib/gallery/batchManifest';
@@ -3118,7 +3119,7 @@ export const Gallery: React.FC<GalleryProps> = ({
                         <span title={mismatch ? `Output size differs. Requested: ${media.imageRequestedSize}` : undefined} className={mismatch ? 'text-amber-200' : ''}>
                           {video ? media.videoQuality || '720p' : getImageResolutionLabel(media)}
                         </span>
-                        {video && media.generationCost && <span className="text-emerald-300">${media.generationCost.usd.toFixed(2)}</span>}
+                        {video && media.generationCost && <span className="text-emerald-300">{formatUsd(media.generationCost.usd)}</span>}
                       </div>
                       <div className="pr-tile-actions">
                         {!isReadOnly && !choosing && (

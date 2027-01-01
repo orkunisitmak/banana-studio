@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Folder as FolderIcon } from 'lucide-react';
 import type { GeneratedMedia } from '../types';
 import { getCountLabel } from '../lib/gallery/countLabel';
+import { formatUsd } from '../lib/shared/formatUsd';
 import { folderPreviewSourceKey, selectFolderPreviewTiles, type FolderPreviewSource } from './folderPreviews';
 
 export const FolderCard: React.FC<{
@@ -40,7 +41,7 @@ export const FolderCard: React.FC<{
       <span title={name} className="pr-title pr-folder-name">{name}</span>
       {dropLabel ? <span className="pr-folder-drop">{dropLabel}</span> : <span className="pr-folder-meta">
         <span>{contents || (isIncomplete ? '\u00a0' : 'Empty')}</span>
-        {cost > 0 && <span className="pr-folder-cost">~${cost.toFixed(2)}</span>}
+        {cost > 0 && <span className="pr-folder-cost">{cost < .01 ? '' : '~'}{formatUsd(cost)}</span>}
       </span>}
     </div>
   </div>;

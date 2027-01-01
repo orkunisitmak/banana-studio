@@ -238,3 +238,31 @@ test('with the details pane hidden the editor is unmounted on close, so the Gall
   assert.match(gallery, /<button ref=\{detailsToggleRef\} type="button" data-gallery-details-toggle/);
   assert.match(gallery, /onClose=\{\(\) => \{ if \(!isDetailsVisible\) detailsToggleRef\.current\?\.focus\(\{ preventScroll: true \}\); setEditingMediaId\(null\); \}\}/);
 });
+
+test('the prompt resize handle is a vertical slider whose value follows the arrow keys', () => {
+  globalThis.window = { innerWidth: 1200, innerHeight: 900 };
+  const ui = mount({ image: saved, isEditing: true, onGenerate: async () => [] });
+  ui.control('Whole image').onClick();
+  ui.canvas().onCanvasLoad(square);
+  ui.update();
+  const handle = () => ui.control('Resize edit prompt field');
+  assert.equal(handle()?.role, 'slider');
+  assert.equal(handle()['aria-orientation'], 'vertical');
+  assert.deepEqual([handle()['aria-valuemin'], handle()['aria-valuenow'], handle()['aria-valuemax']], [96, 96, 600]);
+  const press = (key, times = 1, max = 600) => {
+    for (let i = 0; i < times; i++) {
+      handle().onKeyDown({ key, preventDefault() {}, stopPropagation() {} });
+      ui.update();
+      const height = handle()['aria-valuenow'];
+      assert.ok(height >= 96 && height <= max, `${height} is outside 96-${max} after press ${i + 1}`);
+      assert.equal(ui.control('Edit prompt').style.height, `${height}px`);
+    }
+    return handle()['aria-valuenow'];
+  };
+  assert.equal(press('ArrowUp'), 120);
+  assert.equal(press('ArrowUp', 30), 600, 'the height stays within the announced maximum');
+  assert.equal(press('ArrowDown'), 576);
+  assert.equal(press('ArrowDown', 30), 96, 'the height stays within the announced minimum');
+  globalThis.window.innerHeight = 700;
+  assert.equal(press('ArrowUp', 30, 420), 420, 'a short screen stops it earlier');
+});

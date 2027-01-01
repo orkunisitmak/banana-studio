@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Wallet } from 'lucide-react';
 import { isLocalWorkspace } from '../lib/config/runtimeConfig';
 import { SPENDING_CHANGED_EVENT } from '../lib/admin/spendingEvents';
+import { formatUsd } from '../lib/shared/formatUsd';
 import {
-  formatUsd, loadSpendingStatus, loadWorkspaceSpending, parseLimitInput, saveAccountLimit, saveWorkspaceLimit, spendingShare,
+  loadSpendingStatus, loadWorkspaceSpending, parseLimitInput, saveAccountLimit, saveWorkspaceLimit, spendingShare,
   type AccountLimitMode, type AccountSpending, type SpendingStatus,
 } from '../services/spendingService';
 

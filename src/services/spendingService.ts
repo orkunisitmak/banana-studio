@@ -48,8 +48,6 @@ export const normalizeSpendingStatus = (value: unknown): SpendingStatus => {
 export const spendingShare = (status: Pick<SpendingStatus, 'limitUsd' | 'spentUsd'> & Partial<Pick<SpendingStatus, 'reservedUsd'>>): number | null =>
   status.limitUsd == null ? null : status.limitUsd === 0 ? 1 : Math.min(1, (status.spentUsd + (status.reservedUsd ?? 0)) / status.limitUsd);
 
-export const formatUsd = (value: number) => `$${value.toFixed(2)}`;
-
 const failure = (error: { code?: string } | null, fallback: string) =>
   new Error(error?.code === '42501' ? 'You do not have permission to change spending limits.' : error?.code === '22023' ? 'Enter a limit between $0 and $1,000,000.' : fallback);
 

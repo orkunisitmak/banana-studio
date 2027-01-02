@@ -10,6 +10,7 @@ internal sealed class WorkspaceProcess : IDisposable
     internal static string DataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Banana Studio");
     private Process? process;
     private readonly SemaphoreSlim writer = new(1, 1);
+    private readonly object launch = new();
     private bool closing;
     internal event Action? Failed;
     /// <summary>False when the last read of Windows Credential Manager missed a saved key.</summary>
@@ -30,9 +31,14 @@ internal sealed class WorkspaceProcess : IDisposable
         foreach (var key in new[] { "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA" })
             if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
         start.ArgumentList.Add(Path.Combine(root, "workspace", "server.mjs"));
-        process = new Process { StartInfo = start, EnableRaisingEvents = true };
-        process.Exited += (_, _) => { if (!closing) Failed?.Invoke(); };
-        if (!process.Start()) throw new IOException("The local workspace could not start.");
+        // Start runs off the UI thread. A window that is already closed must not leave a new server behind.
+        lock (launch)
+        {
+            if (closing) throw new IOException("The local workspace is closing.");
+            process = new Process { StartInfo = start, EnableRaisingEvents = true };
+            process.Exited += (_, _) => { if (!closing) Failed?.Invoke(); };
+            if (!process.Start()) throw new IOException("The local workspace could not start.");
+        }
         // Discard diagnostics; provider errors must not persist prompts, media or keys.
         _ = Drain(process.StandardError);
         await Send(new { dataDirectory = DataDirectory, webRoot = Path.Combine(root, "workspace", "web"), bootstrap = token, keys = ReadKeys() });
@@ -65,7 +71,7 @@ internal sealed class WorkspaceProcess : IDisposable
     }
     public void Dispose()
     {
-        closing = true;
+        lock (launch) closing = true;
         if (process == null) return;
         try { process.StandardInput.Close(); if (!process.WaitForExit(3000)) process.Kill(true); }
         catch (InvalidOperationException) { }

@@ -122,6 +122,8 @@ export class LocalWorkspace {
     fs.chmodSync(this.mediaRoot,0o700);
     this.db=new DatabaseSync(path.join(directory,'workspace.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
+    // Gallery pages read newest first. Without this, each page parses every saved payload, including embedded photos.
+    this.db.exec("CREATE INDEX IF NOT EXISTS records_newest ON records(collection,json_extract(payload,'$.user_id'),json_extract(payload,'$.created_at') DESC,id)");
     this.#readRecord=this.db.prepare('SELECT payload FROM records WHERE collection=? AND id=?');
     this.#writeRecord=this.db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;
@@ -278,14 +280,15 @@ export class LocalWorkspace {
       else if(gallery) {
         // Gallery pages: sort only keys, not the potentially large photos in
         // every payload. The open cursor keeps the reads on one snapshot.
-        const {owner,createdAt,id:after}=gallery;
-        const page=this.db.prepare(`SELECT id FROM records WHERE collection=?
-          AND (? IS NULL OR json_extract(payload,'$.user_id')=?)
-          AND (? IS NULL OR json_extract(payload,'$.created_at')<? OR (json_extract(payload,'$.created_at')=? AND id>?))
+        // Only the conditions in use are sent, as "? IS NULL OR" would rule out the records_newest index.
+        const {owner,createdAt,id:after}=gallery,where=['collection=?'],values=[table];
+        if(owner!==null){where.push("json_extract(payload,'$.user_id')=?");values.push(owner);}
+        if(createdAt!==null){where.push("json_extract(payload,'$.created_at')<=? AND (json_extract(payload,'$.created_at')<? OR id>?)");values.push(createdAt,createdAt,after);}
+        const page=this.db.prepare(`SELECT id FROM records WHERE ${where.join(' AND ')}
           ORDER BY json_extract(payload,'$.created_at') DESC,id LIMIT ? OFFSET ?`);
         // Project each record before reading the next one so a page of
         // summaries never retains a page of embedded reference photos.
-        rows=Array.from(page.iterate(table,owner,owner,createdAt,createdAt,createdAt,after,limit,from),({id})=>plan.head?null:project(this.get(table,id),columns));
+        rows=Array.from(page.iterate(...values,limit,from),({id})=>plan.head?null:project(this.get(table,id),columns));
         columns='*';
         order=[];
         from=0;

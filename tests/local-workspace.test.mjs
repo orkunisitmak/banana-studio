@@ -271,6 +271,32 @@ test('gallery pages use the selected owner, stable ties and the right cursor for
   } finally { f.store.close();f.cleanup(); }
 });
 
+test('gallery pages read through the newest-first index, also in a workspace from an older version',async()=>{
+  const f=fixture();try {
+    const db=f.store.client();
+    // Equal creation times cross the page boundary; another owner stays out and a row without a date comes last.
+    await db.from('generations').insert([...Array.from({length:9},(_,i)=>({id:'row-'+i,created_at:100-Math.floor(i/4)})),
+      {id:'other',user_id:'someone-else',created_at:999},{id:'undated',created_at:null}]);
+    f.store.db.exec('DROP INDEX records_newest');
+    f.store.close();f.store=new LocalWorkspace(path.join(f.root,'data'));
+    const page=(last,count=3)=>{
+      let query=f.store.client().from('generations').select('id,created_at').eq('user_id',f.store.user.id);
+      if(last)query=query.lte('created_at',last.created_at).or(`created_at.lt.${last.created_at},id.gt."${last.id}"`);
+      return query.order('created_at',{ascending:false}).order('id',{ascending:true}).limit(count);
+    };
+    const prepare=f.store.db.prepare.bind(f.store.db),statements=[];
+    f.store.db.prepare=sql=>{if(sql.includes('ORDER BY'))statements.push(sql);return prepare(sql);};
+    const first=(await page()).data,second=(await page(first.at(-1))).data,third=(await page(second.at(-1))).data;
+    assert.deepEqual([...first,...second,...third].map(row=>row.id),Array.from({length:9},(_,i)=>'row-'+i));
+    assert.deepEqual((await page(null,20)).data.map(row=>row.id),[...Array.from({length:9},(_,i)=>'row-'+i),'undated']);
+    assert.equal(statements.length,4);
+    for(const sql of statements){
+      const plan=prepare('EXPLAIN QUERY PLAN '+sql).all(...Array(sql.split('?').length-1).fill(1)).map(step=>step.detail).join('; ');
+      assert.match(plan,/INDEX records_newest/);assert.doesNotMatch(plan,/TEMP B-TREE/);
+    }
+  } finally{f.store.close();f.cleanup();}
+});
+
 test('idle workers see a new job on the same or another connection and ignore terminal jobs', () => {
   const f=fixture(),other=new LocalWorkspace(path.join(f.root,'data'));
   try {

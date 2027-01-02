@@ -192,11 +192,15 @@ internal sealed class StudioWindow : Form
             // Durable user data lives in the shared SQLite workspace, never here.
             session = new WebViewSession(WorkspaceProcess.DataDirectory);
             _ = Task.Run(session.ReclaimAbandoned);
+            // The local server and the browser do not need each other to start, so neither waits for the other.
+            // Launching a process blocks its thread, which would hold the browser back on this one.
+            var starting = Task.Run(workspace.Start);
             var environment = await CoreWebView2Environment.CreateAsync(null, session.Profile);
             if (closed) return;
             // WebView2 policy or environment overrides can redirect the requested folder.
             if (!session.OwnsProfile(environment.UserDataFolder))
             {
+                workspace.Dispose();
                 ShowFailure("WebView2 redirected the browser profile. Banana Studio requires a separate local profile for each session.");
                 return;
             }
@@ -246,7 +250,7 @@ internal sealed class StudioWindow : Form
                 // Editing shortcuts remain native WebView2 actions so clipboard images,
                 // Unicode text, undo and selection retain real clipboard semantics.
             };
-            var ready = await workspace.Start();
+            var ready = await starting;
             if (closed) return;
             origin = ready.Origin;
             core.NavigationCompleted += (_, args) => { if (args.IsSuccess && Local(core.Source)) status.Visible = false; else if (!args.IsSuccess) ShowFailure("The workspace could not open. Reopen Banana Studio."); };
@@ -254,7 +258,7 @@ internal sealed class StudioWindow : Form
             core.NavigateWithWebResourceRequest(request);
             ReportUnreadableKeys();
         }
-        catch (WebView2RuntimeNotFoundException) { ShowFailure("Microsoft Edge WebView2 Runtime is required. Install it from microsoft.com/edge/webview2, then reopen Banana Studio."); }
+        catch (WebView2RuntimeNotFoundException) { workspace.Dispose(); ShowFailure("Microsoft Edge WebView2 Runtime is required. Install it from microsoft.com/edge/webview2, then reopen Banana Studio."); }
         catch { workspace.Dispose(); ShowFailure("The local workspace could not start. Reopen Banana Studio. Your saved gallery is kept on this PC."); }
     }
     private FormBorderStyle previousBorder;

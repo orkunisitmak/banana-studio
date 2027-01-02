@@ -348,3 +348,34 @@ test('re-claiming an expired image preparation rejects its previous audit, as Po
     assert.deepEqual(audits(), ['rejected', 'accepted']);
   } finally { store.close(); fs.rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('gallery rows get their media URLs without touching the disk, and a batch checks each folder once',async t=>{
+  const f=fixture();try {
+    const paths=Array.from({length:20},(_,i)=>`user/thumbs/${i}.png`);
+    for(const key of paths)await f.store.upload(key,Buffer.from('synthetic'));
+    const db=f.store.client(),url=key=>f.store.mediaUrl(key);
+    await db.from('generations').insert(paths.map((key,i)=>({id:String(i),url:url(key),created_at:i})));
+    const lstat=t.mock.method(fs,'lstatSync');
+    const {data}=await db.from('generations').select('url').order('created_at',{ascending:true});
+    assert.deepEqual(data.map(row=>row.url),paths.map(url));
+    assert.equal(lstat.mock.callCount(),0);
+    const stat=f.store.execute({storage:'stat',paths:[...paths,'user/thumbs/missing.png','user/none/missing.png']});
+    assert.deepEqual(stat.data.map(entry=>entry.exists),[...paths.map(()=>true),false,false]);
+    // The media root, user and user/thumbs once each, then one check per file and the missing folder.
+    assert.equal(lstat.mock.callCount(),3+paths.length+2);
+  } finally{f.store.close();f.cleanup();}
+});
+test('a link inside an already checked folder is still rejected in a batch',async()=>{
+  const f=fixture();try {
+    await f.store.upload('refs/real.png',Buffer.from('synthetic'));
+    fs.writeFileSync(path.join(f.root,'outside.png'),'outside');
+    fs.symlinkSync(f.root,path.join(f.store.mediaRoot,'refs/escape'),process.platform==='win32'?'junction':'dir');
+    for(const key of ['refs/escape','refs/escape/outside.png']) {
+      assert.ok(f.store.execute({storage:'stat',paths:['refs/real.png',key]}).error);
+      await assert.rejects(f.store.storage().createSignedUrls(['refs/real.png',key]),/symlinks/);
+      // Building a URL is not access: reading the path behind it still fails.
+      assert.throws(()=>f.store.mediaPath(f.store.mediaKey(f.store.mediaUrl(key))),/symlinks/);
+    }
+    assert.throws(()=>f.store.mediaUrl('../secret'));
+  } finally{f.store.close();f.cleanup();}
+});

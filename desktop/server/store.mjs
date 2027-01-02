@@ -137,26 +137,38 @@ export class LocalWorkspace {
   all(table) { return Array.from(this.db.prepare('SELECT payload FROM records WHERE collection=?').iterate(table), r=>JSON.parse(r.payload)); }
   get(table,id) { const row=this.#readRecord.get(table,id); return row?JSON.parse(row.payload):null; }
   put(table,id,value) { this.#writeRecord.run(table,String(id),JSON.stringify(value)); }
-  #mediaEntry(key) {
+  #mediaLocation(key) {
     if(!this.db.isOpen)throw new Error('Local workspace is closed.');
     if(typeof key!=='string'||key.length>800||!key||key.includes('\\')||key.includes('\0'))throw new Error('Invalid media path.');
     const parts=key.split('/');
     if(parts.some(p=>!p||p.startsWith('.')))throw new Error('Invalid media path.');
     if(process.platform==='win32'&&parts.some(p=>/[<>:"|?*]/.test(p)||/[. ]$/.test(p)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw new Error('Invalid Windows media path.');
     const file=path.resolve(this.mediaRoot,key);if(!file.startsWith(this.mediaRoot+path.sep))throw new Error('Invalid media path.');
+    return {file,parts};
+  }
+  // One synchronous batch can pass a set of folders it has already checked, so
+  // files that share a folder do not repeat its lstat (about 0.1 ms on Windows).
+  #mediaEntry(key,checkedFolders) {
+    const {file,parts}=this.#mediaLocation(key);
     let current=this.mediaRoot;
     // lstat also catches dangling links, which existsSync silently skips.
     for (let i=0;;i++) {
-      const stat=fs.lstatSync(current,{throwIfNoEntry:false});
-      if(stat?.isSymbolicLink())throw new Error('Media symlinks are not allowed.');
-      if(!stat||i===parts.length)return {file,stat};
+      if(i===parts.length||!checkedFolders?.has(current)) {
+        const stat=fs.lstatSync(current,{throwIfNoEntry:false});
+        if(stat?.isSymbolicLink())throw new Error('Media symlinks are not allowed.');
+        if(!stat||i===parts.length)return {file,stat};
+        checkedFolders?.add(current);
+      }
       current=path.join(current,parts[i]);
     }
   }
   mediaPath(key) { return this.#mediaEntry(key).file; }
   mediaKey(value) { return localMediaKey(value); }
-  mediaUrl(key) { this.mediaPath(key);return mediaUrlFor(this.origin,key); }
-  #hasMedia(key) { return this.#mediaEntry(key).stat?.isFile() ?? false; }
+  // A URL opens nothing by itself: every read of the file goes through mediaPath, which
+  // checks for links. Gallery pages build hundreds of URLs, so this stays off the disk.
+  mediaUrl(key) { this.#mediaLocation(key);return mediaUrlFor(this.origin,key); }
+  #hasMedia(key,checkedFolders) { return this.#mediaEntry(key,checkedFolders).stat?.isFile() ?? false; }
+  #haveMedia(keys) { const checkedFolders=new Set();return keys.map(key=>this.#hasMedia(key,checkedFolders)); }
   #cancelWaitingUploads(file) {
     for(const upload of this.#waitingUploads) {
       if(file!==undefined&&upload.target!==file)continue;
@@ -214,10 +226,8 @@ export class LocalWorkspace {
       return {data:null,error:{statusCode:404,message:'Local media not found.'}};
     },
     createSignedUrl:async key=>this.#hasMedia(key)?{data:{signedUrl:mediaUrlFor(this.origin,key)},error:null}:{data:null,error:{statusCode:404,message:'Local media not found.'}},
-    createSignedUrls:async keys=>({data:keys.map(key=>{
-      const exists=this.#hasMedia(key);
-      return {path:key,signedUrl:exists?mediaUrlFor(this.origin,key):'',error:exists?null:'Not found'};
-    }),error:null}),
+    createSignedUrls:async keys=>({data:this.#haveMedia(keys).map((exists,i)=>
+      ({path:keys[i],signedUrl:exists?mediaUrlFor(this.origin,keys[i]):'',error:exists?null:'Not found'})),error:null}),
     remove:async keys=>{this.#removeMedia(keys);return {data:keys,error:null};} }; }
   client(trusted = true) { const send=async (plan,signal)=>{signal?.throwIfAborted();return this.materialize(this.execute(plan,trusted));};return { from:table=>new WorkspaceQuery(send,table),rpc:(rpc,args)=>new WorkspaceQuery(send,undefined,rpc,args),storage:{from:bucket=>{if(bucket!=='media')throw new Error('Unknown media bucket.');return this.storage();}} }; }
   #transaction(run) {
@@ -235,7 +245,7 @@ export class LocalWorkspace {
     try {
       if(!plan||typeof plan!=='object'||Array.isArray(plan))throw new Error('Invalid workspace operation.');
       if(plan.rpc)return {data:this.rpc(plan.rpc,plan.args||{},trusted),error:null};
-      if(plan.storage){if(!Array.isArray(plan.paths)||plan.paths.length>1000)throw new Error('Invalid media request.');if(plan.storage==='stat')return {data:plan.paths.map(key=>({exists:this.#hasMedia(key)})),error:null};if(plan.storage==='remove'){this.#removeMedia(plan.paths);return {data:[],error:null};}throw new Error('Invalid media operation.');}
+      if(plan.storage){if(!Array.isArray(plan.paths)||plan.paths.length>1000)throw new Error('Invalid media request.');if(plan.storage==='stat')return {data:this.#haveMedia(plan.paths).map(exists=>({exists})),error:null};if(plan.storage==='remove'){this.#removeMedia(plan.paths);return {data:[],error:null};}throw new Error('Invalid media operation.');}
       const { table, operation='select', filters=[], order=[] }=plan;
       if(!TABLES.has(table)||!['select','insert','upsert','update','delete'].includes(operation)||(!trusted&&INTERNAL.has(table)&&operation!=='select'))throw new Error('Unsupported workspace operation.');
       if(!Array.isArray(filters)||filters.length>30||!Array.isArray(order)||order.length>10)throw new Error('Invalid filters.');

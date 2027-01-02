@@ -238,10 +238,14 @@ internal sealed class StudioWindow : Form
                 using var save = new SaveFileDialog { FileName = Path.GetFileName(args.ResultFilePath), OverwritePrompt = true };
                 if (save.ShowDialog(this) == DialogResult.OK) { args.ResultFilePath = save.FileName; args.Handled = true; } else args.Cancel = true;
             };
+            // WebView2 only fills its own control when the video player goes full screen. The window has to follow.
+            core.ContainsFullScreenElementChanged += (_, _) => BeginInvoke(FollowPageFullScreen);
             web.KeyDown += (_, args) =>
             {
                 if (args.KeyCode == Keys.F11) { args.Handled = args.SuppressKeyPress = true; BeginInvoke(ToggleFullScreen); }
-                if (args.KeyCode == Keys.Escape && FormBorderStyle == FormBorderStyle.None) BeginInvoke(ToggleFullScreen);
+                // While a page element is full screen, Escape closes that element first and the window follows it.
+                // A second Escape can arrive while the window is still changing, so look at it again once the queued call runs.
+                if (args.KeyCode == Keys.Escape && !core.ContainsFullScreenElement) BeginInvoke(() => { if (FormBorderStyle == FormBorderStyle.None) ToggleFullScreen(); });
                 if (args.Control && args.KeyCode == Keys.Oemcomma) { args.Handled = args.SuppressKeyPress = true; BeginInvoke(async () => await ShowKeys()); }
                 // Editing shortcuts remain native WebView2 actions so clipboard images,
                 // Unicode text, undo and selection retain real clipboard semantics.
@@ -259,8 +263,18 @@ internal sealed class StudioWindow : Form
     }
     private FormBorderStyle previousBorder;
     private FormWindowState previousState;
+    private bool fullScreenForPage;
+    /// <summary>Covers the screen while a page element is full screen. A window that F11 already made full screen stays that way afterwards.</summary>
+    private void FollowPageFullScreen()
+    {
+        if (closed) return;
+        var pageFullScreen = web.CoreWebView2.ContainsFullScreenElement;
+        if (pageFullScreen && FormBorderStyle != FormBorderStyle.None) { ToggleFullScreen(); fullScreenForPage = true; }
+        else if (!pageFullScreen && fullScreenForPage) ToggleFullScreen();
+    }
     private void ToggleFullScreen()
     {
+        fullScreenForPage = false;
         CaptureNormalWindowBounds(); fullscreenTransition = true;
         try
         {

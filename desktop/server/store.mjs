@@ -123,7 +123,8 @@ export class LocalWorkspace {
     this.db=new DatabaseSync(path.join(directory,'workspace.sqlite'));
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,id)); CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY,payload TEXT NOT NULL);');
     // Gallery pages read newest first. Without this, each page parses every saved payload, including embedded photos.
-    this.db.exec("CREATE INDEX IF NOT EXISTS records_newest ON records(collection,json_extract(payload,'$.user_id'),json_extract(payload,'$.created_at') DESC,id)");
+    // It only saves time, so a workspace with a record SQLite cannot parse (nested over 1000 levels) still opens without it.
+    try{this.db.exec("CREATE INDEX IF NOT EXISTS records_newest ON records(collection,json_extract(payload,'$.user_id'),json_extract(payload,'$.created_at') DESC,id)");}catch{}
     this.#readRecord=this.db.prepare('SELECT payload FROM records WHERE collection=? AND id=?');
     this.#writeRecord=this.db.prepare('INSERT OR REPLACE INTO records VALUES (?,?,?)');
     const identity=this.setting('identity') || { userId:randomUUID(), sessionId:randomUUID() };this.setting('identity',identity);this.identity=identity;

@@ -297,6 +297,18 @@ test('gallery pages read through the newest-first index, also in a workspace fro
   } finally{f.store.close();f.cleanup();}
 });
 
+test('a workspace whose gallery index cannot be built still opens and lists its gallery',async()=>{
+  const f=fixture();try {
+    f.store.db.exec('DROP INDEX records_newest');
+    let config={};for(let i=0;i<1100;i++)config={config};
+    f.store.put('templates','deep',{id:'deep',config});
+    await f.store.client().from('generations').insert([{id:'older',created_at:1},{id:'newer',created_at:2}]);
+    f.store.close();f.store=new LocalWorkspace(path.join(f.root,'data'));
+    const {data}=await f.store.client().from('generations').select('id').eq('user_id',f.store.user.id).order('created_at',{ascending:false}).order('id',{ascending:true}).limit(5);
+    assert.deepEqual(data.map(row=>row.id),['newer','older']);
+  } finally{f.store.close();f.cleanup();}
+});
+
 test('idle workers see a new job on the same or another connection and ignore terminal jobs', () => {
   const f=fixture(),other=new LocalWorkspace(path.join(f.root,'data'));
   try {
